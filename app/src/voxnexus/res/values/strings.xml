@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">VoxTrans 离线翻译</string>
+    <string name="variant_mode">voxnexus</string>
+    <string name="brand_name">VoxTrans</string>
+    <string name="brand_sub">本地离线翻译 · VoxNexus-MT</string>
+    <string name="about_title">关于 VoxTrans</string>
+</resources>

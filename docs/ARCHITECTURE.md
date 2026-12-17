@@ -1,0 +1,182 @@
+# HyTrans / VoxTrans 架构与接口说明（定版）
+
+## 1. 总体结构
+
+一套代码通过 Gradle product flavor 产出两个可并存安装的 App：
+
+| Flavor | 应用名 | 包名 | 模型目录 | 引擎 |
+|---|---|---|---|---|
+| `hymt` | HyTrans 离线翻译 | `com.hytrans.app` | `.../com.hytrans.app/files/models/` | llama.cpp b13368 `llama-server`（CPU + Hexagon NPU） |
+| `voxnexus` | VoxTrans 离线翻译 | `com.hytrans.vox` | `.../com.hytrans.vox/files/models/` | VoxNexus MT v0.1.3 CLI 常驻 worker 池（CPU） |
+
+```
+WebView (assets/www: index.html + app.css + app.js)
+        │  window.Android.*（@JavascriptInterface）
+        │  window.onNativeEvent(JSON)（emit）
+        ▼
+MainActivity (Java，按 R.string.variant_mode 分支)
+ ├─ [hymt]    llama.cpp llama-server 子进程（127.0.0.1:动态端口，OpenAI 兼容 HTTP + SSE）
+ ├─ [voxnexus] libvoxnexus_cli.so 常驻 worker 进程池（stdin/stdout 逐行协议，按 源->目标 缓存）
+ ├─ SenseVoiceEngine (Kotlin 对象) → sherpa-onnx JNI → ONNX Runtime CPU（两个 flavor 共用）
+ ├─ ParakeetEngine (Kotlin 对象) → libparakeet_jni.so → transcribe.cpp/ggml CPU（可选外语 ASR，两个 flavor 共用）
+ ├─ Android TextToSpeech（系统 TTS）
+ ├─ AudioRecord 16kHz PCM + 能量 VAD（对讲模式）
+ └─ 文件选择/导出/分享/剪贴板/Toast/WakeLock
+```
+
+- 无 AndroidX、无第三方 Java 依赖；`android.useAndroidX=false`。
+- 界面为纯 HTML/CSS/JS（无构建链、无 CDN），原生只负责能力与状态。
+- 完全离线：HyTrans 仅访问本机回环，VoxTrans 通过子进程 stdin/stdout 通信；唯一外网行为是用户主动点击的「下载语音模型」。
+- 定版取舍与真机数据见 `FINAL_REPORT.md`。
+
+## 2. 主要文件
+
+| 文件 | 职责 |
+|---|---|
+| `MainActivity.java` | Activity/WebView 初始化、Bridge、HyTrans llama-server 管理（CPU/Hexagon）、VoxTrans worker 池管理、ASR 录音与识别调度、对讲事件、TTS、文件 IO、权限 |
+| `EngineCapabilities.java` | SoC/加速能力探测（`hytrans.engine.v2`）：`hexagon{available,packaged,htpLib,reason}`、`backends:[cpu,hexagon]`、`tuned{threads:4,ctx:2048,temperature:0.7,topP:0.6,topK:20,repeatPenalty:1.05,maxTokens:2048}` |
+| `HexagonBackend.java` | 骁龙 Hexagon NPU 就绪检查：骁龙 SoC + `libggml-hexagon.so` + `libggml-htp-v*.so` 是否打包 |
+| `kotlin/com/hytrans/app/SenseVoiceEngine.kt` | SenseVoice `OfflineRecognizer` 单例封装（init / recognize / reset） |
+| `kotlin/com/hytrans/app/ParakeetEngine.kt` | Parakeet TDT 0.6B v3 封装（nativeOpen/nativeRun/nativeClose，串行调用；模型 16kHz float PCM） |
+| `third_party/parakeet_jni/` | JNI 包装源码 + CMake（静态链接 transcribe.cpp v0.6.0 与 ggml；产物 `libparakeet_jni.so` 约 3.2 MB） |
+| `kotlin/com/k2fsa/sherpa/onnx/*.kt` | sherpa-onnx 2.0.2 Kotlin API（含 Qwen3-ASR 配置定义，但当前未启用） |
+| `assets/www/index.html` | 页面结构；`#brandTitle/#brandSub/#aboutTitle/#aboutVersion/#accelCard/#genCard` 供 variant 切换 |
+| `assets/www/app.css` | 主题变量、卡片/导航/对讲分屏；末尾 `.variant-voxnexus` 隐藏术语/风格/加速/生成参数等节点 |
+| `assets/www/app.js` | 状态存储、变体 UI、SSE 流式/ Vox 逐行调用、文档分块、语音输入、对讲状态机、原生事件分发 |
+| `src/hymt/res/values/strings.xml` | `variant_mode=hymt`、品牌名/副标题 |
+| `src/voxnexus/res/values/strings.xml` | `variant_mode=voxnexus`、品牌名/副标题/关于标题 |
+| `src/hymt/jniLibs/arm64-v8a/` | 29 个 .so：llama.cpp CPU+Hexagon HTP、KleidiAI 7 变体、sherpa-onnx/ORT、parakeet_jni、OpenSSL、libc++ 等 |
+| `src/voxnexus/jniLibs/arm64-v8a/` | 17 个 .so：VoxNexus CLI/引擎/llama+ggml CPU 变体、sherpa-onnx/ORT、parakeet_jni |
+
+## 3. HyTrans 推理服务（hymt flavor）
+
+- 可执行文件：`ApplicationInfo.nativeLibraryDir/libllama_server.so`（官方 `llama-server` 改名）。
+- 启动参数（`Bridge.startServer(modelPath, threads, ctx, optionsJson)`）：
+  ```
+  libllama_server.so -m <模型路径> --host 127.0.0.1 --port <pickPort()> \
+    -c 2048 -t 4 -ngl 0 --device none --jinja --alias hy-mt3 -b 512 -ub 512
+  ```
+  `LD_LIBRARY_PATH = nativeLibraryDir`、`GGML_BACKEND_PATH = nativeLibraryDir`；stdout/stderr 写入 `files/llama-server.log`。
+- 后端（`optionsJson = {"backend":"cpu"|"hexagon"}`）：
+  - `cpu`：`-ngl 0 --device none`（防止算子被调度到其他已加载后端）；
+  - `hexagon`：`-ngl 99 --device HTP0`，需 `HexagonBackend.isAvailable()`；环境变量 `GGML_HEXAGON_DEVICES=HTP0`、`GGML_HEXAGON_LIBHTP_DIR=nativeLibraryDir`，且 `LD_LIBRARY_PATH` 追加 `/vendor/lib64`（仅此模式，避免天玑厂商旧 libc++ 冲突）。
+- 健康检查轮询 `http://127.0.0.1:<port>/health`（500ms × 240）；进程退出由后台线程监控并置 `error`。
+- 前端：`streamChat()` 以 `/v1/chat/completions`、`stream:true` 读取 SSE；生成参数来自 `autoTune()`（`EngineCapabilities.tuned`）；`ensureEngineReady()` 等待就绪，失败时 `maybeFallbackEngine()/fallbackEngineToCpu()` 自动切回 CPU。
+- 提示词：`buildPrompt()` 按目标语言 + 术语表 + 风格生成；对讲使用 `buildIntercomPrompt()`。
+
+## 4. VoxTrans 推理服务（voxnexus flavor）
+
+- 原生判定：`isVoxVariant()` 读取 `R.string.variant_mode == "voxnexus"`。
+- 引擎可执行文件：`nativeLibraryDir/libvoxnexus_cli.so`（VoxNexus 官方 `voxnexus-mt-cli` 改名），模型为 `activeModelPath`（`.gguf`）。
+- `Bridge.startServer()`：校验模型文件与 CLI 存在后，不启动 llama-server，仅设置状态：`backend="voxnexus"`、`threads=1`、`ctx=512`、`port=1`、`state=ready`（或 `error`）；`stopServerInternal()` 调用 `stopVoxWorkers()` 关闭全部 worker。
+- **worker 池**（`LinkedHashMap<String,VxWorker>`，最多 4 个，键为 `src->tgt`）：
+  - 启动命令：`libvoxnexus_cli.so -m <model> -s <src> -t <tgt> --max-input-tokens 512 --max-output-tokens 512`；
+  - 环境：`LD_LIBRARY_PATH=nativeLibraryDir`、`GGML_BACKEND_PATH=nativeLibraryDir`；
+  - stdin 写入单行文本（`\r/\n` 替换空格、去首尾空白），stdout 读一行译文；stderr 后台线程写入 `files/voxnexus.log` 并记录 `lastError`；
+  - 进程退出或空输出视为失败并移除该 worker；超过 4 个时淘汰最旧 worker；所有调用在 `vxLock` 内串行。
+- **Bridge**：
+  - `getVariant()` 返回 `"hymt"` / `"voxnexus"`；
+  - `voxTranslate(text, src, tgt)` 返回 JSON `{ok:true,text}` 或 `{ok:false,error}`；非 voxnexus 版本调用返回不可用错误。
+- **JS 调用链**：
+  - `applyVariantUI()`：设置 `body.variant-voxnexus`、`document.title`、品牌标题/副标题、关于标题、默认语言（源 `zh-CN`、目标 `en`）、强制 `engineBackend=auto`；隐藏术语表标签/页面、翻译风格、`#accelCard`、`#genCard`、`#engineTuning`、`#glossaryHint`。
+  - 语言集合：`VOX_SUPPORTED` 33 项（`ar,bn,cs,de,en,es,fa,fr,gu,he,hi,id,it,ja,km,ko,mr,ms,my,nl,pl,pt,ru,ta,te,th,tr,uk,ur,vi,zh-CN,zh-TW,tl`）；映射 `VOX_CODE_MAP`：`zh-CN→zh-Hans`、`zh-TW→zh-Hant`、`tl→fil`；源语言下拉不再提供「自动识别」。
+  - `voxTranslateText(text, {srcCode,tgtCode,signal,onDelta})`：`splitVoxLine()` 按行并按标点切成 ≤120 字符片段（目标为中日韩时片段拼接无空格，否则加空格；保留行间换行）；逐片同步调用 `Android.voxTranslate`，过长错误自动二分重试；每次片段间 `await sleep(0)` 并触发 `onDelta`；返回 `{text, timings:null, usage:null}`。
+  - `translateText()` 统一入口：hymt 走 `streamChat(buildPrompt())`，voxnexus 走 `voxTranslateText()`；文本/文档/对讲三处调用都经此入口。
+  - Vox 模式下 `startEngine()` 直接以 `{backend:"voxnexus"}` 调用 `Android.startServer(model,1,512,...)`；`maybeFallbackEngine()` 直接返回 false，不触发 CPU 回退逻辑。
+
+## 5. 语音识别（SenseVoice-Small）
+
+- 两个 flavor 共用；模型路径（各 App 独立外部私有目录）：
+  - `.../com.hytrans.app/files/asr/{model.int8.onnx,tokens.txt}`
+  - `.../com.hytrans.vox/files/asr/{model.int8.onnx,tokens.txt}`
+- 引擎：sherpa-onnx 2.0.2，`OfflineSenseVoiceModelConfig(language="auto", useInverseTextNormalization=true)`、`greedy_search`、CPU 4 线程。
+- 录音：`AudioRecord(16000, MONO, PCM_16BIT)` → float（`/32768`）→ `SenseVoiceEngine.recognize()`；首次识别懒加载。
+- 文件上限：普通语音输入 60 秒；对讲单句最长 20 秒，停顿约 1.1 秒（RMS 阈值 450）自动结束，`asrState`：`requesting → recording → (loading) → processing → idle`。
+- **Qwen3-ASR 0.6B**：未接入（实测比 SenseVoice 慢 10–18 倍，详见 `FINAL_REPORT.md` 第 4 节）；sherpa Kotlin API 中保留了配置定义但未使用。
+
+### 5.1 Parakeet TDT 0.6B v3 Q4_K_M（可选外语 ASR，v1.7.0 新增）
+- 模型文件：`.../files/parakeet/parakeet-tdt-0.6b-v3-Q4_K_M.gguf`（约 463 MB，CC-BY-4.0，25 种欧洲语言，自动检测语言，标点/大小写）。
+- 原生引擎：`libparakeet_jni.so`（Ndk r29 交叉编译，静态链接 transcribe.cpp v0.6.0 + ggml CPU，无 Vulkan/Metal/CUDA/OpenMP）。
+  - C API：`transcribe_open(model, load_params(backend=CPU), session_params(n_threads=4), &session)` → `transcribe_run(session, pcmFloat, n, runParams?)` → `transcribe_full_text(session)` → `transcribe_close`。
+  - 仅接受 16kHz 单声道 float PCM（不做重采样；与现有 AudioRecord 链路一致）；同一 session 不支持并发，JNI 内用 mutex 串行。
+  - `runParams.language` 传入源语言提示（仅当属于 Parakeet 25 语种时；否则自动检测）。
+- **路由**（`MainActivity.resolveAsrEngine(lang)` 与 JS `resolveAsrRoute(lang)` 保持一致）：
+  - `settings.asrEngine = auto`（默认）：中文/粤语/日语/韩语/英语使用 SenseVoice（更快、模型小）；其他 Parakeet 支持的欧洲语言使用 Parakeet（需已安装）；SenseVoice 未安装时可回退 Parakeet。
+  - `sensevoice`：优先 SenseVoice；未安装则回退 Parakeet。
+  - `parakeet`：东亚洲语言（zh-CN/zh-TW/yue/ja/ko）自动回退 SenseVoice；其他语言用 Parakeet；未安装回退 SenseVoice。
+  - 两个 ASR 引擎均按需懒加载并保留已加载实例（不在每次识别时卸载另一个），避免中欧混合对讲/多语种切换时的模型重载抖动；仅在 `onDestroy` 或模型重新导入/下载时释放。
+- **请求流程**：JS 在启动语音/对讲前调用 `Android.setAsrEngine(settings.asrEngine)` 与 `Android.setAsrLang(当前说话语言)`；原生在 `prepareAsrRoute()` 中确定 `requestAsrEngine/requestAsrLang`；`recognizePcm()` 按引擎调用并返回 `asrResult.engine`。
+- **模型管理 Bridge**：`getParakeetStatus()`、`importParakeetModel()`（SAF 选择 `.gguf`，校验大小 ≥400MB 与 GGUF 魔数，复制到 `files/parakeet/`）、`downloadParakeetModel()`（hf-mirror URL，进度事件）；事件 `parakeetProgress {stage,name,progress,copied,total}`、`parakeetReady {status}`、`parakeetError {error}`。
+- **UI（v1.7.1 合并优化，v1.7.2 细化）**：两个语音模型合并为单张「语音识别」卡片：顶部 `#asrRouteBadge` 显示当前模式 + 生效引擎（如「自动 · SenseVoice」）+ 就绪状态，`#asrEngineChips`（自动 / SenseVoice / Parakeet 欧洲）下方 `#asrEngineDetail` 提示当前模式规则；模型行 `#asrModelSense`（`#asrBadge/#asrDetail/#btnAsrDownload/#btnAsrImport`）与 `#asrModelParakeet`（`#parakeetBadge/#parakeetDetail/#btnParakeetDownload/#btnParakeetImport`）显示状态与模型大小，按当前源语言解析出的生效引擎自动高亮 `.active`；未安装的引擎 chip 禁用，设置指向未安装引擎时自动回退到 `auto`；两个进度区共处卡片内。语音浮层 `#voiceEngineLabel` 在打开时显示将使用的引擎。
+- **ARMv8.2 优化与兜底（v1.8.0）**：`libparakeet_jni.so` 用 `-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+i8mm+fp16` 编译（DOTPROD/MATMUL_INT8/FP16 检测全部通过）；`libparakeet_jni_base.so` 为 ARMv8-A 基线兜底。`ParakeetEngine` 读取 `/proc/cpuinfo` Features，同时具备 `asimddp/i8mm/asimdhp/fphp` 才加载优化库，否则加载基线库。
+- **动态线程（v1.8.0）**：`parakeetThreads()`：≥8 核时高通平台取 4（大小核调度更稳）、其他平台取 6（实测天玑 6 线程更优）；6 核取 4；其余取 2–4。
+- **长语音分段流式（v1.8.0，v1.8.1 扩展到双引擎）**：`AsrStreamSession` 在录音期间由 `recordThread` 按“≥5s 且停顿 ≥0.6s 或最长 10s”切块入队；`hytrans-asr-stream` worker 线程边录边调用当前引擎（SenseVoice 或 Parakeet）的 `recognize()` 并发出 `asrPartial {text, mode, side}`；停止时尾部剩余 PCM（≥0.1s）入队并追加结束哨兵，`finishAsrStream` 等待 worker 结束、合并所有片段并发出最终 `asrResult {engine}`（`elapsedMs` 仅统计停止后等待时间；片段拼接时 CJK 韩文/日文/中文相邻不加空格，拉丁文本加空格）。取消/过短录音调用 `cancelAsrStream()` 置 cancelled、清空队列并退出 worker。短语音（<5s）在停止后作为单段识别，行为与旧版一致。
+- **细节修复（v1.8.1）**：录满 60 秒时原生主动触发 `stopVoiceInputInternal()`（不再只依赖 WebView 计时器）；`beginRecording` 启动异常时取消流式 worker 并释放 AudioRecord；`startVoiceInputOnMain` 在 `asrBusy` 时拒绝重复触发并提示；partial worker 在取消后不再发出事件。
+- **注意**：Parakeet 不支持中文/日文/韩文；pipeline 中先转写原文，再调用现有翻译引擎（Hy-MT3 / VoxNexus）；模型不随 APK 分发。
+
+## 6. TTS / 对讲 / 文档
+
+- **TTS**：`TextToSpeech` + `AudioAttributes(USAGE_MEDIA, CONTENT_TYPE_SPEECH)`；`splitForTts` 按句切块（首块 `QUEUE_FLUSH`、后续 `QUEUE_ADD`）；不支持语言回退默认语音并提示；Manifest `<queries>` 必须保留 `TTS_SERVICE`。
+- **对讲模式**：上下分屏（顶部旋转 180°），`Android.startIntercomInput/stop/cancel`；双方语言 `icLangA/icLangB`，相同自动交换；翻译完成写历史并可按开关自动朗读；`icReplayA/B` 重读。
+- **文档翻译**：SAF 选 txt/md/docx，原生提取后分块逐段调用 `translateText()`，进度/停止/复制/导出/分享；`ensureEngineReady()` 对两版本通用。
+- **滚动**：译文/文档/对讲容器内部滚动（`.output-text` 等），`bindFollowScroll/resetFollowScroll/followScrollBottom` 基于 `dataset.follow`，用户上滑暂停自动跟随。
+
+## 7. Native Bridge API（`window.Android.*`）
+
+| 方法 | 说明 |
+|---|---|
+| `getVariant()` | 返回 `hymt` / `voxnexus` |
+| `getDeviceInfo()` | JSON：SDK/设备/ABI/nativeDir/modelsDir/engineBinary（按版本检查 `libllama_server.so` 或 `libvoxnexus_cli.so`）/variant/appName/models/status/版本号/内存 |
+| `getRuntimeInfo()` | JSON：当前 App 进程 PSS 内存 `pssMb`、系统可用内存 `availMemMb`、Java 堆上限 `maxHeapMb`（v1.8.3 新增加载性能展示） |
+| `getSharedText()` | 接收 `ACTION_SEND` / `ACTION_PROCESS_TEXT` 文本 |
+| `startServer(modelPath, threads, ctx, optionsJson)` / `stopServer()` / `getServerStatus()` | 引擎生命周期；`optionsJson` 对 hymt 指定 backend，对 vox 忽略 backend（固定 voxnexus）；状态含 `backend/port/threads/ctx/model/error/alive` |
+| `voxTranslate(text, src, tgt)` | VoxNexus 单行同步翻译（仅 voxnexus 版本可用） |
+| `setAsrEngine(engine)` / `setAsrLang(lang)` | 设置 ASR 路由模式（auto/sensevoice/parakeet）与当前请求语言提示 |
+| `getParakeetStatus()` / `importParakeetModel()` / `downloadParakeetModel()` | Parakeet 外语语音模型状态、导入（SAF）、下载（hf-mirror） |
+| `getEngineCapabilities()` | SoC/Hexagon 能力、后端可用性与 `tuned` 参数（JSON，`hytrans.engine.v2`） |
+| `listModels()` / `importModel()` / `deleteModel(path)` | GGUF 模型管理（导入按流复制并上报进度） |
+| `pickTextFile()` / `exportText(filename, content)` | 文档导入与 SAF 导出 |
+| `getAsrStatus()` / `startVoiceInput()` / `stopVoiceInput()` / `cancelVoiceInput()` | 普通语音输入 |
+| `startIntercomInput(side)` / `stopIntercomInput()` / `cancelIntercomInput()` | 对讲录音（带 VAD） |
+| `importAsrModel()` / `downloadAsrModel()` | 导入/下载 SenseVoice 模型 |
+| `speak(text, lang)` / `stopSpeak()` | 系统 TTS |
+| `copyText()` / `shareText()` / `toast()` / `setKeepAwake()` / `openUrl()` | 系统能力 |
+
+## 8. 原生事件（`window.onNativeEvent(e)`）
+
+| `e.type` | 字段 | 场景 |
+|---|---|---|
+| `serverStatus` | `status/port/threads/ctx/model/error/alive/backend` | 引擎状态变化（两版本共用） |
+| `modelImportProgress` / `modelImportError` / `modelImported` / `modelDeleted` | 进度、模型列表 | 模型管理 |
+| `fileText` / `fileTextError` | `name/text` 或 `error` | 文档读取 |
+| `exported` / `exportError` | `name` 或 `error` | SAF 导出 |
+| `sharedText` | `text` | 分享进入 |
+| `asrState` / `asrResult` / `asrError` | 状态、`text/elapsedMs/audioMs` 或 `error`；对讲附加 `mode:"intercom", side` | 语音识别 |
+| `asrProgress` / `asrReady` | 下载进度 / 状态 | SenseVoice 模型下载/就绪 |
+| `parakeetProgress` / `parakeetReady` / `parakeetError` | 进度（`stage/name/progress/copied/total`）、状态、错误 | Parakeet 模型下载/导入 |
+| `asrPartial` | `text`；对讲附加 `mode/side` | Parakeet 长语音分段流式部分结果（语音浮层 `#voicePartial` / 对讲面板实时文本） |
+
+## 9. 前端状态与存储
+
+- `LS_SETTINGS='hytrans.settings.v1'`、`LS_GLOSSARY='hytrans.glossary.v1'`、`LS_HISTORY='hytrans.history.v1'`。
+- `settings` 字段：`model, source, target, style, customStyle, theme, autoTranslateVoice, icLangA, icLangB, icAutoSpeak, engineBackend, asrEngine`；`engineBackend` 默认 `auto`（旧值通过 `autoModeV1` 迁移）；`asrEngine` 默认 `auto`（`auto/sensevoice/parakeet`），模型不可用时回退 `auto`。
+- 生成参数不再由用户设置：`AUTO_GEN` / `EngineCapabilities.tuned`：`threads=4, ctx=2048, temperature=0.7, topP=0.6, topK=20, repeatPenalty=1.05, maxTokens=2048`。
+- `LANGUAGES` 全表 78 项；voxnexus 通过 `languagesForVariant()` 过滤为 33 项；`syncLanguageUI()` / `icSyncLangUI()` 保证选择合法且双方语言不同。
+- 对讲状态：`intercom = {phase, side, abort, timer, startAt, last:{A,B}}`；`icApplyPhaseUI()` 同步面板状态与 `setKeepAwake`。
+- 历史最多 100 条；`renderHistory()` 按 `mode` 显示 文本 / 文档·文件名 / 对讲。
+- **性能展示（v1.8.3）**：推理引擎卡 `#enginePerf` 显示模型加载耗时与上次翻译耗时/tok/s（VoxTrans 无 tok/s 时显示字数）；语音识别卡 `#asrPerf` 显示上次识别引擎/线程/耗时/RTF 或分段实时停止后等待时间与音频时长；模型徽章在首次使用后从「已就绪」变为「已加载」；关于卡 `#aboutMem` 显示 App 进程内存与系统可用内存（进入设置页/启动时刷新）。
+
+## 10. 权限
+- `INTERNET`：WebView 访问本机回环（仅此用途）。
+- `RECORD_AUDIO`：语音输入 / 对讲（运行时申请）。
+- `WAKE_LOCK`：文档/对讲处理期间保持常亮。
+- `usesCleartextTraffic=true`：允许本机 http 回环。
+- Manifest `<queries>`：保留 `TTS_SERVICE`；`uses-native-library`：`libcdsprpc.so`、`libadsprpc.so`。
+
+## 11. 测试要点（改动后自测）
+1. HyTrans：中↔英文本、长文本流式、停止；文档 txt/md/docx 翻译/导出；语音输入/对讲/朗读；术语表/风格/历史；加速后端 auto/cpu/hexagon 切换与自动回退。
+2. VoxTrans：品牌/标题/关于版本（`VoxTrans` / `v1.2.3`）、语言下拉 33 项且无“自动识别”、术语/风格/加速/生成参数 UI 隐藏、中英互译、超长句切分、对讲与文档路径。
+3. 两版本首次启动无模型时提示正常；导入模型后加载成功；`Android/data/<包名>/files/models` 目录由 App 创建（避免 shell 预创建导致不可见）。
+4. Parakeet：安装 Q4 模型后设置页显示「已就绪」；源语言德语/法语自动路由 Parakeet，中文/英语自动走 SenseVoice；`asrResult.engine` 与 `voiceEngineLabel` 一致；英文/法/德/西转写正确；未安装时 parakeet chip 禁用。
+5. 长语音：Parakeet 说 15s 以上时 `asrPartial` 在录音期间更新预览；停止后很快返回合并结果；取消后无残留 worker 输出。
+6. 构建产物通过 `zipalign -c -P 16 4` 校验，Android 16 无 16KB 对齐弹窗。

@@ -1,0 +1,2446 @@
+package com.hytrans.app;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.graphics.Color;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Debug;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.provider.OpenableColumns;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.util.Log;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.net.HttpURLConnection;
+import java.net.ServerSocket;
+import java.net.URL;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+public class MainActivity extends Activity {
+    private static final String TAG = "HyTrans";
+    private static final int REQ_IMPORT_MODEL = 1001;
+    private static final int REQ_PICK_TEXT = 1002;
+    private static final int REQ_EXPORT_TEXT = 1003;
+    private static final int REQ_AUDIO_PERM = 1004;
+    private static final int REQ_IMPORT_ASR = 1005;
+    private static final int REQ_IMPORT_PARAKEET = 1006;
+    private static final String PARAKEET_MODEL_NAME = "parakeet-tdt-0.6b-v3-Q4_K_M.gguf";
+    private static final String PARAKEET_MODEL_URL = "https://hf-mirror.com/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/main/parakeet-tdt-0.6b-v3-Q4_K_M.gguf";
+    private static final long PARAKEET_MODEL_SIZE = 485_425_504L;
+    private static final long PARAKEET_MIN_SIZE = 400_000_000L;
+    private static final String PARAKEET_LANGS = ",bg,hr,cs,da,nl,en,et,fi,fr,de,el,hu,it,lv,lt,mt,pl,pt,ro,sk,sl,es,sv,ru,uk,";
+    private static final String SENSE_LANGS = ",zh-CN,zh-TW,yue,en,ja,ko,";
+    private static final int MAX_TEXT_CHARS = 300_000;
+    private static final long MAX_TEXT_BYTES = 6L * 1024 * 1024;
+    private static final int ASR_SAMPLE_RATE = 16000;
+    private static final String ASR_MODEL_NAME = "model.int8.onnx";
+    private static final String ASR_MODEL_URL = "https://modelscope.cn/models/pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue/resolve/master/model.int8.onnx";
+    private static final String ASR_TOKENS_URL = "https://modelscope.cn/models/pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue/resolve/master/tokens.txt";
+    private static final String ASR_MODEL_SHA_HINT = "SenseVoice-Small int8";
+
+    private WebView webView;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    private volatile Process serverProcess;
+    private volatile String serverState = "stopped";
+    private volatile String activeBackend = EngineCapabilities.BACKEND_CPU;
+    private volatile int serverPort = 0;
+    private volatile String serverError = "";
+    private volatile String activeModelPath = "";
+    private volatile int activeThreads = 4;
+    private volatile int activeCtx = 2048;
+    private final AtomicInteger serverGen = new AtomicInteger(0);
+    private Thread serverStarter;
+    private File serverLog;
+
+    private final Object vxLock = new Object();
+    private final LinkedHashMap<String, VxWorker> vxWorkers = new LinkedHashMap<>();
+
+    private static class VxWorker {
+        Process process;
+        BufferedWriter stdin;
+        BufferedReader stdout;
+        volatile String lastError = "";
+    }
+
+    private boolean isVoxVariant() {
+        return "voxnexus".equals(getString(R.string.variant_mode));
+    }
+
+    private String sharedText = "";
+    private String pendingExportContent = "";
+    private String pendingExportName = "";
+
+    private TextToSpeech tts;
+    private boolean ttsReady = false;
+    private boolean ttsInitFailed = false;
+    private String pendingSpeakText;
+    private String pendingSpeakLang;
+    private PowerManager.WakeLock wakeLock;
+
+    private AudioRecord audioRecord;
+    private Thread recordThread;
+    private volatile boolean recording = false;
+    private volatile long recordStartedAt = 0;
+    private ByteArrayOutputStream pcmBuffer;
+    private volatile boolean asrLoaded = false;
+    private volatile boolean asrBusy = false;
+    private volatile boolean parakeetLoaded = false;
+    private volatile boolean parakeetDownloading = false;
+    private volatile String asrStateStr = "idle";
+    private volatile String intercomSide = null;
+    private volatile String asrEngineSetting = "auto";
+    private volatile String asrLangHint = "";
+    private volatile String requestAsrEngine = "sensevoice";
+    private volatile String requestAsrLang = "";
+    private volatile AsrStreamSession asrStream = null;
+    private int asrStreamGen = 0;
+
+    private static class AsrStreamSession {
+        final int gen;
+        final String engine;
+        final String side;
+        final String lang;
+        final LinkedBlockingQueue<byte[]> queue = new LinkedBlockingQueue<>();
+        final List<String> parts = Collections.synchronizedList(new ArrayList<>());
+        volatile boolean cancelled = false;
+        volatile Throwable error = null;
+        Thread worker;
+        int cutBytes = 0;
+
+        AsrStreamSession(int gen, String engine, String side, String lang) {
+            this.gen = gen;
+            this.engine = engine;
+            this.side = side;
+            this.lang = lang;
+        }
+
+        private static boolean isCjk(char c) {
+            return (c >= 0x3040 && c <= 0x30FF) || (c >= 0x4E00 && c <= 0x9FFF)
+                    || (c >= 0xAC00 && c <= 0xD7AF) || (c >= 0x1100 && c <= 0x11FF);
+        }
+
+        String fullText() {
+            synchronized (parts) {
+                StringBuilder sb = new StringBuilder();
+                for (String part : parts) {
+                    if (part == null || part.isEmpty()) continue;
+                    if (sb.length() > 0) {
+                        char last = sb.charAt(sb.length() - 1);
+                        char first = part.charAt(0);
+                        if (!(isCjk(last) || isCjk(first))) sb.append(' ');
+                    }
+                    sb.append(part);
+                }
+                return sb.toString();
+            }
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().setStatusBarColor(Color.parseColor("#0F172A"));
+        getWindow().setNavigationBarColor(Color.parseColor("#0F172A"));
+        if (Build.VERSION.SDK_INT >= 29) {
+            getWindow().setNavigationBarContrastEnforced(false);
+        }
+
+        handleShareIntent(getIntent());
+
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.parseColor("#0F172A"));
+        webView = new WebView(this);
+        webView.setBackgroundColor(Color.parseColor("#F3F6F9"));
+        WebSettings s = webView.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setAllowFileAccess(true);
+        s.setAllowContentAccess(true);
+        s.setAllowFileAccessFromFileURLs(true);
+        s.setAllowUniversalAccessFromFileURLs(true);
+        s.setLoadWithOverviewMode(true);
+        s.setUseWideViewPort(false);
+        s.setTextZoom(100);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        if (Build.VERSION.SDK_INT >= 33) {
+            s.setAlgorithmicDarkeningAllowed(false);
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            WebView.setWebContentsDebuggingEnabled(true);
+        }
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.setWebViewClient(new WebViewClient());
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(android.webkit.ConsoleMessage msg) {
+                Log.d(TAG, "JS " + msg.message() + " @" + msg.lineNumber());
+                return true;
+            }
+        });
+        webView.addJavascriptInterface(new Bridge(), "Android");
+        root.addView(webView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(root);
+
+        serverLog = new File(getFilesDir(), "llama-server.log");
+        ensureModelDir();
+        initTts();
+        webView.loadUrl("file:///android_asset/www/index.html");
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String text = extractSharedText(intent);
+        if (text != null && !text.isEmpty()) {
+            sharedText = text;
+            try {
+                JSONObject o = new JSONObject();
+                o.put("type", "sharedText");
+                o.put("text", text);
+                emit(o);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void handleShareIntent(Intent intent) {
+        String text = extractSharedText(intent);
+        if (text != null) sharedText = text;
+    }
+
+    private String extractSharedText(Intent intent) {
+        if (intent == null) return null;
+        String action = intent.getAction();
+        if (Intent.ACTION_SEND.equals(action)) {
+            if ("text/plain".equals(intent.getType())) {
+                CharSequence cs = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+                return cs == null ? null : cs.toString();
+            }
+            return null;
+        }
+        if (Intent.ACTION_PROCESS_TEXT.equals(action)) {
+            CharSequence cs = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT);
+            return cs == null ? null : cs.toString();
+        }
+        return null;
+    }
+
+    @Override
+    protected void onDestroy() {
+        cancelVoiceInternal(false);
+        try {
+            SenseVoiceEngine.INSTANCE.reset();
+        } catch (Throwable ignored) {
+        }
+        try {
+            ParakeetEngine.INSTANCE.reset();
+        } catch (Throwable ignored) {
+        }
+        parakeetLoaded = false;
+        serverGen.incrementAndGet();
+        stopServerInternal();
+        if (tts != null) {
+            try {
+                tts.stop();
+                tts.shutdown();
+            } catch (Exception ignored) {
+            }
+        }
+        releaseWakeLock();
+        if (webView != null) {
+            try {
+                webView.removeJavascriptInterface("Android");
+                webView.destroy();
+            } catch (Exception ignored) {
+            }
+        }
+        super.onDestroy();
+    }
+
+    private void initTts() {
+        try {
+            tts = new TextToSpeech(this, status -> {
+                ttsReady = status == TextToSpeech.SUCCESS;
+                ttsInitFailed = !ttsReady;
+                Log.i(TAG, "TTS init status=" + status + " ready=" + ttsReady);
+                if (!ttsReady) {
+                    toast("系统语音引擎初始化失败，请检查系统“文字转语音”设置");
+                    return;
+                }
+                try {
+                    tts.setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build());
+                    tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                        @Override
+                        public void onStart(String utteranceId) {
+                            Log.i(TAG, "TTS onStart " + utteranceId);
+                        }
+
+                        @Override
+                        public void onDone(String utteranceId) {
+                            Log.i(TAG, "TTS onDone " + utteranceId);
+                        }
+
+                        @Override
+                        public void onError(String utteranceId) {
+                            Log.w(TAG, "TTS onError " + utteranceId);
+                        }
+                    });
+                } catch (Exception e) {
+                    Log.w(TAG, "TTS listener setup failed", e);
+                }
+                if (pendingSpeakText != null) {
+                    String t = pendingSpeakText;
+                    String l = pendingSpeakLang;
+                    pendingSpeakText = null;
+                    pendingSpeakLang = null;
+                    speakNow(t, l);
+                }
+            });
+        } catch (Exception e) {
+            ttsReady = false;
+            ttsInitFailed = true;
+            Log.w(TAG, "TTS init failed", e);
+            toast("系统语音引擎不可用：" + e.getMessage());
+        }
+    }
+
+    private static List<String> splitForTts(String text, int max) {
+        List<String> parts = new ArrayList<>();
+        String s = text == null ? "" : text.trim();
+        while (s.length() > max) {
+            int cut = -1;
+            for (int i = max - 1; i >= max / 2; i--) {
+                char c = s.charAt(i);
+                if (c == '\n' || c == '。' || c == '！' || c == '？' || c == '.' || c == '!' || c == '?' || c == '；' || c == ';') {
+                    cut = i + 1;
+                    break;
+                }
+            }
+            if (cut <= 0) cut = max;
+            parts.add(s.substring(0, cut).trim());
+            s = s.substring(cut).trim();
+        }
+        if (!s.isEmpty()) parts.add(s);
+        return parts;
+    }
+
+    private void speakNow(String text, String lang) {
+        if (tts == null || !ttsReady) {
+            if (ttsInitFailed) toast("系统语音引擎不可用，无法朗读");
+            return;
+        }
+        try {
+            Locale loc = (lang == null || lang.isEmpty()) ? Locale.getDefault() : Locale.forLanguageTag(lang);
+            int r = tts.setLanguage(loc);
+            if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
+                int r2 = tts.setLanguage(Locale.getDefault());
+                if (r2 == TextToSpeech.LANG_MISSING_DATA || r2 == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    Log.w(TAG, "TTS language unavailable: " + loc + " / " + Locale.getDefault());
+                    toast("当前系统语音引擎不支持朗读该语言");
+                    return;
+                }
+                Log.w(TAG, "TTS language " + loc + " unsupported, fallback to " + Locale.getDefault());
+                toast("系统语音不支持该语言，已用默认语音朗读");
+            }
+            int max = Math.max(500, TextToSpeech.getMaxSpeechInputLength() - 300);
+            List<String> parts = splitForTts(text, max);
+            if (parts.isEmpty()) return;
+            for (int i = 0; i < parts.size(); i++) {
+                tts.speak(parts.get(i), i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, null, "hytrans-" + i);
+            }
+            Log.i(TAG, "TTS speak requested lang=" + loc.toLanguageTag() + " setLanguage=" + r + " parts=" + parts.size() + " chars=" + text.length());
+        } catch (Exception e) {
+            Log.w(TAG, "speak failed", e);
+            toast("朗读失败：" + e.getMessage());
+        }
+    }
+
+    private void emit(JSONObject o) {
+        if (webView == null) return;
+        final String js = "window.onNativeEvent && window.onNativeEvent(" + o.toString() + ");";
+        runOnUiThread(() -> {
+            try {
+                webView.evaluateJavascript(js, null);
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private File externalModelsDir() {
+        File d = new File(getExternalFilesDir(null), "models");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    private File internalModelsDir() {
+        File d = new File(getFilesDir(), "models");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    private void ensureModelDir() {
+        externalModelsDir();
+        internalModelsDir();
+    }
+
+    private String queryDisplayName(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    String n = c.getString(idx);
+                    if (n != null && !n.isEmpty()) return n;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        String last = uri.getLastPathSegment();
+        return last == null ? "model.gguf" : last;
+    }
+
+    private long querySize(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.SIZE}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(OpenableColumns.SIZE);
+                if (idx >= 0 && !c.isNull(idx)) return c.getLong(idx);
+            }
+        } catch (Exception ignored) {
+        }
+        return -1;
+    }
+
+    private JSONObject modelJson(File f, String source) throws Exception {
+        JSONObject o = new JSONObject();
+        o.put("name", f.getName());
+        o.put("path", f.getAbsolutePath());
+        o.put("size", f.length());
+        o.put("modified", f.lastModified());
+        o.put("source", source);
+        return o;
+    }
+
+    private JSONArray collectModels() {
+        JSONArray arr = new JSONArray();
+        List<File> all = new ArrayList<>();
+        File[] a = externalModelsDir().listFiles();
+        if (a != null) Collections.addAll(all, a);
+        File[] b = internalModelsDir().listFiles();
+        if (b != null) Collections.addAll(all, b);
+        all.sort(Comparator.comparing(File::getName));
+        for (File f : all) {
+            if (!f.isFile() || !f.getName().toLowerCase(Locale.ROOT).endsWith(".gguf")) continue;
+            try {
+                arr.put(modelJson(f, f.getAbsolutePath().contains("/external/") || f.getAbsolutePath().contains("Android/data") ? "external" : "internal"));
+            } catch (Exception ignored) {
+            }
+        }
+        return arr;
+    }
+
+    private JSONObject statusJson() {
+        JSONObject o = new JSONObject();
+        try {
+            Process p = serverProcess;
+            o.put("status", serverState);
+            o.put("backend", activeBackend);
+            o.put("port", serverPort);
+            o.put("error", serverError);
+            o.put("model", activeModelPath);
+            o.put("threads", activeThreads);
+            o.put("ctx", activeCtx);
+            o.put("alive", p != null && p.isAlive());
+            o.put("pid", p == null ? -1 : 0);
+            o.put("log", serverLog == null ? "" : serverLog.getAbsolutePath());
+        } catch (Exception ignored) {
+        }
+        return o;
+    }
+
+    private void emitStatus() {
+        try {
+            JSONObject e = new JSONObject();
+            e.put("type", "serverStatus");
+            e.put("data", statusJson());
+            emit(e);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private int pickPort() {
+        try (ServerSocket ss = new ServerSocket(0)) {
+            ss.setReuseAddress(true);
+            return ss.getLocalPort();
+        } catch (Exception e) {
+            return 18081;
+        }
+    }
+
+    private boolean health(int port) {
+        HttpURLConnection conn = null;
+        try {
+            URL u = new URL("http://127.0.0.1:" + port + "/health");
+            conn = (HttpURLConnection) u.openConnection();
+            conn.setConnectTimeout(500);
+            conn.setReadTimeout(800);
+            int code = conn.getResponseCode();
+            return code == 200;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private String tailLog(File f) {
+        try (FileInputStream in = new FileInputStream(f)) {
+            long len = in.getChannel().size();
+            long skip = Math.max(0, len - 600);
+            in.skip(skip);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[1024];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            String s = bos.toString("UTF-8").trim();
+            return s.length() > 500 ? s.substring(s.length() - 500) : s;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private void stopServerInternal() {
+        stopVoxWorkers();
+        Process p = serverProcess;
+        serverProcess = null;
+        serverState = "stopped";
+        serverPort = 0;
+        serverError = "";
+        activeModelPath = "";
+        if (p != null) {
+            try {
+                p.destroy();
+                if (!p.waitFor(1500, java.util.concurrent.TimeUnit.MILLISECONDS)) p.destroyForcibly();
+            } catch (Exception e) {
+                try {
+                    p.destroyForcibly();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private VxWorker startVoxWorker(String src, String tgt) throws Exception {
+        String libDir = getApplicationInfo().nativeLibraryDir;
+        File bin = new File(libDir, "libvoxnexus_cli.so");
+        if (!bin.isFile()) throw new IOException("内置 VoxNexus 引擎缺失");
+        String model = activeModelPath;
+        if (model == null || model.isEmpty() || !new File(model).isFile()) {
+            throw new IOException("未选择 VoxNexus 模型文件");
+        }
+        ProcessBuilder pb = new ProcessBuilder(bin.getAbsolutePath(), "-m", model, "-s", src, "-t", tgt,
+                "--max-input-tokens", "512", "--max-output-tokens", "512");
+        pb.environment().put("LD_LIBRARY_PATH", libDir);
+        pb.environment().put("GGML_BACKEND_PATH", libDir);
+        Process p = pb.start();
+        final VxWorker w = new VxWorker();
+        w.process = p;
+        w.stdin = new BufferedWriter(new OutputStreamWriter(p.getOutputStream(), StandardCharsets.UTF_8));
+        w.stdout = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
+        final InputStream errStream = p.getErrorStream();
+        Thread et = new Thread(() -> {
+            try (BufferedReader er = new BufferedReader(new InputStreamReader(errStream, StandardCharsets.UTF_8));
+                 FileOutputStream fos = new FileOutputStream(new File(getFilesDir(), "voxnexus.log"), true)) {
+                String line;
+                while ((line = er.readLine()) != null) {
+                    if (line.contains("error")) w.lastError = line;
+                    fos.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+                    fos.flush();
+                }
+            } catch (Exception ignored) {
+            }
+        }, "vox-err");
+        et.setDaemon(true);
+        et.start();
+        return w;
+    }
+
+    private void stopVoxWorkers() {
+        synchronized (vxLock) {
+            for (VxWorker w : vxWorkers.values()) {
+                try {
+                    w.stdin.close();
+                } catch (Exception ignored) {
+                }
+                try {
+                    w.process.destroy();
+                    if (!w.process.waitFor(800, java.util.concurrent.TimeUnit.MILLISECONDS)) w.process.destroyForcibly();
+                } catch (Exception ignored) {
+                }
+            }
+            vxWorkers.clear();
+        }
+    }
+
+    private String voxTranslateInternal(String text, String src, String tgt) {
+        JSONObject o = new JSONObject();
+        try {
+            String line = text == null ? "" : text.replace('\r', ' ').replace('\n', ' ').trim();
+            if (line.isEmpty()) {
+                o.put("ok", true);
+                o.put("text", "");
+                return o.toString();
+            }
+            String key = src + "->" + tgt;
+            synchronized (vxLock) {
+                VxWorker w = vxWorkers.get(key);
+                if (w != null && !w.process.isAlive()) {
+                    try {
+                        w.process.destroyForcibly();
+                    } catch (Exception ignored) {
+                    }
+                    vxWorkers.remove(key);
+                    w = null;
+                }
+                if (w == null) {
+                    while (vxWorkers.size() >= 4) {
+                        Iterator<Map.Entry<String, VxWorker>> it = vxWorkers.entrySet().iterator();
+                        if (!it.hasNext()) break;
+                        Map.Entry<String, VxWorker> e = it.next();
+                        try {
+                            e.getValue().stdin.close();
+                        } catch (Exception ignored) {
+                        }
+                        try {
+                            e.getValue().process.destroy();
+                        } catch (Exception ignored) {
+                        }
+                        it.remove();
+                    }
+                    w = startVoxWorker(src, tgt);
+                    vxWorkers.put(key, w);
+                }
+                w.lastError = "";
+                w.stdin.write(line);
+                w.stdin.write('\n');
+                w.stdin.flush();
+                String out = w.stdout.readLine();
+                if (out == null || (out.isEmpty() && !line.isEmpty())) {
+                    Thread.sleep(80);
+                    String err = w.lastError == null ? "" : w.lastError;
+                    vxWorkers.remove(key);
+                    try {
+                        w.process.destroyForcibly();
+                    } catch (Exception ignored) {
+                    }
+                    o.put("ok", false);
+                    o.put("error", err.isEmpty() ? (out == null ? "VoxNexus 引擎已退出" : "VoxNexus 翻译失败") : err);
+                    return o.toString();
+                }
+                o.put("ok", true);
+                o.put("text", out);
+                return o.toString();
+            }
+        } catch (Exception e) {
+            try {
+                o.put("ok", false);
+                o.put("error", String.valueOf(e));
+            } catch (Exception ignored) {
+            }
+            return o.toString();
+        }
+    }
+
+    // ---------------- Speech recognition (SenseVoice / sherpa-onnx) ----------------
+
+    private File asrDir() {
+        File d = new File(getExternalFilesDir(null), "asr");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    private File asrModelFile() {
+        return new File(asrDir(), ASR_MODEL_NAME);
+    }
+
+    private File asrTokensFile() {
+        return new File(asrDir(), "tokens.txt");
+    }
+
+    private boolean asrReady() {
+        File m = asrModelFile();
+        File t = asrTokensFile();
+        return m.isFile() && m.length() > 50_000_000L && t.isFile() && t.length() > 1000L;
+    }
+
+    private JSONObject asrJson() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("ready", asrReady());
+            o.put("loaded", asrLoaded);
+            o.put("state", asrStateStr);
+            o.put("recording", recording);
+            o.put("busy", asrBusy);
+            o.put("modelSize", asrModelFile().length());
+            o.put("modelName", ASR_MODEL_NAME);
+        } catch (Exception ignored) {
+        }
+        return o;
+    }
+
+    private File parakeetDir() {
+        File d = new File(getExternalFilesDir(null), "parakeet");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    private File parakeetModelFile() {
+        return new File(parakeetDir(), PARAKEET_MODEL_NAME);
+    }
+
+    private boolean parakeetReady() {
+        File m = parakeetModelFile();
+        return m.isFile() && m.length() >= PARAKEET_MIN_SIZE && isGgufFile(m);
+    }
+
+    private JSONObject parakeetJson() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("ready", parakeetReady());
+            o.put("loaded", parakeetLoaded);
+            o.put("size", parakeetModelFile().length());
+            o.put("name", PARAKEET_MODEL_NAME);
+        } catch (Exception ignored) {
+        }
+        return o;
+    }
+
+    private void emitParakeetReady() {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("type", "parakeetReady");
+            o.put("status", parakeetJson());
+            emit(o);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void emitParakeetError(String msg) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("type", "parakeetError");
+            o.put("error", msg == null ? "外语语音模型处理失败" : msg);
+            emit(o);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private boolean isParakeetLang(String lang) {
+        return lang != null && !lang.isEmpty() && PARAKEET_LANGS.contains("," + lang + ",");
+    }
+
+    private boolean isSenseLang(String lang) {
+        return lang != null && SENSE_LANGS.contains("," + lang + ",");
+    }
+
+    private String resolveAsrEngine(String lang) {
+        boolean p = parakeetReady();
+        boolean sVoice = asrReady();
+        String mode = asrEngineSetting == null ? "auto" : asrEngineSetting;
+        String l = lang == null ? "" : lang;
+        boolean sSup = isSenseLang(l);
+        boolean pSup = isParakeetLang(l);
+        if ("parakeet".equals(mode)) {
+            if (p && pSup) return "parakeet";
+            if (sVoice && sSup) return "sensevoice";
+            return "none";
+        }
+        if ("sensevoice".equals(mode)) {
+            if (sVoice && sSup) return "sensevoice";
+            if (p && pSup) return "parakeet";
+            return "none";
+        }
+        if (l.isEmpty()) {
+            if (sVoice) return "sensevoice";
+            if (p) return "parakeet";
+            return "none";
+        }
+        if (sVoice && sSup) return "sensevoice";
+        if (p && pSup) return "parakeet";
+        return "none";
+    }
+
+    private String normalizeParakeetLang(String lang) {
+        return isParakeetLang(lang) ? lang : "";
+    }
+
+    private boolean prepareAsrRoute() {
+        String eng = resolveAsrEngine(asrLangHint);
+        if ("none".equals(eng)) return false;
+        requestAsrEngine = eng;
+        requestAsrLang = "parakeet".equals(eng) ? normalizeParakeetLang(asrLangHint) : "";
+        return true;
+    }
+
+    private boolean isGgufFile(File f) {
+        try (InputStream in = new FileInputStream(f)) {
+            byte[] head = new byte[4];
+            if (in.read(head) != 4) return false;
+            return head[0] == 'G' && head[1] == 'G' && head[2] == 'U' && head[3] == 'F';
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private boolean isQualcommPlatform() {
+        String hw = Build.HARDWARE == null ? "" : Build.HARDWARE.toLowerCase(Locale.ROOT);
+        if (hw.contains("qcom") || hw.contains("qualcomm")) return true;
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                String soc = Build.SOC_MANUFACTURER;
+                if (soc != null) {
+                    String sl = soc.toLowerCase(Locale.ROOT);
+                    if (sl.contains("qualcomm") || "qti".equals(sl)) return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        String mfr = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.toLowerCase(Locale.ROOT);
+        return mfr.contains("qualcomm");
+    }
+
+    private int parakeetThreads() {
+        int cores = Runtime.getRuntime().availableProcessors();
+        if (cores >= 8) {
+            // 骁龙大小核调度下 4 线程最稳；天玑等全性能核平台用 6 线程更快。
+            return isQualcommPlatform() ? 4 : 6;
+        }
+        if (cores >= 6) return 4;
+        return Math.max(2, Math.min(4, cores));
+    }
+
+    private static float[] pcm16ToFloat(byte[] pcm) {
+        int n = pcm.length / 2;
+        float[] samples = new float[n];
+        for (int i = 0; i < n; i++) {
+            short s = (short) ((pcm[2 * i] & 0xFF) | (pcm[2 * i + 1] << 8));
+            samples[i] = s / 32768.0f;
+        }
+        return samples;
+    }
+
+    private void emitAsrPartial(String text, String side) {
+        if (text == null || text.isEmpty()) return;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("type", "asrPartial");
+            o.put("text", text);
+            attachVoiceMode(o, side);
+            emit(o);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void runAsrStreamWorker(AsrStreamSession s) {
+        try {
+            boolean useParakeet = "parakeet".equals(s.engine);
+            if (useParakeet) {
+                if (!parakeetLoaded) {
+                    String err = ParakeetEngine.INSTANCE.init(parakeetModelFile().getAbsolutePath(), parakeetThreads());
+                    if (err != null && !err.isEmpty()) throw new IllegalStateException(err);
+                    parakeetLoaded = true;
+                }
+            } else {
+                if (!asrLoaded) {
+                    SenseVoiceEngine.INSTANCE.init(asrModelFile().getAbsolutePath(), asrTokensFile().getAbsolutePath(), 4);
+                    asrLoaded = true;
+                }
+            }
+            while (!s.cancelled) {
+                byte[] chunk = s.queue.take();
+                if (chunk.length == 0) break;
+                if (s.cancelled) break;
+                String text;
+                if (useParakeet) {
+                    text = ParakeetEngine.INSTANCE.recognize(pcm16ToFloat(chunk), s.lang);
+                } else {
+                    text = SenseVoiceEngine.INSTANCE.recognize(pcm16ToFloat(chunk), ASR_SAMPLE_RATE);
+                }
+                if (s.cancelled) break;
+                if (text != null && !text.trim().isEmpty()) s.parts.add(text.trim());
+                if (!s.cancelled) emitAsrPartial(s.fullText(), s.side);
+            }
+        } catch (Throwable e) {
+            if (!s.cancelled) s.error = e;
+        }
+    }
+
+    private void cancelAsrStream() {
+        AsrStreamSession s = asrStream;
+        asrStream = null;
+        if (s != null) {
+            s.cancelled = true;
+            s.queue.clear();
+            s.queue.offer(new byte[0]);
+            if (s.worker != null) {
+                try { s.worker.interrupt(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private void finishAsrStream(AsrStreamSession s, long durMs, String icSide, long waitStart) {
+        try {
+            if (s.worker != null) s.worker.join(120000);
+            if (s.cancelled) return;
+            if (s.error != null) throw s.error;
+            String text = s.fullText().trim();
+            long elapsed = System.currentTimeMillis() - waitStart;
+            asrBusy = false;
+            asrStateStr = "idle";
+            JSONObject o = new JSONObject();
+            o.put("type", "asrResult");
+            o.put("text", text);
+            o.put("elapsedMs", elapsed);
+            o.put("audioMs", durMs);
+            o.put("engine", s.engine);
+            o.put("streamed", true);
+            o.put("threads", "parakeet".equals(s.engine) ? parakeetThreads() : 4);
+            attachVoiceMode(o, icSide);
+            emit(o);
+        } catch (Throwable e) {
+            if (s.cancelled) return;
+            asrBusy = false;
+            asrStateStr = "idle";
+            emitAsrError("语音识别失败：" + (e.getMessage() == null ? e.toString() : e.getMessage()), icSide);
+            emitAsrState("idle", icSide);
+        } finally {
+            if (asrStream == s) asrStream = null;
+        }
+    }
+
+    private void attachVoiceMode(JSONObject o, String side) {
+        if (side == null) return;
+        try {
+            o.put("mode", "intercom");
+            o.put("side", side);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void emitAsrState(String state) {
+        emitAsrState(state, intercomSide);
+    }
+
+    private void emitAsrState(String state, String side) {
+        asrStateStr = state;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("type", "asrState");
+            o.put("state", state);
+            attachVoiceMode(o, side);
+            emit(o);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void emitAsrError(String msg) {
+        emitAsrError(msg, intercomSide);
+    }
+
+    private void emitAsrError(String msg, String side) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("type", "asrError");
+            o.put("error", msg == null ? "语音识别失败" : msg);
+            attachVoiceMode(o, side);
+            emit(o);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void emitAsrReady() {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("type", "asrReady");
+            o.put("status", asrJson());
+            emit(o);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void startVoiceInputOnMain() {
+        if (recording) return;
+        if (asrBusy) {
+            emitAsrError("正在识别上一句语音，请稍候");
+            return;
+        }
+        if (!prepareAsrRoute()) {
+            String ic = intercomSide;
+            intercomSide = null;
+            emitAsrError("语音模型尚未就绪，请先到设置页下载或导入语音模型", ic);
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            emitAsrState("requesting");
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO_PERM);
+            return;
+        }
+        beginRecording();
+    }
+
+    private void beginRecording() {
+        if (recording) return;
+        if (!prepareAsrRoute()) {
+            String ic = intercomSide;
+            intercomSide = null;
+            emitAsrError("语音模型尚未就绪，请先到设置页下载或导入语音模型", ic);
+            return;
+        }
+        try {
+            int minBuf = AudioRecord.getMinBufferSize(ASR_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            int bufSize = Math.max(minBuf * 2, 3200);
+            audioRecord = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, ASR_SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
+            if (audioRecord.getState() != AudioRecord.STATE_INITIALIZED) {
+                try {
+                    audioRecord.release();
+                } catch (Exception ignored) {
+                }
+                audioRecord = null;
+                String ic = intercomSide;
+                intercomSide = null;
+                emitAsrError("麦克风初始化失败", ic);
+                return;
+            }
+            pcmBuffer = new ByteArrayOutputStream(ASR_SAMPLE_RATE * 2 * 30);
+            AsrStreamSession sess = new AsrStreamSession(++asrStreamGen, requestAsrEngine, intercomSide, requestAsrLang);
+            sess.worker = new Thread(() -> runAsrStreamWorker(sess), "hytrans-asr-stream");
+            asrStream = sess;
+            sess.worker.start();
+            recording = true;
+            recordStartedAt = System.currentTimeMillis();
+            asrStateStr = "recording";
+            audioRecord.startRecording();
+            recordThread = new Thread(() -> {
+                byte[] buf = new byte[3200];
+                int total = 0;
+                boolean speech = false;
+                int silenceFrames = 0;
+                boolean pSpeech = false;
+                int pSilenceFrames = 0;
+                while (recording && total < ASR_SAMPLE_RATE * 2 * 60) {
+                    int n;
+                    try {
+                        n = audioRecord.read(buf, 0, buf.length);
+                    } catch (Exception ex) {
+                        break;
+                    }
+                    if (n <= 0) continue;
+                    double rms = 0;
+                    if (asrStream != null || intercomSide != null) {
+                        double sum = 0;
+                        int cnt = n / 2;
+                        for (int i = 0; i + 1 < n; i += 2) {
+                            short sv = (short) ((buf[i] & 0xFF) | (buf[i + 1] << 8));
+                            sum += (double) sv * sv;
+                        }
+                        rms = cnt > 0 ? Math.sqrt(sum / cnt) : 0;
+                    }
+                    byte[] cutChunk = null;
+                    AsrStreamSession cutSess = null;
+                    synchronized (pcmBuffer) {
+                        pcmBuffer.write(buf, 0, n);
+                        total += n;
+                        AsrStreamSession s = asrStream;
+                        if (s != null && !s.cancelled) {
+                            if (rms > 450.0) {
+                                pSpeech = true;
+                                pSilenceFrames = 0;
+                            } else if (pSpeech) {
+                                pSilenceFrames++;
+                            }
+                            int pending = total - s.cutBytes;
+                            int minCut = ASR_SAMPLE_RATE * 2 * 5;
+                            int maxCut = ASR_SAMPLE_RATE * 2 * 10;
+                            boolean silentCut = pending >= minCut && pSpeech && pSilenceFrames >= 6;
+                            boolean hardCut = pending >= maxCut;
+                            if ((silentCut || hardCut) && pending >= ASR_SAMPLE_RATE * 2) {
+                                byte[] all = pcmBuffer.toByteArray();
+                                cutChunk = new byte[pending];
+                                System.arraycopy(all, s.cutBytes, cutChunk, 0, pending);
+                                s.cutBytes = total;
+                                cutSess = s;
+                                pSpeech = false;
+                                pSilenceFrames = 0;
+                            }
+                        }
+                    }
+                    if (cutChunk != null && cutSess != null && !cutSess.cancelled) {
+                        cutSess.queue.offer(cutChunk);
+                    }
+                    if (intercomSide != null) {
+                        if (rms > 450.0) {
+                            speech = true;
+                            silenceFrames = 0;
+                        } else if (speech) {
+                            silenceFrames++;
+                        }
+                        // 对讲模式：说完停顿约 1.1 秒自动结束；单句最长 20 秒
+                        if ((speech && silenceFrames >= 11) || total >= ASR_SAMPLE_RATE * 2 * 20) {
+                            mainHandler.post(() -> {
+                                if (recording) stopVoiceInputInternal();
+                            });
+                            break;
+                        }
+                    }
+                    if (total >= ASR_SAMPLE_RATE * 2 * 60) {
+                        mainHandler.post(() -> {
+                            if (recording) stopVoiceInputInternal();
+                        });
+                        break;
+                    }
+                }
+            }, "hytrans-rec");
+            recordThread.start();
+            emitAsrState("recording");
+        } catch (Exception e) {
+            cancelAsrStream();
+            recording = false;
+            releaseAudioRecord();
+            String ic = intercomSide;
+            intercomSide = null;
+            emitAsrError("录音启动失败：" + e.getMessage(), ic);
+        }
+    }
+
+    private void releaseAudioRecord() {
+        try {
+            if (audioRecord != null) {
+                try {
+                    audioRecord.stop();
+                } catch (Exception ignored) {
+                }
+                try {
+                    audioRecord.release();
+                } catch (Exception ignored) {
+                }
+                audioRecord = null;
+            }
+            if (recordThread != null) {
+                try {
+                    recordThread.join(600);
+                } catch (Exception ignored) {
+                }
+                recordThread = null;
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void stopVoiceInputInternal() {
+        if (!recording) {
+            emitAsrState(asrBusy ? "processing" : "idle");
+            return;
+        }
+        recording = false;
+        releaseAudioRecord();
+        byte[] pcm;
+        AsrStreamSession stream;
+        int tailStart;
+        synchronized (pcmBuffer) {
+            pcm = pcmBuffer.toByteArray();
+            stream = asrStream;
+            tailStart = stream != null ? stream.cutBytes : pcm.length;
+        }
+        long durMs = System.currentTimeMillis() - recordStartedAt;
+        final String icSide = intercomSide;
+        intercomSide = null;
+        if (pcm.length < ASR_SAMPLE_RATE / 2) {
+            cancelAsrStream();
+            asrStateStr = "idle";
+            emitAsrError("录音时间太短，请说话后再停止", icSide);
+            emitAsrState("idle", icSide);
+            return;
+        }
+        asrBusy = true;
+        asrStateStr = "processing";
+        emitAsrState("processing", icSide);
+        if (stream != null && !stream.cancelled) {
+            int tailLen = pcm.length - tailStart;
+            if (tailLen >= 3200) {
+                byte[] tail = new byte[tailLen];
+                System.arraycopy(pcm, tailStart, tail, 0, tailLen);
+                stream.queue.offer(tail);
+            }
+            stream.queue.offer(new byte[0]);
+            final long finalDur = durMs;
+            final long waitStart = System.currentTimeMillis();
+            new Thread(() -> finishAsrStream(stream, finalDur, icSide, waitStart), "hytrans-asr-final").start();
+            return;
+        }
+        final byte[] audio = pcm;
+        new Thread(() -> recognizePcm(audio, durMs, icSide), "hytrans-asr").start();
+    }
+
+    private void recognizePcm(byte[] pcm, long durMs, String icSide) {
+        String engine = requestAsrEngine;
+        String lang = requestAsrLang;
+        try {
+            float[] samples = pcm16ToFloat(pcm);
+            if ("parakeet".equals(engine)) {
+                if (!parakeetLoaded) {
+                    asrStateStr = "loading";
+                    emitAsrState("loading", icSide);
+                    String err = ParakeetEngine.INSTANCE.init(parakeetModelFile().getAbsolutePath(), parakeetThreads());
+                    if (err != null && !err.isEmpty()) throw new IllegalStateException(err);
+                    parakeetLoaded = true;
+                    asrStateStr = "processing";
+                    emitAsrState("processing", icSide);
+                }
+            } else {
+                if (!asrLoaded) {
+                    asrStateStr = "loading";
+                    emitAsrState("loading", icSide);
+                    SenseVoiceEngine.INSTANCE.init(asrModelFile().getAbsolutePath(), asrTokensFile().getAbsolutePath(), 4);
+                    asrLoaded = true;
+                    asrStateStr = "processing";
+                    emitAsrState("processing", icSide);
+                }
+            }
+            long t0 = System.currentTimeMillis();
+            String text = "parakeet".equals(engine)
+                    ? ParakeetEngine.INSTANCE.recognize(samples, lang)
+                    : SenseVoiceEngine.INSTANCE.recognize(samples, ASR_SAMPLE_RATE);
+            long elapsed = System.currentTimeMillis() - t0;
+            asrBusy = false;
+            asrStateStr = "idle";
+            JSONObject o = new JSONObject();
+            o.put("type", "asrResult");
+            o.put("text", text == null ? "" : text.trim());
+            o.put("elapsedMs", elapsed);
+            o.put("audioMs", durMs);
+            o.put("engine", engine);
+            o.put("streamed", false);
+            o.put("threads", "parakeet".equals(engine) ? parakeetThreads() : 4);
+            attachVoiceMode(o, icSide);
+            emit(o);
+        } catch (Throwable e) {
+            asrBusy = false;
+            asrStateStr = "idle";
+            emitAsrError("语音识别失败：" + (e.getMessage() == null ? e.toString() : e.getMessage()), icSide);
+            emitAsrState("idle", icSide);
+        }
+    }
+
+    private void cancelVoiceInternal(boolean emitEvent) {
+        recording = false;
+        cancelAsrStream();
+        releaseAudioRecord();
+        asrBusy = false;
+        asrStateStr = "idle";
+        intercomSide = null;
+        if (emitEvent) emitAsrState("idle");
+    }
+
+    private void importAsrFiles(List<Uri> uris) {
+        if (recording || asrBusy || parakeetDownloading) {
+            emitAsrError("正在处理语音或模型，请稍候");
+            return;
+        }
+        try {
+            boolean any = false;
+            for (Uri uri : uris) {
+                String display = queryDisplayName(uri);
+                String lower = display.toLowerCase(Locale.ROOT);
+                String targetName;
+                if (lower.contains("token")) targetName = "tokens.txt";
+                else if (lower.endsWith(".onnx")) targetName = ASR_MODEL_NAME;
+                else continue;
+                long total = querySize(uri);
+                File tmp = new File(asrDir(), targetName + ".part");
+                File dst = new File(asrDir(), targetName);
+                try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(tmp)) {
+                    if (in == null) throw new IOException("无法读取 " + display);
+                    byte[] buf = new byte[1024 * 1024];
+                    long copied = 0;
+                    int len;
+                    long lastEmit = 0;
+                    int lastPct = -1;
+                    while ((len = in.read(buf)) > 0) {
+                        out.write(buf, 0, len);
+                        copied += len;
+                        long now = System.currentTimeMillis();
+                        if (now - lastEmit > 150) {
+                            lastEmit = now;
+                            int pct = total > 0 ? (int) Math.min(100, copied * 100 / total) : -1;
+                            if (pct != lastPct) {
+                                lastPct = pct;
+                                JSONObject o = new JSONObject();
+                                o.put("type", "asrProgress");
+                                o.put("stage", "import");
+                                o.put("name", display);
+                                o.put("progress", pct);
+                                o.put("copied", copied);
+                                o.put("total", total);
+                                emit(o);
+                            }
+                        }
+                    }
+                }
+                if (dst.exists()) dst.delete();
+                if (!tmp.renameTo(dst)) {
+                    try { tmp.delete(); } catch (Exception ignored) {}
+                    throw new IOException("保存失败：" + targetName);
+                }
+                any = true;
+                if (ASR_MODEL_NAME.equals(targetName)) {
+                    asrLoaded = false;
+                    try {
+                        SenseVoiceEngine.INSTANCE.reset();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            if (!any) {
+                emitAsrError("请选择 model.int8.onnx 与 tokens.txt 两个文件");
+                return;
+            }
+            if (!asrReady()) {
+                emitAsrError("语音模型不完整：需要同时导入 model.int8.onnx 和 tokens.txt（可多选）");
+                return;
+            }
+            emitAsrReady();
+        } catch (Exception e) {
+            emitAsrError("导入语音模型失败：" + e.getMessage());
+        }
+    }
+
+    private void importParakeetUri(Uri uri) {
+        if (recording || asrBusy || parakeetDownloading) {
+            emitParakeetError("正在处理语音或模型，请稍候");
+            return;
+        }
+        File tmp = null;
+        try {
+            String display = queryDisplayName(uri);
+            String lower = display.toLowerCase(Locale.ROOT);
+            if (!lower.endsWith(".gguf")) {
+                emitParakeetError("请选择 Parakeet GGUF 模型文件（.gguf）");
+                return;
+            }
+            long total = querySize(uri);
+            File dir = parakeetDir();
+            tmp = new File(dir, PARAKEET_MODEL_NAME + ".part");
+            File dst = parakeetModelFile();
+            try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(tmp)) {
+                if (in == null) throw new IOException("无法读取 " + display);
+                byte[] buf = new byte[1024 * 1024];
+                long copied = 0;
+                int len;
+                long lastEmit = 0;
+                int lastPct = -1;
+                while ((len = in.read(buf)) > 0) {
+                    out.write(buf, 0, len);
+                    copied += len;
+                    long now = System.currentTimeMillis();
+                    if (now - lastEmit > 180) {
+                        lastEmit = now;
+                        int pct = total > 0 ? (int) Math.min(100, copied * 100 / total) : -1;
+                        if (pct != lastPct) {
+                            lastPct = pct;
+                            JSONObject o = new JSONObject();
+                            o.put("type", "parakeetProgress");
+                            o.put("stage", "import");
+                            o.put("name", display);
+                            o.put("progress", pct);
+                            o.put("copied", copied);
+                            o.put("total", total);
+                            emit(o);
+                        }
+                    }
+                }
+            }
+            if (tmp.length() < PARAKEET_MIN_SIZE || !isGgufFile(tmp)) {
+                emitParakeetError("模型文件无效：需要 Parakeet TDT 0.6B v3 Q4_K_M GGUF（约 463 MB）");
+                return;
+            }
+            if (dst.exists()) dst.delete();
+            if (!tmp.renameTo(dst)) throw new IOException("保存失败：" + PARAKEET_MODEL_NAME);
+            parakeetLoaded = false;
+            try { ParakeetEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+            emitParakeetReady();
+        } catch (Exception e) {
+            emitParakeetError("导入外语语音模型失败：" + e.getMessage());
+        } finally {
+            if (tmp != null && tmp.exists()) tmp.delete();
+        }
+    }
+
+    private void downloadParakeetFile(String url, File dst, String displayName, long expectedSize) throws Exception {
+        HttpURLConnection conn = null;
+        File tmp = new File(dst.getAbsolutePath() + ".part");
+        boolean ok = false;
+        try {
+            URL u = new URL(url);
+            conn = (HttpURLConnection) u.openConnection();
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(20_000);
+            conn.setReadTimeout(60_000);
+            conn.setRequestProperty("User-Agent", "HyTrans/1.1 Android");
+            int code = conn.getResponseCode();
+            if (code != 200) throw new IOException("HTTP " + code);
+            long total = conn.getContentLengthLong();
+            if (total <= 0) total = expectedSize;
+            try (InputStream in = conn.getInputStream(); OutputStream out = new FileOutputStream(tmp)) {
+                byte[] buf = new byte[128 * 1024];
+                long copied = 0;
+                int len;
+                long lastEmit = 0;
+                int lastPct = -1;
+                while ((len = in.read(buf)) > 0) {
+                    out.write(buf, 0, len);
+                    copied += len;
+                    long now = System.currentTimeMillis();
+                    if (now - lastEmit > 180) {
+                        lastEmit = now;
+                        int pct = total > 0 ? (int) Math.min(100, copied * 100 / total) : -1;
+                        if (pct != lastPct) {
+                            lastPct = pct;
+                            JSONObject o = new JSONObject();
+                            o.put("type", "parakeetProgress");
+                            o.put("stage", "download");
+                            o.put("name", displayName);
+                            o.put("progress", pct);
+                            o.put("copied", copied);
+                            o.put("total", total);
+                            emit(o);
+                        }
+                    }
+                }
+            }
+            if (tmp.length() < PARAKEET_MIN_SIZE || !isGgufFile(tmp)) {
+                throw new IOException("下载文件无效");
+            }
+            if (dst.exists()) dst.delete();
+            if (!tmp.renameTo(dst)) throw new IOException("保存失败：" + displayName);
+            ok = true;
+        } finally {
+            if (conn != null) conn.disconnect();
+            if (!ok && tmp.exists()) tmp.delete();
+        }
+    }
+
+    private void downloadParakeetInternal() {
+        if (parakeetDownloading) {
+            emitParakeetError("正在下载外语语音模型，请稍候");
+            return;
+        }
+        if (recording || asrBusy) {
+            emitParakeetError("正在处理语音，请稍候");
+            return;
+        }
+        parakeetDownloading = true;
+        try {
+            downloadParakeetFile(PARAKEET_MODEL_URL, parakeetModelFile(), PARAKEET_MODEL_NAME, PARAKEET_MODEL_SIZE);
+            parakeetLoaded = false;
+            try { ParakeetEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+            parakeetDownloading = false;
+            emitParakeetReady();
+        } catch (Exception e) {
+            parakeetDownloading = false;
+            emitParakeetError("外语语音模型下载失败：" + e.getMessage());
+        }
+    }
+
+    private void downloadAsrFile(String url, File dst, String displayName, long expectedSize) throws Exception {
+        HttpURLConnection conn = null;
+        File tmp = new File(dst.getAbsolutePath() + ".part");
+        boolean ok = false;
+        try {
+            URL u = new URL(url);
+            conn = (HttpURLConnection) u.openConnection();
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(20_000);
+            conn.setReadTimeout(60_000);
+            conn.setRequestProperty("User-Agent", "HyTrans/1.1 Android");
+            int code = conn.getResponseCode();
+            if (code != 200) throw new IOException("HTTP " + code);
+            long total = conn.getContentLengthLong();
+            if (total <= 0) total = expectedSize;
+            try (InputStream in = conn.getInputStream(); OutputStream out = new FileOutputStream(tmp)) {
+                byte[] buf = new byte[128 * 1024];
+                long copied = 0;
+                int len;
+                long lastEmit = 0;
+                int lastPct = -1;
+                while ((len = in.read(buf)) > 0) {
+                    out.write(buf, 0, len);
+                    copied += len;
+                    long now = System.currentTimeMillis();
+                    if (now - lastEmit > 180) {
+                        lastEmit = now;
+                        int pct = total > 0 ? (int) Math.min(100, copied * 100 / total) : -1;
+                        if (pct != lastPct) {
+                            lastPct = pct;
+                            JSONObject o = new JSONObject();
+                            o.put("type", "asrProgress");
+                            o.put("stage", "download");
+                            o.put("name", displayName);
+                            o.put("progress", pct);
+                            o.put("copied", copied);
+                            o.put("total", total);
+                            emit(o);
+                        }
+                    }
+                }
+            }
+            if (dst.exists()) dst.delete();
+            if (!tmp.renameTo(dst)) throw new IOException("保存失败：" + displayName);
+            ok = true;
+        } finally {
+            if (conn != null) conn.disconnect();
+            if (!ok && tmp.exists()) tmp.delete();
+        }
+    }
+
+    private void downloadAsrInternal() {
+        if (recording || asrBusy || parakeetDownloading) {
+            emitAsrError("正在处理语音或模型，请稍候");
+            return;
+        }
+        asrBusy = true;
+        try {
+            downloadAsrFile(ASR_MODEL_URL, asrModelFile(), ASR_MODEL_NAME, 239_233_841L);
+            downloadAsrFile(ASR_TOKENS_URL, asrTokensFile(), "tokens.txt", 315_894L);
+            asrLoaded = false;
+            try {
+                SenseVoiceEngine.INSTANCE.reset();
+            } catch (Throwable ignored) {
+            }
+            asrBusy = false;
+            emitAsrReady();
+        } catch (Exception e) {
+            asrBusy = false;
+            emitAsrError("语音模型下载失败：" + e.getMessage());
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_AUDIO_PERM) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                beginRecording();
+            } else {
+                String ic = intercomSide;
+                intercomSide = null;
+                asrStateStr = "idle";
+                emitAsrError("未授予麦克风权限，无法使用语音输入", ic);
+                emitAsrState("idle", ic);
+            }
+        }
+    }
+
+    // ---------------- Bridge ----------------
+
+    public class Bridge {
+        @JavascriptInterface
+        public String getDeviceInfo() {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("sdk", Build.VERSION.SDK_INT);
+                o.put("device", Build.MODEL);
+                o.put("manufacturer", Build.MANUFACTURER);
+                o.put("abi", Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "");
+                o.put("nativeDir", getApplicationInfo().nativeLibraryDir);
+                o.put("modelsDir", externalModelsDir().getAbsolutePath());
+                String binName = isVoxVariant() ? "libvoxnexus_cli.so" : "libllama_server.so";
+                File bin = new File(getApplicationInfo().nativeLibraryDir, binName);
+                o.put("engineBinary", bin.exists());
+                o.put("variant", getString(R.string.variant_mode));
+                o.put("appName", getString(R.string.brand_name));
+                o.put("models", collectModels());
+                o.put("status", statusJson());
+                Runtime rt = Runtime.getRuntime();
+                o.put("maxMemoryMb", rt.maxMemory() / (1024 * 1024));
+                o.put("availMemMb", getAvailableMemMb());
+                try {
+                    android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+                    o.put("versionName", pi.versionName == null ? "" : pi.versionName);
+                    o.put("versionCode", Build.VERSION.SDK_INT >= 28 ? (int) pi.getLongVersionCode() : pi.versionCode);
+                } catch (Exception ignored) {
+                }
+            } catch (Exception e) {
+                try {
+                    o.put("error", e.toString());
+                } catch (Exception ignored) {
+                }
+            }
+            return o.toString();
+        }
+
+        @JavascriptInterface
+        public String getRuntimeInfo() {
+            JSONObject o = new JSONObject();
+            try {
+                Debug.MemoryInfo mi = new Debug.MemoryInfo();
+                Debug.getMemoryInfo(mi);
+                o.put("pssMb", mi.getTotalPss() / 1024);
+                o.put("availMemMb", getAvailableMemMb());
+                Runtime rt = Runtime.getRuntime();
+                o.put("maxHeapMb", rt.maxMemory() / 1048576);
+            } catch (Throwable e) {
+                try { o.put("error", String.valueOf(e)); } catch (Exception ignored) {}
+            }
+            return o.toString();
+        }
+
+        @JavascriptInterface
+        public String getVariant() {
+            return getString(R.string.variant_mode);
+        }
+
+        @JavascriptInterface
+        public String voxTranslate(String text, String src, String tgt) {
+            if (!isVoxVariant()) {
+                return "{\"ok\":false,\"error\":\"VoxNexus 引擎不可用\"}";
+            }
+            return voxTranslateInternal(text, src, tgt);
+        }
+
+        @JavascriptInterface
+        public String getEngineCapabilities() {
+            return EngineCapabilities.toJson(MainActivity.this).toString();
+        }
+
+        private long getAvailableMemMb() {
+            try {
+                android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+                android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                return mi.availMem / (1024 * 1024);
+            } catch (Exception e) {
+                return -1;
+            }
+        }
+
+        @JavascriptInterface
+        public String listModels() {
+            return collectModels().toString();
+        }
+
+        @JavascriptInterface
+        public String getServerStatus() {
+            return statusJson().toString();
+        }
+
+        @JavascriptInterface
+        public void setAsrEngine(String engine) {
+            String e = engine == null ? "auto" : engine.trim().toLowerCase(Locale.ROOT);
+            if (!"sensevoice".equals(e) && !"parakeet".equals(e)) e = "auto";
+            asrEngineSetting = e;
+        }
+
+        @JavascriptInterface
+        public void setAsrLang(String lang) {
+            asrLangHint = lang == null ? "" : lang.trim();
+        }
+
+        @JavascriptInterface
+        public String getParakeetStatus() {
+            return parakeetJson().toString();
+        }
+
+        @JavascriptInterface
+        public void importParakeetModel() {
+            mainHandler.post(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("*/*");
+                    startActivityForResult(i, REQ_IMPORT_PARAKEET);
+                } catch (Exception e) {
+                    emitParakeetError("无法打开文件选择器：" + e.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void downloadParakeetModel() {
+            new Thread(MainActivity.this::downloadParakeetInternal, "parakeet-download").start();
+        }
+
+        @JavascriptInterface
+        public String getAsrStatus() {
+            return asrJson().toString();
+        }
+
+        @JavascriptInterface
+        public void startVoiceInput() {
+            mainHandler.post(MainActivity.this::startVoiceInputOnMain);
+        }
+
+        @JavascriptInterface
+        public void stopVoiceInput() {
+            mainHandler.post(MainActivity.this::stopVoiceInputInternal);
+        }
+
+        @JavascriptInterface
+        public void cancelVoiceInput() {
+            mainHandler.post(() -> cancelVoiceInternal(true));
+        }
+
+        @JavascriptInterface
+        public void startIntercomInput(String side) {
+            mainHandler.post(() -> {
+                if (recording || asrBusy) {
+                    toast("正在处理上一句语音，请稍候");
+                    return;
+                }
+                if ("none".equals(resolveAsrEngine(asrLangHint))) {
+                    toast("语音模型尚未就绪，请先到设置页下载或导入语音模型");
+                    return;
+                }
+                intercomSide = "B".equals(side) ? "B" : "A";
+                startVoiceInputOnMain();
+            });
+        }
+
+        @JavascriptInterface
+        public void stopIntercomInput() {
+            mainHandler.post(() -> {
+                if (recording) stopVoiceInputInternal();
+            });
+        }
+
+        @JavascriptInterface
+        public void cancelIntercomInput() {
+            mainHandler.post(() -> {
+                intercomSide = null;
+                cancelVoiceInternal(true);
+            });
+        }
+
+        @JavascriptInterface
+        public void importAsrModel() {
+            mainHandler.post(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("*/*");
+                    i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    startActivityForResult(i, REQ_IMPORT_ASR);
+                } catch (Exception e) {
+                    emitAsrError("无法打开文件选择器：" + e.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void downloadAsrModel() {
+            new Thread(MainActivity.this::downloadAsrInternal, "asr-download").start();
+        }
+
+        @JavascriptInterface
+        public String getSharedText() {
+            String t = sharedText;
+            sharedText = "";
+            return t == null ? "" : t;
+        }
+
+        @JavascriptInterface
+        public void startServer(String modelPath, int threads, int ctx, String optionsJson) {
+            String reqBackend = EngineCapabilities.BACKEND_CPU;
+            String reqRaw = EngineCapabilities.BACKEND_CPU;
+            boolean backendUnknown = false;
+            if (optionsJson != null && !optionsJson.isEmpty()) {
+                try {
+                    reqRaw = new JSONObject(optionsJson).optString("backend", "cpu").toLowerCase(Locale.ROOT);
+                    if (EngineCapabilities.BACKEND_HEXAGON.equals(reqRaw) || EngineCapabilities.BACKEND_CPU.equals(reqRaw)) {
+                        reqBackend = reqRaw;
+                    } else {
+                        backendUnknown = true;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            if (modelPath == null || modelPath.isEmpty()) {
+                serverState = "error";
+                serverError = "未选择模型文件";
+                emitStatus();
+                return;
+            }
+            File mf = new File(modelPath);
+            if (!mf.isFile()) {
+                serverState = "error";
+                serverError = "模型文件不存在：" + modelPath;
+                emitStatus();
+                return;
+            }
+            if (isVoxVariant()) {
+                serverGen.incrementAndGet();
+                stopServerInternal();
+                activeModelPath = modelPath;
+                activeThreads = 1;
+                activeCtx = 512;
+                activeBackend = "voxnexus";
+                File voxBin = new File(getApplicationInfo().nativeLibraryDir, "libvoxnexus_cli.so");
+                if (!voxBin.isFile()) {
+                    serverState = "error";
+                    serverError = "内置 VoxNexus 引擎缺失：" + voxBin.getAbsolutePath();
+                    serverPort = 0;
+                } else {
+                    serverState = "ready";
+                    serverError = "";
+                    serverPort = 1;
+                }
+                emitStatus();
+                return;
+            }
+            if (backendUnknown) {
+                activeBackend = reqRaw;
+                serverState = "error";
+                serverError = "不支持的加速后端：" + reqRaw + "，请使用 CPU 通用或 Hexagon NPU";
+                emitStatus();
+                return;
+            }
+            final boolean useHexagon = EngineCapabilities.BACKEND_HEXAGON.equals(reqBackend);
+            if (useHexagon && !HexagonBackend.isAvailable(MainActivity.this)) {
+                activeBackend = reqBackend;
+                serverState = "error";
+                serverError = "Hexagon NPU 不可用：" + HexagonBackend.unavailableReason(MainActivity.this);
+                emitStatus();
+                return;
+            }
+            final File bin = new File(getApplicationInfo().nativeLibraryDir, "libllama_server.so");
+            if (!bin.isFile()) {
+                serverState = "error";
+                serverError = "内置推理引擎缺失：" + bin.getAbsolutePath();
+                emitStatus();
+                return;
+            }
+            serverGen.incrementAndGet();
+            stopServerInternal();
+            final int gen = serverGen.incrementAndGet();
+            final int th = Math.max(1, Math.min(8, threads));
+            final int cx = Math.max(512, Math.min(8192, ctx));
+            activeModelPath = modelPath;
+            activeThreads = th;
+            activeCtx = cx;
+            activeBackend = reqBackend;
+            serverState = "loading";
+            serverError = "";
+            final int port = pickPort();
+            serverPort = port;
+            emitStatus();
+
+            serverStarter = new Thread(() -> {
+                Process p = null;
+                try {
+                    List<String> cmd = new ArrayList<>();
+                    cmd.add(bin.getAbsolutePath());
+                    cmd.add("-m");
+                    cmd.add(modelPath);
+                    cmd.add("--host");
+                    cmd.add("127.0.0.1");
+                    cmd.add("--port");
+                    cmd.add(String.valueOf(port));
+                    cmd.add("-c");
+                    cmd.add(String.valueOf(cx));
+                    cmd.add("-t");
+                    cmd.add(String.valueOf(th));
+                    cmd.add("-ngl");
+                    cmd.add(useHexagon ? "99" : "0");
+                    // CPU 模式必须显式排除 GPU 设备：-ngl 0 仍可能把部分算子调度到已加载的其他后端
+                    cmd.add("--device");
+                    cmd.add(useHexagon ? "HTP0" : "none");
+                    cmd.add("--jinja");
+                    cmd.add("--alias");
+                    cmd.add("hy-mt3");
+                    cmd.add("-b");
+                    cmd.add("512");
+                    cmd.add("-ub");
+                    cmd.add("512");
+                    ProcessBuilder pb = new ProcessBuilder(cmd);
+                    String libDir = getApplicationInfo().nativeLibraryDir;
+                    // Hexagon 后端经 FastRPC 载入系统 libcdsprpc.so；仅在骁龙 NPU 模式追加 /vendor/lib64，
+                    // 避免其他机型（如天玑）因厂商目录中的旧 libc++.so 干扰平台库解析。
+                    String ldPath = useHexagon ? (libDir + ":/vendor/lib64") : libDir;
+                    pb.environment().put("LD_LIBRARY_PATH", ldPath);
+                    pb.environment().put("GGML_BACKEND_PATH", libDir);
+                    if (useHexagon) {
+                        pb.environment().put("GGML_HEXAGON_DEVICES", "HTP0");
+                        pb.environment().put("GGML_HEXAGON_LIBHTP_DIR", libDir);
+                    }
+                    pb.redirectErrorStream(true);
+                    p = pb.start();
+                    if (gen != serverGen.get()) {
+                        p.destroyForcibly();
+                        return;
+                    }
+                    serverProcess = p;
+                    final Process proc = p;
+                    new Thread(() -> {
+                        try (InputStream is = proc.getInputStream(); FileOutputStream fos = new FileOutputStream(serverLog)) {
+                            byte[] buf = new byte[8192];
+                            int n;
+                            while ((n = is.read(buf)) > 0) {
+                                fos.write(buf, 0, n);
+                                fos.flush();
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }, "llama-log").start();
+
+                    boolean ready = false;
+                    for (int i = 0; i < 240; i++) {
+                        if (gen != serverGen.get()) return;
+                        if (!proc.isAlive()) {
+                            serverState = "error";
+                            serverError = "引擎进程已退出（" + proc.exitValue() + "）：" + tailLog(serverLog);
+                            emitStatus();
+                            return;
+                        }
+                        if (health(port)) {
+                            ready = true;
+                            break;
+                        }
+                        Thread.sleep(500);
+                    }
+                    if (gen != serverGen.get()) return;
+                    if (ready) {
+                        serverState = "ready";
+                        serverError = "";
+                        emitStatus();
+                        // 运行期监控：进程若崩溃/被杀则上报 error，前端（GPU 等后端）会自动回退 CPU 并重启。
+                        int exitCode = proc.waitFor();
+                        if (gen == serverGen.get() && "ready".equals(serverState)) {
+                            serverState = "error";
+                            serverError = "引擎进程运行中退出（" + exitCode + "）：" + tailLog(serverLog);
+                            emitStatus();
+                        }
+                    } else {
+                        serverState = "error";
+                        serverError = "模型加载超时：" + tailLog(serverLog);
+                        emitStatus();
+                        proc.destroy();
+                    }
+                } catch (Exception e) {
+                    if (gen == serverGen.get()) {
+                        serverState = "error";
+                        serverError = "启动引擎失败：" + e;
+                        emitStatus();
+                    }
+                    if (p != null) try {
+                        p.destroyForcibly();
+                    } catch (Exception ignored) {
+                    }
+                }
+            }, "llama-start");
+            serverStarter.start();
+        }
+
+        @JavascriptInterface
+        public void stopServer() {
+            serverGen.incrementAndGet();
+            stopServerInternal();
+            emitStatus();
+        }
+
+        @JavascriptInterface
+        public void importModel() {
+            mainHandler.post(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("*/*");
+                    i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"*/*"});
+                    startActivityForResult(i, REQ_IMPORT_MODEL);
+                } catch (Exception e) {
+                    toast("无法打开文件选择器：" + e.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void deleteModel(String path) {
+            try {
+                File f = new File(path).getCanonicalFile();
+                boolean allowed = false;
+                for (File dir : new File[]{externalModelsDir(), internalModelsDir()}) {
+                    if (f.getAbsolutePath().startsWith(dir.getCanonicalPath() + File.separator)) allowed = true;
+                }
+                if (!allowed) {
+                    toast("只能删除应用模型目录内的文件");
+                    return;
+                }
+                if (isServerUsing(path)) {
+                    stopServer();
+                }
+                if (f.delete()) {
+                    JSONObject o = new JSONObject();
+                    o.put("type", "modelDeleted");
+                    o.put("name", f.getName());
+                    o.put("path", path);
+                    o.put("models", collectModels());
+                    emit(o);
+                } else {
+                    toast("删除失败");
+                }
+            } catch (Exception e) {
+                toast("删除失败：" + e.getMessage());
+            }
+        }
+
+        @JavascriptInterface
+        public void pickTextFile() {
+            mainHandler.post(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("*/*");
+                    i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                            "text/*",
+                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            "application/msword",
+                            "application/json",
+                            "application/x-subrip"
+                    });
+                    startActivityForResult(i, REQ_PICK_TEXT);
+                } catch (Exception e) {
+                    toast("无法打开文件选择器：" + e.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void exportText(String filename, String content) {
+            pendingExportName = (filename == null || filename.trim().isEmpty()) ? "hytrans-export.txt" : filename.trim();
+            pendingExportContent = content == null ? "" : content;
+            mainHandler.post(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("text/plain");
+                    i.putExtra(Intent.EXTRA_TITLE, pendingExportName);
+                    startActivityForResult(i, REQ_EXPORT_TEXT);
+                } catch (Exception e) {
+                    toast("无法导出：" + e.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void copyText(String text) {
+            mainHandler.post(() -> {
+                try {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    cm.setPrimaryClip(ClipData.newPlainText("hytrans", text == null ? "" : text));
+                    toast("已复制到剪贴板");
+                } catch (Exception e) {
+                    toast("复制失败");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void shareText(String text) {
+            mainHandler.post(() -> {
+                try {
+                    Intent send = new Intent(Intent.ACTION_SEND);
+                    send.setType("text/plain");
+                    send.putExtra(Intent.EXTRA_TEXT, text == null ? "" : text);
+                    startActivity(Intent.createChooser(send, "分享译文"));
+                } catch (Exception e) {
+                    toast("分享失败");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void speak(String text, String lang) {
+            mainHandler.post(() -> {
+                if (text == null || text.trim().isEmpty()) return;
+                if (!ttsReady) {
+                    if (ttsInitFailed) {
+                        toast("系统语音引擎不可用，请检查系统“文字转语音”设置");
+                        return;
+                    }
+                    pendingSpeakText = text;
+                    pendingSpeakLang = lang;
+                    toast("语音引擎初始化中…");
+                    return;
+                }
+                speakNow(text, lang);
+            });
+        }
+
+        @JavascriptInterface
+        public void stopSpeak() {
+            mainHandler.post(() -> {
+                try {
+                    if (tts != null) tts.stop();
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void toast(String msg) {
+            mainHandler.post(() -> Toast.makeText(MainActivity.this, msg == null ? "" : msg, Toast.LENGTH_SHORT).show());
+        }
+
+        @JavascriptInterface
+        public void setKeepAwake(boolean on) {
+            mainHandler.post(() -> {
+                if (on) acquireWakeLock();
+                else releaseWakeLock();
+            });
+        }
+
+        @JavascriptInterface
+        public void openUrl(String url) {
+            mainHandler.post(() -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                } catch (Exception e) {
+                    toast("无法打开链接");
+                }
+            });
+        }
+    }
+
+    private boolean isServerUsing(String path) {
+        return path != null && path.equals(activeModelPath)
+                && ("ready".equals(serverState) || "loading".equals(serverState));
+    }
+
+    private void acquireWakeLock() {
+        try {
+            if (wakeLock == null) {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "HyTrans:translate");
+                wakeLock.setReferenceCounted(false);
+            }
+            wakeLock.acquire(30 * 60 * 1000L);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void releaseWakeLock() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        } catch (Exception ignored) {
+        }
+    }
+
+    public void toast(final String msg) {
+        mainHandler.post(() -> {
+            try {
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null) return;
+        final Uri uri = data.getData();
+        if (requestCode == REQ_IMPORT_ASR) {
+            List<Uri> uris = new ArrayList<>();
+            ClipData clip = data.getClipData();
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    Uri u = clip.getItemAt(i).getUri();
+                    if (u != null) uris.add(u);
+                }
+            }
+            if (data.getData() != null) uris.add(data.getData());
+            new Thread(() -> importAsrFiles(uris), "import-asr").start();
+            return;
+        }
+        if (requestCode == REQ_IMPORT_PARAKEET) {
+            if (uri != null) new Thread(() -> importParakeetUri(uri), "import-parakeet").start();
+            return;
+        }
+        if (uri == null) return;
+        if (requestCode == REQ_IMPORT_MODEL) {
+            new Thread(() -> importModelFromUri(uri), "import-model").start();
+        } else if (requestCode == REQ_PICK_TEXT) {
+            new Thread(() -> loadTextFromUri(uri), "read-text").start();
+        } else if (requestCode == REQ_EXPORT_TEXT) {
+            new Thread(() -> exportToUri(uri), "export-text").start();
+        }
+    }
+
+    private void importModelFromUri(Uri uri) {
+        File tmp = null;
+        try {
+            String display = queryDisplayName(uri);
+            String safe = display.replaceAll("[\\\\/:*?\"<>|]", "_");
+            if (!safe.toLowerCase(Locale.ROOT).endsWith(".gguf")) safe = safe + ".gguf";
+            long total = querySize(uri);
+            File dir = externalModelsDir();
+            tmp = new File(dir, safe + ".part");
+            File dst = new File(dir, safe);
+            try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(tmp)) {
+                if (in == null) throw new IOException("无法读取选择的文件");
+                byte[] buf = new byte[1024 * 1024];
+                long copied = 0;
+                int n;
+                int lastPct = -1;
+                long lastEmit = 0;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                    copied += n;
+                    long now = System.currentTimeMillis();
+                    if (now - lastEmit > 120) {
+                        lastEmit = now;
+                        int pct = total > 0 ? (int) Math.min(100, copied * 100 / total) : -1;
+                        if (pct != lastPct) {
+                            lastPct = pct;
+                            JSONObject o = new JSONObject();
+                            o.put("type", "modelImportProgress");
+                            o.put("name", display);
+                            o.put("progress", pct);
+                            o.put("copied", copied);
+                            o.put("total", total);
+                            emit(o);
+                        }
+                    }
+                }
+            }
+            if (!isGgufFile(tmp) || tmp.length() < 1_000_000L) {
+                throw new IOException("选择的文件不是有效的 GGUF 模型");
+            }
+            if (dst.exists()) dst.delete();
+            if (!tmp.renameTo(dst)) throw new IOException("保存模型失败");
+            tmp = null;
+            JSONObject o = new JSONObject();
+            o.put("type", "modelImported");
+            o.put("name", dst.getName());
+            o.put("path", dst.getAbsolutePath());
+            o.put("size", dst.length());
+            o.put("models", collectModels());
+            emit(o);
+        } catch (Exception e) {
+            if (tmp != null) try {
+                tmp.delete();
+            } catch (Exception ignored) {
+            }
+            JSONObject o = new JSONObject();
+            try {
+                o.put("type", "modelImportError");
+                o.put("error", e.toString());
+            } catch (Exception ignored) {
+            }
+            emit(o);
+        }
+    }
+
+    private void loadTextFromUri(Uri uri) {
+        try {
+            String name = queryDisplayName(uri);
+            String lower = name.toLowerCase(Locale.ROOT);
+            String text;
+            String kind = "text";
+            if (lower.endsWith(".docx")) {
+                text = readDocx(uri);
+                kind = "docx";
+            } else if (lower.endsWith(".doc") || lower.endsWith(".pdf") || lower.endsWith(".pptx")) {
+                throw new IOException("暂不支持该格式，请先转为 .docx 或 .txt 后导入");
+            } else {
+                text = readPlainText(uri);
+            }
+            text = text.replace("\r\n", "\n").replace('\r', '\n').replaceAll("\n{3,}", "\n\n").trim();
+            if (text.length() > MAX_TEXT_CHARS) text = text.substring(0, MAX_TEXT_CHARS) + "\n…（内容过长，已截断）";
+            JSONObject o = new JSONObject();
+            o.put("type", "fileText");
+            o.put("name", name);
+            o.put("kind", kind);
+            o.put("text", text);
+            emit(o);
+        } catch (Exception e) {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("type", "fileTextError");
+                o.put("error", e.getMessage() == null ? e.toString() : e.getMessage());
+            } catch (Exception ignored) {
+            }
+            emit(o);
+        }
+    }
+
+    private String readPlainText(Uri uri) throws Exception {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new IOException("无法读取文件");
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[65536];
+            int n;
+            long total = 0;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > MAX_TEXT_BYTES) throw new IOException("文本文件过大（超过 6MB），请拆分后导入");
+                bos.write(buf, 0, n);
+            }
+            byte[] bytes = bos.toByteArray();
+            CharsetDecoder dec = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT);
+            try {
+                String s = dec.decode(ByteBuffer.wrap(bytes)).toString();
+                if (s.startsWith("\uFEFF")) s = s.substring(1);
+                return s;
+            } catch (CharacterCodingException e) {
+                return new String(bytes, Charset.forName("GB18030"));
+            }
+        }
+    }
+
+    private String readDocx(Uri uri) throws Exception {
+        try (InputStream in = getContentResolver().openInputStream(uri); ZipInputStream zis = new ZipInputStream(in)) {
+            if (in == null) throw new IOException("无法读取文件");
+            ZipEntry ze;
+            while ((ze = zis.getNextEntry()) != null) {
+                if ("word/document.xml".equals(ze.getName())) {
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = zis.read(buf)) > 0) bos.write(buf, 0, n);
+                    String xml = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+                    String x = xml.replaceAll("(?i)<w:tab[^>]*/>", "\t")
+                            .replaceAll("(?i)<w:br[^>]*/>", "\n")
+                            .replaceAll("(?i)</w:p>", "\n")
+                            .replaceAll("(?i)</w:tc>", "\t");
+                    x = x.replaceAll("<[^>]+>", "");
+                    return decodeXml(x);
+                }
+            }
+            throw new IOException("docx 内未找到正文 document.xml");
+        }
+    }
+
+    private String decodeXml(String s) {
+        StringBuilder sb = new StringBuilder(s.length());
+        int i = 0;
+        while (i < s.length()) {
+            char c = s.charAt(i);
+            if (c == '&') {
+                int semi = s.indexOf(';', i + 1);
+                if (semi > i && semi - i <= 10) {
+                    String ent = s.substring(i + 1, semi);
+                    String rep = null;
+                    if ("amp".equals(ent)) rep = "&";
+                    else if ("lt".equals(ent)) rep = "<";
+                    else if ("gt".equals(ent)) rep = ">";
+                    else if ("quot".equals(ent)) rep = "\"";
+                    else if ("apos".equals(ent)) rep = "'";
+                    else if ("nbsp".equals(ent)) rep = " ";
+                    else if (ent.startsWith("#x") || ent.startsWith("#X")) {
+                        try {
+                            rep = new String(Character.toChars(Integer.parseInt(ent.substring(2), 16)));
+                        } catch (Exception ignored) {
+                        }
+                    } else if (ent.startsWith("#")) {
+                        try {
+                            rep = new String(Character.toChars(Integer.parseInt(ent.substring(1))));
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    if (rep != null) {
+                        sb.append(rep);
+                        i = semi + 1;
+                        continue;
+                    }
+                }
+            }
+            sb.append(c);
+            i++;
+        }
+        return sb.toString();
+    }
+
+    private void exportToUri(Uri uri) {
+        try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+            if (out == null) throw new IOException("无法写入目标文件");
+            out.write(pendingExportContent.getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            JSONObject o = new JSONObject();
+            o.put("type", "exported");
+            o.put("name", pendingExportName);
+            emit(o);
+        } catch (Exception e) {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("type", "exportError");
+                o.put("error", e.toString());
+            } catch (Exception ignored) {
+            }
+            emit(o);
+        }
+    }
+}
