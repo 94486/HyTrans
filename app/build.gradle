@@ -11,8 +11,8 @@ android {
         applicationId "com.hytrans.app"
         minSdk 29
         targetSdk 34
-        versionCode 18
-        versionName "1.8.3"
+        versionCode 19
+        versionName "1.8.4"
         ndk {
             abiFilters 'arm64-v8a'
         }
@@ -26,8 +26,8 @@ android {
         voxnexus {
             dimension "variant"
             applicationId "com.hytrans.vox"
-            versionCode 8
-            versionName "1.2.3"
+            versionCode 9
+            versionName "1.2.4"
         }
     }
 

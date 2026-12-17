@@ -80,16 +80,14 @@ public class MainActivity extends Activity {
     private static final int REQ_AUDIO_PERM = 1004;
     private static final int REQ_IMPORT_ASR = 1005;
     private static final int REQ_IMPORT_PARAKEET = 1006;
-    private static final String PARAKEET_MODEL_NAME = "parakeet-tdt-0.6b-v3-Q4_K_M.gguf";
+    private static final String PARAKEET_MODEL_NAME = ModelStore.PARAKEET_MODEL_NAME;
     private static final String PARAKEET_MODEL_URL = "https://hf-mirror.com/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/main/parakeet-tdt-0.6b-v3-Q4_K_M.gguf";
     private static final long PARAKEET_MODEL_SIZE = 485_425_504L;
-    private static final long PARAKEET_MIN_SIZE = 400_000_000L;
-    private static final String PARAKEET_LANGS = ",bg,hr,cs,da,nl,en,et,fi,fr,de,el,hu,it,lv,lt,mt,pl,pt,ro,sk,sl,es,sv,ru,uk,";
-    private static final String SENSE_LANGS = ",zh-CN,zh-TW,yue,en,ja,ko,";
+    private static final long PARAKEET_MIN_SIZE = ModelStore.PARAKEET_MIN_SIZE;
     private static final int MAX_TEXT_CHARS = 300_000;
     private static final long MAX_TEXT_BYTES = 6L * 1024 * 1024;
     private static final int ASR_SAMPLE_RATE = 16000;
-    private static final String ASR_MODEL_NAME = "model.int8.onnx";
+    private static final String ASR_MODEL_NAME = ModelStore.ASR_MODEL_NAME;
     private static final String ASR_MODEL_URL = "https://modelscope.cn/models/pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue/resolve/master/model.int8.onnx";
     private static final String ASR_TOKENS_URL = "https://modelscope.cn/models/pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue/resolve/master/tokens.txt";
     private static final String ASR_MODEL_SHA_HINT = "SenseVoice-Small int8";
@@ -139,59 +137,47 @@ public class MainActivity extends Activity {
     private volatile boolean recording = false;
     private volatile long recordStartedAt = 0;
     private ByteArrayOutputStream pcmBuffer;
-    private volatile boolean asrLoaded = false;
     private volatile boolean asrBusy = false;
-    private volatile boolean parakeetLoaded = false;
     private volatile boolean parakeetDownloading = false;
     private volatile String asrStateStr = "idle";
     private volatile String intercomSide = null;
-    private volatile String asrEngineSetting = "auto";
-    private volatile String asrLangHint = "";
-    private volatile String requestAsrEngine = "sensevoice";
-    private volatile String requestAsrLang = "";
-    private volatile AsrStreamSession asrStream = null;
-    private int asrStreamGen = 0;
+    private ModelStore modelStore;
+    private AsrController asrController;
 
-    private static class AsrStreamSession {
-        final int gen;
-        final String engine;
-        final String side;
-        final String lang;
-        final LinkedBlockingQueue<byte[]> queue = new LinkedBlockingQueue<>();
-        final List<String> parts = Collections.synchronizedList(new ArrayList<>());
-        volatile boolean cancelled = false;
-        volatile Throwable error = null;
-        Thread worker;
-        int cutBytes = 0;
-
-        AsrStreamSession(int gen, String engine, String side, String lang) {
-            this.gen = gen;
-            this.engine = engine;
-            this.side = side;
-            this.lang = lang;
+    private final AsrController.Listener asrListener = new AsrController.Listener() {
+        @Override
+        public void onPartial(String text, String side) {
+            emitAsrPartial(text, side);
         }
 
-        private static boolean isCjk(char c) {
-            return (c >= 0x3040 && c <= 0x30FF) || (c >= 0x4E00 && c <= 0x9FFF)
-                    || (c >= 0xAC00 && c <= 0xD7AF) || (c >= 0x1100 && c <= 0x11FF);
-        }
-
-        String fullText() {
-            synchronized (parts) {
-                StringBuilder sb = new StringBuilder();
-                for (String part : parts) {
-                    if (part == null || part.isEmpty()) continue;
-                    if (sb.length() > 0) {
-                        char last = sb.charAt(sb.length() - 1);
-                        char first = part.charAt(0);
-                        if (!(isCjk(last) || isCjk(first))) sb.append(' ');
-                    }
-                    sb.append(part);
-                }
-                return sb.toString();
+        @Override
+        public void onStreamResult(String text, String engine, String side, long elapsedMs, long audioMs, int threads) {
+            asrBusy = false;
+            asrStateStr = "idle";
+            try {
+                JSONObject o = new JSONObject();
+                o.put("type", "asrResult");
+                o.put("text", text == null ? "" : text);
+                o.put("elapsedMs", elapsedMs);
+                o.put("audioMs", audioMs);
+                o.put("engine", engine);
+                o.put("streamed", true);
+                o.put("threads", threads);
+                attachVoiceMode(o, side);
+                emit(o);
+            } catch (Exception ignored) {
             }
         }
-    }
+
+        @Override
+        public void onStreamError(Throwable error, String side) {
+            asrBusy = false;
+            asrStateStr = "idle";
+            String msg = error == null ? "未知错误" : (error.getMessage() == null ? error.toString() : error.getMessage());
+            emitAsrError("语音识别失败：" + msg, side);
+            emitAsrState("idle", side);
+        }
+    };
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -242,7 +228,9 @@ public class MainActivity extends Activity {
         setContentView(root);
 
         serverLog = new File(getFilesDir(), "llama-server.log");
-        ensureModelDir();
+        modelStore = new ModelStore(this);
+        asrController = new AsrController(modelStore, asrListener);
+        modelStore.ensureModelDir();
         initTts();
         webView.loadUrl("file:///android_asset/www/index.html");
     }
@@ -289,15 +277,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         cancelVoiceInternal(false);
-        try {
-            SenseVoiceEngine.INSTANCE.reset();
-        } catch (Throwable ignored) {
-        }
-        try {
-            ParakeetEngine.INSTANCE.reset();
-        } catch (Throwable ignored) {
-        }
-        parakeetLoaded = false;
+        if (asrController != null) asrController.release();
         serverGen.incrementAndGet();
         stopServerInternal();
         if (tts != null) {
@@ -430,23 +410,6 @@ public class MainActivity extends Activity {
         });
     }
 
-    private File externalModelsDir() {
-        File d = new File(getExternalFilesDir(null), "models");
-        if (!d.exists()) d.mkdirs();
-        return d;
-    }
-
-    private File internalModelsDir() {
-        File d = new File(getFilesDir(), "models");
-        if (!d.exists()) d.mkdirs();
-        return d;
-    }
-
-    private void ensureModelDir() {
-        externalModelsDir();
-        internalModelsDir();
-    }
-
     private String queryDisplayName(Uri uri) {
         try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (c != null && c.moveToFirst()) {
@@ -471,34 +434,6 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         return -1;
-    }
-
-    private JSONObject modelJson(File f, String source) throws Exception {
-        JSONObject o = new JSONObject();
-        o.put("name", f.getName());
-        o.put("path", f.getAbsolutePath());
-        o.put("size", f.length());
-        o.put("modified", f.lastModified());
-        o.put("source", source);
-        return o;
-    }
-
-    private JSONArray collectModels() {
-        JSONArray arr = new JSONArray();
-        List<File> all = new ArrayList<>();
-        File[] a = externalModelsDir().listFiles();
-        if (a != null) Collections.addAll(all, a);
-        File[] b = internalModelsDir().listFiles();
-        if (b != null) Collections.addAll(all, b);
-        all.sort(Comparator.comparing(File::getName));
-        for (File f : all) {
-            if (!f.isFile() || !f.getName().toLowerCase(Locale.ROOT).endsWith(".gguf")) continue;
-            try {
-                arr.put(modelJson(f, f.getAbsolutePath().contains("/external/") || f.getAbsolutePath().contains("Android/data") ? "external" : "internal"));
-            } catch (Exception ignored) {
-            }
-        }
-        return arr;
     }
 
     private JSONObject statusJson() {
@@ -715,62 +650,27 @@ public class MainActivity extends Activity {
 
     // ---------------- Speech recognition (SenseVoice / sherpa-onnx) ----------------
 
-    private File asrDir() {
-        File d = new File(getExternalFilesDir(null), "asr");
-        if (!d.exists()) d.mkdirs();
-        return d;
-    }
-
-    private File asrModelFile() {
-        return new File(asrDir(), ASR_MODEL_NAME);
-    }
-
-    private File asrTokensFile() {
-        return new File(asrDir(), "tokens.txt");
-    }
-
-    private boolean asrReady() {
-        File m = asrModelFile();
-        File t = asrTokensFile();
-        return m.isFile() && m.length() > 50_000_000L && t.isFile() && t.length() > 1000L;
-    }
-
     private JSONObject asrJson() {
         JSONObject o = new JSONObject();
         try {
-            o.put("ready", asrReady());
-            o.put("loaded", asrLoaded);
+            o.put("ready", modelStore.asrReady());
+            o.put("loaded", asrController != null && asrController.isSenseLoaded());
             o.put("state", asrStateStr);
             o.put("recording", recording);
             o.put("busy", asrBusy);
-            o.put("modelSize", asrModelFile().length());
+            o.put("modelSize", modelStore.asrModelFile().length());
             o.put("modelName", ASR_MODEL_NAME);
         } catch (Exception ignored) {
         }
         return o;
     }
 
-    private File parakeetDir() {
-        File d = new File(getExternalFilesDir(null), "parakeet");
-        if (!d.exists()) d.mkdirs();
-        return d;
-    }
-
-    private File parakeetModelFile() {
-        return new File(parakeetDir(), PARAKEET_MODEL_NAME);
-    }
-
-    private boolean parakeetReady() {
-        File m = parakeetModelFile();
-        return m.isFile() && m.length() >= PARAKEET_MIN_SIZE && isGgufFile(m);
-    }
-
     private JSONObject parakeetJson() {
         JSONObject o = new JSONObject();
         try {
-            o.put("ready", parakeetReady());
-            o.put("loaded", parakeetLoaded);
-            o.put("size", parakeetModelFile().length());
+            o.put("ready", modelStore.parakeetReady());
+            o.put("loaded", asrController != null && asrController.isParakeetLoaded());
+            o.put("size", modelStore.parakeetModelFile().length());
             o.put("name", PARAKEET_MODEL_NAME);
         } catch (Exception ignored) {
         }
@@ -797,100 +697,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    private boolean isParakeetLang(String lang) {
-        return lang != null && !lang.isEmpty() && PARAKEET_LANGS.contains("," + lang + ",");
-    }
-
-    private boolean isSenseLang(String lang) {
-        return lang != null && SENSE_LANGS.contains("," + lang + ",");
-    }
-
-    private String resolveAsrEngine(String lang) {
-        boolean p = parakeetReady();
-        boolean sVoice = asrReady();
-        String mode = asrEngineSetting == null ? "auto" : asrEngineSetting;
-        String l = lang == null ? "" : lang;
-        boolean sSup = isSenseLang(l);
-        boolean pSup = isParakeetLang(l);
-        if ("parakeet".equals(mode)) {
-            if (p && pSup) return "parakeet";
-            if (sVoice && sSup) return "sensevoice";
-            return "none";
-        }
-        if ("sensevoice".equals(mode)) {
-            if (sVoice && sSup) return "sensevoice";
-            if (p && pSup) return "parakeet";
-            return "none";
-        }
-        if (l.isEmpty()) {
-            if (sVoice) return "sensevoice";
-            if (p) return "parakeet";
-            return "none";
-        }
-        if (sVoice && sSup) return "sensevoice";
-        if (p && pSup) return "parakeet";
-        return "none";
-    }
-
-    private String normalizeParakeetLang(String lang) {
-        return isParakeetLang(lang) ? lang : "";
-    }
-
-    private boolean prepareAsrRoute() {
-        String eng = resolveAsrEngine(asrLangHint);
-        if ("none".equals(eng)) return false;
-        requestAsrEngine = eng;
-        requestAsrLang = "parakeet".equals(eng) ? normalizeParakeetLang(asrLangHint) : "";
-        return true;
-    }
-
-    private boolean isGgufFile(File f) {
-        try (InputStream in = new FileInputStream(f)) {
-            byte[] head = new byte[4];
-            if (in.read(head) != 4) return false;
-            return head[0] == 'G' && head[1] == 'G' && head[2] == 'U' && head[3] == 'F';
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    private boolean isQualcommPlatform() {
-        String hw = Build.HARDWARE == null ? "" : Build.HARDWARE.toLowerCase(Locale.ROOT);
-        if (hw.contains("qcom") || hw.contains("qualcomm")) return true;
-        try {
-            if (Build.VERSION.SDK_INT >= 31) {
-                String soc = Build.SOC_MANUFACTURER;
-                if (soc != null) {
-                    String sl = soc.toLowerCase(Locale.ROOT);
-                    if (sl.contains("qualcomm") || "qti".equals(sl)) return true;
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        String mfr = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.toLowerCase(Locale.ROOT);
-        return mfr.contains("qualcomm");
-    }
-
-    private int parakeetThreads() {
-        int cores = Runtime.getRuntime().availableProcessors();
-        if (cores >= 8) {
-            // 骁龙大小核调度下 4 线程最稳；天玑等全性能核平台用 6 线程更快。
-            return isQualcommPlatform() ? 4 : 6;
-        }
-        if (cores >= 6) return 4;
-        return Math.max(2, Math.min(4, cores));
-    }
-
-    private static float[] pcm16ToFloat(byte[] pcm) {
-        int n = pcm.length / 2;
-        float[] samples = new float[n];
-        for (int i = 0; i < n; i++) {
-            short s = (short) ((pcm[2 * i] & 0xFF) | (pcm[2 * i + 1] << 8));
-            samples[i] = s / 32768.0f;
-        }
-        return samples;
-    }
-
     private void emitAsrPartial(String text, String side) {
         if (text == null || text.isEmpty()) return;
         try {
@@ -900,83 +706,6 @@ public class MainActivity extends Activity {
             attachVoiceMode(o, side);
             emit(o);
         } catch (Exception ignored) {
-        }
-    }
-
-    private void runAsrStreamWorker(AsrStreamSession s) {
-        try {
-            boolean useParakeet = "parakeet".equals(s.engine);
-            if (useParakeet) {
-                if (!parakeetLoaded) {
-                    String err = ParakeetEngine.INSTANCE.init(parakeetModelFile().getAbsolutePath(), parakeetThreads());
-                    if (err != null && !err.isEmpty()) throw new IllegalStateException(err);
-                    parakeetLoaded = true;
-                }
-            } else {
-                if (!asrLoaded) {
-                    SenseVoiceEngine.INSTANCE.init(asrModelFile().getAbsolutePath(), asrTokensFile().getAbsolutePath(), 4);
-                    asrLoaded = true;
-                }
-            }
-            while (!s.cancelled) {
-                byte[] chunk = s.queue.take();
-                if (chunk.length == 0) break;
-                if (s.cancelled) break;
-                String text;
-                if (useParakeet) {
-                    text = ParakeetEngine.INSTANCE.recognize(pcm16ToFloat(chunk), s.lang);
-                } else {
-                    text = SenseVoiceEngine.INSTANCE.recognize(pcm16ToFloat(chunk), ASR_SAMPLE_RATE);
-                }
-                if (s.cancelled) break;
-                if (text != null && !text.trim().isEmpty()) s.parts.add(text.trim());
-                if (!s.cancelled) emitAsrPartial(s.fullText(), s.side);
-            }
-        } catch (Throwable e) {
-            if (!s.cancelled) s.error = e;
-        }
-    }
-
-    private void cancelAsrStream() {
-        AsrStreamSession s = asrStream;
-        asrStream = null;
-        if (s != null) {
-            s.cancelled = true;
-            s.queue.clear();
-            s.queue.offer(new byte[0]);
-            if (s.worker != null) {
-                try { s.worker.interrupt(); } catch (Throwable ignored) {}
-            }
-        }
-    }
-
-    private void finishAsrStream(AsrStreamSession s, long durMs, String icSide, long waitStart) {
-        try {
-            if (s.worker != null) s.worker.join(120000);
-            if (s.cancelled) return;
-            if (s.error != null) throw s.error;
-            String text = s.fullText().trim();
-            long elapsed = System.currentTimeMillis() - waitStart;
-            asrBusy = false;
-            asrStateStr = "idle";
-            JSONObject o = new JSONObject();
-            o.put("type", "asrResult");
-            o.put("text", text);
-            o.put("elapsedMs", elapsed);
-            o.put("audioMs", durMs);
-            o.put("engine", s.engine);
-            o.put("streamed", true);
-            o.put("threads", "parakeet".equals(s.engine) ? parakeetThreads() : 4);
-            attachVoiceMode(o, icSide);
-            emit(o);
-        } catch (Throwable e) {
-            if (s.cancelled) return;
-            asrBusy = false;
-            asrStateStr = "idle";
-            emitAsrError("语音识别失败：" + (e.getMessage() == null ? e.toString() : e.getMessage()), icSide);
-            emitAsrState("idle", icSide);
-        } finally {
-            if (asrStream == s) asrStream = null;
         }
     }
 
@@ -1036,7 +765,7 @@ public class MainActivity extends Activity {
             emitAsrError("正在识别上一句语音，请稍候");
             return;
         }
-        if (!prepareAsrRoute()) {
+        if (asrController == null || !asrController.prepareRoute()) {
             String ic = intercomSide;
             intercomSide = null;
             emitAsrError("语音模型尚未就绪，请先到设置页下载或导入语音模型", ic);
@@ -1052,7 +781,7 @@ public class MainActivity extends Activity {
 
     private void beginRecording() {
         if (recording) return;
-        if (!prepareAsrRoute()) {
+        if (asrController == null || !asrController.prepareRoute()) {
             String ic = intercomSide;
             intercomSide = null;
             emitAsrError("语音模型尚未就绪，请先到设置页下载或导入语音模型", ic);
@@ -1075,10 +804,7 @@ public class MainActivity extends Activity {
                 return;
             }
             pcmBuffer = new ByteArrayOutputStream(ASR_SAMPLE_RATE * 2 * 30);
-            AsrStreamSession sess = new AsrStreamSession(++asrStreamGen, requestAsrEngine, intercomSide, requestAsrLang);
-            sess.worker = new Thread(() -> runAsrStreamWorker(sess), "hytrans-asr-stream");
-            asrStream = sess;
-            sess.worker.start();
+            asrController.startStream(intercomSide);
             recording = true;
             recordStartedAt = System.currentTimeMillis();
             asrStateStr = "recording";
@@ -1088,8 +814,6 @@ public class MainActivity extends Activity {
                 int total = 0;
                 boolean speech = false;
                 int silenceFrames = 0;
-                boolean pSpeech = false;
-                int pSilenceFrames = 0;
                 while (recording && total < ASR_SAMPLE_RATE * 2 * 60) {
                     int n;
                     try {
@@ -1099,7 +823,7 @@ public class MainActivity extends Activity {
                     }
                     if (n <= 0) continue;
                     double rms = 0;
-                    if (asrStream != null || intercomSide != null) {
+                    if (asrController.hasActiveStream() || intercomSide != null) {
                         double sum = 0;
                         int cnt = n / 2;
                         for (int i = 0; i + 1 < n; i += 2) {
@@ -1108,37 +832,12 @@ public class MainActivity extends Activity {
                         }
                         rms = cnt > 0 ? Math.sqrt(sum / cnt) : 0;
                     }
-                    byte[] cutChunk = null;
-                    AsrStreamSession cutSess = null;
                     synchronized (pcmBuffer) {
                         pcmBuffer.write(buf, 0, n);
                         total += n;
-                        AsrStreamSession s = asrStream;
-                        if (s != null && !s.cancelled) {
-                            if (rms > 450.0) {
-                                pSpeech = true;
-                                pSilenceFrames = 0;
-                            } else if (pSpeech) {
-                                pSilenceFrames++;
-                            }
-                            int pending = total - s.cutBytes;
-                            int minCut = ASR_SAMPLE_RATE * 2 * 5;
-                            int maxCut = ASR_SAMPLE_RATE * 2 * 10;
-                            boolean silentCut = pending >= minCut && pSpeech && pSilenceFrames >= 6;
-                            boolean hardCut = pending >= maxCut;
-                            if ((silentCut || hardCut) && pending >= ASR_SAMPLE_RATE * 2) {
-                                byte[] all = pcmBuffer.toByteArray();
-                                cutChunk = new byte[pending];
-                                System.arraycopy(all, s.cutBytes, cutChunk, 0, pending);
-                                s.cutBytes = total;
-                                cutSess = s;
-                                pSpeech = false;
-                                pSilenceFrames = 0;
-                            }
+                        if (asrController.hasActiveStream()) {
+                            asrController.processFrame(pcmBuffer, total, rms);
                         }
-                    }
-                    if (cutChunk != null && cutSess != null && !cutSess.cancelled) {
-                        cutSess.queue.offer(cutChunk);
                     }
                     if (intercomSide != null) {
                         if (rms > 450.0) {
@@ -1166,7 +865,7 @@ public class MainActivity extends Activity {
             recordThread.start();
             emitAsrState("recording");
         } catch (Exception e) {
-            cancelAsrStream();
+            if (asrController != null) asrController.cancelStream();
             recording = false;
             releaseAudioRecord();
             String ic = intercomSide;
@@ -1207,18 +906,18 @@ public class MainActivity extends Activity {
         recording = false;
         releaseAudioRecord();
         byte[] pcm;
-        AsrStreamSession stream;
+        boolean streaming;
         int tailStart;
         synchronized (pcmBuffer) {
             pcm = pcmBuffer.toByteArray();
-            stream = asrStream;
-            tailStart = stream != null ? stream.cutBytes : pcm.length;
+            streaming = asrController.hasActiveStream();
+            tailStart = streaming ? asrController.streamCutBytes(pcm.length) : pcm.length;
         }
         long durMs = System.currentTimeMillis() - recordStartedAt;
         final String icSide = intercomSide;
         intercomSide = null;
         if (pcm.length < ASR_SAMPLE_RATE / 2) {
-            cancelAsrStream();
+            if (asrController != null) asrController.cancelStream();
             asrStateStr = "idle";
             emitAsrError("录音时间太短，请说话后再停止", icSide);
             emitAsrState("idle", icSide);
@@ -1227,17 +926,8 @@ public class MainActivity extends Activity {
         asrBusy = true;
         asrStateStr = "processing";
         emitAsrState("processing", icSide);
-        if (stream != null && !stream.cancelled) {
-            int tailLen = pcm.length - tailStart;
-            if (tailLen >= 3200) {
-                byte[] tail = new byte[tailLen];
-                System.arraycopy(pcm, tailStart, tail, 0, tailLen);
-                stream.queue.offer(tail);
-            }
-            stream.queue.offer(new byte[0]);
-            final long finalDur = durMs;
-            final long waitStart = System.currentTimeMillis();
-            new Thread(() -> finishAsrStream(stream, finalDur, icSide, waitStart), "hytrans-asr-final").start();
+        if (streaming) {
+            asrController.finishStream(pcm, tailStart, durMs, System.currentTimeMillis());
             return;
         }
         final byte[] audio = pcm;
@@ -1245,34 +935,20 @@ public class MainActivity extends Activity {
     }
 
     private void recognizePcm(byte[] pcm, long durMs, String icSide) {
-        String engine = requestAsrEngine;
-        String lang = requestAsrLang;
+        String engine = asrController.getRequestEngine();
+        String lang = asrController.getRequestLang();
         try {
-            float[] samples = pcm16ToFloat(pcm);
-            if ("parakeet".equals(engine)) {
-                if (!parakeetLoaded) {
-                    asrStateStr = "loading";
-                    emitAsrState("loading", icSide);
-                    String err = ParakeetEngine.INSTANCE.init(parakeetModelFile().getAbsolutePath(), parakeetThreads());
-                    if (err != null && !err.isEmpty()) throw new IllegalStateException(err);
-                    parakeetLoaded = true;
-                    asrStateStr = "processing";
-                    emitAsrState("processing", icSide);
-                }
-            } else {
-                if (!asrLoaded) {
-                    asrStateStr = "loading";
-                    emitAsrState("loading", icSide);
-                    SenseVoiceEngine.INSTANCE.init(asrModelFile().getAbsolutePath(), asrTokensFile().getAbsolutePath(), 4);
-                    asrLoaded = true;
-                    asrStateStr = "processing";
-                    emitAsrState("processing", icSide);
-                }
+            float[] samples = AsrController.pcmToSamples(pcm);
+            if (!asrController.isEngineLoaded(engine)) {
+                asrStateStr = "loading";
+                emitAsrState("loading", icSide);
+                String err = asrController.ensureEngineLoaded(engine);
+                if (err != null && !err.isEmpty()) throw new IllegalStateException(err);
+                asrStateStr = "processing";
+                emitAsrState("processing", icSide);
             }
             long t0 = System.currentTimeMillis();
-            String text = "parakeet".equals(engine)
-                    ? ParakeetEngine.INSTANCE.recognize(samples, lang)
-                    : SenseVoiceEngine.INSTANCE.recognize(samples, ASR_SAMPLE_RATE);
+            String text = asrController.recognizeLoaded(engine, samples, lang);
             long elapsed = System.currentTimeMillis() - t0;
             asrBusy = false;
             asrStateStr = "idle";
@@ -1283,7 +959,7 @@ public class MainActivity extends Activity {
             o.put("audioMs", durMs);
             o.put("engine", engine);
             o.put("streamed", false);
-            o.put("threads", "parakeet".equals(engine) ? parakeetThreads() : 4);
+            o.put("threads", asrController.threadsFor(engine));
             attachVoiceMode(o, icSide);
             emit(o);
         } catch (Throwable e) {
@@ -1296,7 +972,7 @@ public class MainActivity extends Activity {
 
     private void cancelVoiceInternal(boolean emitEvent) {
         recording = false;
-        cancelAsrStream();
+        if (asrController != null) asrController.cancelStream();
         releaseAudioRecord();
         asrBusy = false;
         asrStateStr = "idle";
@@ -1319,8 +995,8 @@ public class MainActivity extends Activity {
                 else if (lower.endsWith(".onnx")) targetName = ASR_MODEL_NAME;
                 else continue;
                 long total = querySize(uri);
-                File tmp = new File(asrDir(), targetName + ".part");
-                File dst = new File(asrDir(), targetName);
+                File tmp = new File(modelStore.asrDir(), targetName + ".part");
+                File dst = new File(modelStore.asrDir(), targetName);
                 try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(tmp)) {
                     if (in == null) throw new IOException("无法读取 " + display);
                     byte[] buf = new byte[1024 * 1024];
@@ -1356,18 +1032,14 @@ public class MainActivity extends Activity {
                 }
                 any = true;
                 if (ASR_MODEL_NAME.equals(targetName)) {
-                    asrLoaded = false;
-                    try {
-                        SenseVoiceEngine.INSTANCE.reset();
-                    } catch (Throwable ignored) {
-                    }
+                    if (asrController != null) asrController.resetSenseVoice();
                 }
             }
             if (!any) {
                 emitAsrError("请选择 model.int8.onnx 与 tokens.txt 两个文件");
                 return;
             }
-            if (!asrReady()) {
+            if (!modelStore.asrReady()) {
                 emitAsrError("语音模型不完整：需要同时导入 model.int8.onnx 和 tokens.txt（可多选）");
                 return;
             }
@@ -1391,9 +1063,9 @@ public class MainActivity extends Activity {
                 return;
             }
             long total = querySize(uri);
-            File dir = parakeetDir();
+            File dir = modelStore.parakeetDir();
             tmp = new File(dir, PARAKEET_MODEL_NAME + ".part");
-            File dst = parakeetModelFile();
+            File dst = modelStore.parakeetModelFile();
             try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(tmp)) {
                 if (in == null) throw new IOException("无法读取 " + display);
                 byte[] buf = new byte[1024 * 1024];
@@ -1422,14 +1094,13 @@ public class MainActivity extends Activity {
                     }
                 }
             }
-            if (tmp.length() < PARAKEET_MIN_SIZE || !isGgufFile(tmp)) {
+            if (tmp.length() < PARAKEET_MIN_SIZE || !modelStore.isGgufFile(tmp)) {
                 emitParakeetError("模型文件无效：需要 Parakeet TDT 0.6B v3 Q4_K_M GGUF（约 463 MB）");
                 return;
             }
             if (dst.exists()) dst.delete();
             if (!tmp.renameTo(dst)) throw new IOException("保存失败：" + PARAKEET_MODEL_NAME);
-            parakeetLoaded = false;
-            try { ParakeetEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+            if (asrController != null) asrController.resetParakeet();
             emitParakeetReady();
         } catch (Exception e) {
             emitParakeetError("导入外语语音模型失败：" + e.getMessage());
@@ -1480,7 +1151,7 @@ public class MainActivity extends Activity {
                     }
                 }
             }
-            if (tmp.length() < PARAKEET_MIN_SIZE || !isGgufFile(tmp)) {
+            if (tmp.length() < PARAKEET_MIN_SIZE || !modelStore.isGgufFile(tmp)) {
                 throw new IOException("下载文件无效");
             }
             if (dst.exists()) dst.delete();
@@ -1503,9 +1174,8 @@ public class MainActivity extends Activity {
         }
         parakeetDownloading = true;
         try {
-            downloadParakeetFile(PARAKEET_MODEL_URL, parakeetModelFile(), PARAKEET_MODEL_NAME, PARAKEET_MODEL_SIZE);
-            parakeetLoaded = false;
-            try { ParakeetEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+            downloadParakeetFile(PARAKEET_MODEL_URL, modelStore.parakeetModelFile(), PARAKEET_MODEL_NAME, PARAKEET_MODEL_SIZE);
+            if (asrController != null) asrController.resetParakeet();
             parakeetDownloading = false;
             emitParakeetReady();
         } catch (Exception e) {
@@ -1572,13 +1242,9 @@ public class MainActivity extends Activity {
         }
         asrBusy = true;
         try {
-            downloadAsrFile(ASR_MODEL_URL, asrModelFile(), ASR_MODEL_NAME, 239_233_841L);
-            downloadAsrFile(ASR_TOKENS_URL, asrTokensFile(), "tokens.txt", 315_894L);
-            asrLoaded = false;
-            try {
-                SenseVoiceEngine.INSTANCE.reset();
-            } catch (Throwable ignored) {
-            }
+            downloadAsrFile(ASR_MODEL_URL, modelStore.asrModelFile(), ASR_MODEL_NAME, 239_233_841L);
+            downloadAsrFile(ASR_TOKENS_URL, modelStore.asrTokensFile(), "tokens.txt", 315_894L);
+            if (asrController != null) asrController.resetSenseVoice();
             asrBusy = false;
             emitAsrReady();
         } catch (Exception e) {
@@ -1615,13 +1281,14 @@ public class MainActivity extends Activity {
                 o.put("manufacturer", Build.MANUFACTURER);
                 o.put("abi", Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "");
                 o.put("nativeDir", getApplicationInfo().nativeLibraryDir);
-                o.put("modelsDir", externalModelsDir().getAbsolutePath());
+                o.put("modelsDir", modelStore.externalModelsDir().getAbsolutePath());
                 String binName = isVoxVariant() ? "libvoxnexus_cli.so" : "libllama_server.so";
                 File bin = new File(getApplicationInfo().nativeLibraryDir, binName);
                 o.put("engineBinary", bin.exists());
                 o.put("variant", getString(R.string.variant_mode));
                 o.put("appName", getString(R.string.brand_name));
-                o.put("models", collectModels());
+                o.put("author", getString(R.string.author_name));
+                o.put("models", modelStore.collectModels());
                 o.put("status", statusJson());
                 Runtime rt = Runtime.getRuntime();
                 o.put("maxMemoryMb", rt.maxMemory() / (1024 * 1024));
@@ -1688,7 +1355,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String listModels() {
-            return collectModels().toString();
+            return modelStore.collectModels().toString();
         }
 
         @JavascriptInterface
@@ -1698,14 +1365,12 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void setAsrEngine(String engine) {
-            String e = engine == null ? "auto" : engine.trim().toLowerCase(Locale.ROOT);
-            if (!"sensevoice".equals(e) && !"parakeet".equals(e)) e = "auto";
-            asrEngineSetting = e;
+            if (asrController != null) asrController.setEngineSetting(engine);
         }
 
         @JavascriptInterface
         public void setAsrLang(String lang) {
-            asrLangHint = lang == null ? "" : lang.trim();
+            if (asrController != null) asrController.setLangHint(lang);
         }
 
         @JavascriptInterface
@@ -1759,7 +1424,7 @@ public class MainActivity extends Activity {
                     toast("正在处理上一句语音，请稍候");
                     return;
                 }
-                if ("none".equals(resolveAsrEngine(asrLangHint))) {
+                if (asrController == null || "none".equals(asrController.resolveEngine(asrController.getLangHint()))) {
                     toast("语音模型尚未就绪，请先到设置页下载或导入语音模型");
                     return;
                 }
@@ -2029,7 +1694,7 @@ public class MainActivity extends Activity {
             try {
                 File f = new File(path).getCanonicalFile();
                 boolean allowed = false;
-                for (File dir : new File[]{externalModelsDir(), internalModelsDir()}) {
+                for (File dir : new File[]{modelStore.externalModelsDir(), modelStore.internalModelsDir()}) {
                     if (f.getAbsolutePath().startsWith(dir.getCanonicalPath() + File.separator)) allowed = true;
                 }
                 if (!allowed) {
@@ -2044,7 +1709,7 @@ public class MainActivity extends Activity {
                     o.put("type", "modelDeleted");
                     o.put("name", f.getName());
                     o.put("path", path);
-                    o.put("models", collectModels());
+                    o.put("models", modelStore.collectModels());
                     emit(o);
                 } else {
                     toast("删除失败");
@@ -2244,7 +1909,7 @@ public class MainActivity extends Activity {
             String safe = display.replaceAll("[\\\\/:*?\"<>|]", "_");
             if (!safe.toLowerCase(Locale.ROOT).endsWith(".gguf")) safe = safe + ".gguf";
             long total = querySize(uri);
-            File dir = externalModelsDir();
+            File dir = modelStore.externalModelsDir();
             tmp = new File(dir, safe + ".part");
             File dst = new File(dir, safe);
             try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(tmp)) {
@@ -2274,7 +1939,7 @@ public class MainActivity extends Activity {
                     }
                 }
             }
-            if (!isGgufFile(tmp) || tmp.length() < 1_000_000L) {
+            if (!modelStore.isGgufFile(tmp) || tmp.length() < 1_000_000L) {
                 throw new IOException("选择的文件不是有效的 GGUF 模型");
             }
             if (dst.exists()) dst.delete();
@@ -2285,7 +1950,7 @@ public class MainActivity extends Activity {
             o.put("name", dst.getName());
             o.put("path", dst.getAbsolutePath());
             o.put("size", dst.length());
-            o.put("models", collectModels());
+            o.put("models", modelStore.collectModels());
             emit(o);
         } catch (Exception e) {
             if (tmp != null) try {

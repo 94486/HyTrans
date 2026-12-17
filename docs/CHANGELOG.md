@@ -1,5 +1,16 @@
 # 版本变更记录
 
+## HyTrans v1.8.4 (versionCode 19) / VoxTrans v1.2.4 (versionCode 9)
+- **作者信息：略懂的大龙猫**：关于页新增作者行（`作者：略懂的大龙猫`），`getDeviceInfo` 增加 `author`；README/FINAL_REPORT/CHANGELOG 同步署名。
+- **软件工程三项落地**：
+  1. **Git 版本管理**：初始化仓库并创建定版标签 `v1.8.4`；`.gitignore` 排除模型、APK、构建缓存与临时文件，源码/脚本/文档/许可证纳入跟踪；提交统一使用作者“略懂的大龙猫”。
+  2. **自动化验收与发布校验**：
+     - `scripts/build-and-sign.sh` 增加 `node --check` JS 语法检查、构建后输出两个 APK 的 SHA-256、可选 `VERIFY_DOCS=1` 联动校验；
+     - 新增 `scripts/verify-release.sh`：校验两个 APK 存在、16KB 对齐、SHA-256 与 `docs/FINAL_REPORT.md` / `docs/CHANGELOG.md` 记录一致、README 版本一致；
+     - 新增 CDP 真机冒烟脚本 `scripts/smoke/check_ui.js`（品牌/版本/作者/统一 ASR 卡片/路由/性能区）与 `scripts/smoke/check_translate.js`（翻译输出与 enginePerf/aboutMem）。
+  3. **模块拆分**：新增 `ModelStore.java`（模型目录、模型列表、GGUF 校验、ASR/Parakeet 就绪判断）与 `AsrController.java`（路由语言支持表、动态线程、引擎加载、分段流式 worker/取消），`MainActivity` 通过监听器与二者协作；MainActivity 行数由 2446 降至约 2100 行。
+- 产物：`dist/HyTrans-1.8.4-debug.apk`（SHA-256 `4b57014d52f68976e110c3ad04f4e073d85aee0dda2ba21773bf09529437b51f`）、`dist/VoxTrans-1.2.4-debug.apk`（SHA-256 `f5f36ba59bee83ba4a36dac7bec9f95c60f7cec6dea79c7f144cbdb0533ba9cf`），均通过 16KB 对齐校验并安装到骁龙验证机。
+
 ## HyTrans v1.8.3 (versionCode 18) / VoxTrans v1.2.3 (versionCode 8)
 - **模型性能小细节展示（不新增页面）**：
   - 推理引擎卡新增 `#enginePerf`：`加载 X.XXs · 上次翻译 X.XXs · XX.X tok/s`（VoxTrans 无 tok/s 时显示输出字数）；模型切换/重新加载后自动重置并重新计时。

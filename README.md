@@ -1,10 +1,12 @@
 # HyTrans — Android 本地离线翻译 App（定版开发工程）
 
+> 作者：**略懂的大龙猫**
+
 面向 Android 的**完全离线翻译应用**：文本翻译、文档翻译、语音输入翻译、面对面「对讲」、系统 TTS 朗读、术语表与历史记录；全部在本机完成推理。
 
 **当前定版（2026-12-16）**：
-- **HyTrans 离线翻译**：`com.hytrans.app`，版本 **1.8.3**（versionCode 18），Hy-MT3-1.8B Q4_K_M，完整功能。
-- **VoxTrans 离线翻译（备选）**：`com.hytrans.vox`，版本 **1.2.3**（versionCode 8），VoxNexus-MT-0.6B Q4_0，轻量快速，可与 HyTrans 并存安装。
+- **HyTrans 离线翻译**：`com.hytrans.app`，版本 **1.8.4**（versionCode 19），Hy-MT3-1.8B Q4_K_M，完整功能。
+- **VoxTrans 离线翻译（备选）**：`com.hytrans.vox`，版本 **1.2.4**（versionCode 9），VoxNexus-MT-0.6B Q4_0，轻量快速，可与 HyTrans 并存安装。
 - 语音识别：默认 **SenseVoice-Small**（中/英/日/韩/粤）；新增可选 **Parakeet TDT 0.6B v3 Q4_K_M（483MB，25 种欧洲语言）** 外语语音引擎，按源语言自动路由；Qwen3-ASR 经真机验证后放弃（详见 `docs/FINAL_REPORT.md`）。
 - 支持 ABI：`arm64-v8a`；最低 Android 10（API 29）；targetSdk 34；compileSdk 35。
 - 验证设备：Lenovo TB710FU（骁龙 8 Gen 3 / SM8650Q / Android 16）；REDMI K80 Ultra（天玑 9400+ / MT6991 / Android 17）。
@@ -23,8 +25,8 @@ HyTrans/
 ├─ scripts/build-parakeet-jni.sh   # 重新编译 Parakeet JNI（ARMv8.2 优化 + 基线兜底，transcribe.cpp + NDK r29）
 ├─ third_party/parakeet_jni/       # Parakeet JNI 包装源码与 CMake
 ├─ dist/
-│   ├─ HyTrans-1.8.3-debug.apk     # 主应用预构建包（约 88 MB）
-│   └─ VoxTrans-1.2.3-debug.apk    # 备选应用预构建包（约 48 MB）
+│   ├─ HyTrans-1.8.4-debug.apk     # 主应用预构建包（约 88 MB）
+│   └─ VoxTrans-1.2.4-debug.apk    # 备选应用预构建包（约 48 MB）
 ├─ resources/                      # 离线模型 + 原始引擎资源 + 许可证（约 3.5 GB）
 │   ├─ models/Hy-MT3-1.8B-Q4_K_M.gguf（1286 MB）
 │   ├─ models/VoxNexus-MT-0.6B-Q4_0.gguf（346 MB）
@@ -91,15 +93,15 @@ BT="$ANDROID_HOME/build-tools/36.0.0"
 "$BT/zipalign" -f -P 16 4 app/build/outputs/apk/hymt/debug/app-hymt-debug.apk /tmp/hy.apk
 "$BT/apksigner" sign --ks keystore/debug.keystore --ks-pass pass:android \
   --key-pass pass:android --ks-key-alias androiddebugkey \
-  --out dist/HyTrans-1.8.3-debug.apk /tmp/hy.apk
-"$BT/zipalign" -c -P 16 4 dist/HyTrans-1.8.3-debug.apk
-# VoxTrans 同理：app/build/outputs/apk/voxnexus/debug/app-voxnexus-debug.apk -> dist/VoxTrans-1.2.3-debug.apk
+  --out dist/HyTrans-1.8.4-debug.apk /tmp/hy.apk
+"$BT/zipalign" -c -P 16 4 dist/HyTrans-1.8.4-debug.apk
+# VoxTrans 同理：app/build/outputs/apk/voxnexus/debug/app-voxnexus-debug.apk -> dist/VoxTrans-1.2.4-debug.apk
 ```
 
 ### 3.3 安装与调试
 ```bash
-adb install -r dist/HyTrans-1.8.3-debug.apk
-adb install -r dist/VoxTrans-1.2.3-debug.apk
+adb install -r dist/HyTrans-1.8.4-debug.apk
+adb install -r dist/VoxTrans-1.2.4-debug.apk
 adb logcat -s HyTrans:* AndroidRuntime:E
 ```
 - 当前为 debug 签名（`keystore/debug.keystore`，alias `androiddebugkey`，密码 `android`），不可用于正式发布。
@@ -144,7 +146,7 @@ adb logcat -s HyTrans:* AndroidRuntime:E
 
 ## 5. 开发规范
 
-1. **版本号**：修改 `app/build.gradle`：`defaultConfig.versionName/versionCode` 为 HyTrans（当前 1.8.3/18），`productFlavors.voxnexus` 内为 VoxTrans（当前 1.2.3/8）；同步更新 `docs/CHANGELOG.md`。
+1. **版本号**：修改 `app/build.gradle`：`defaultConfig.versionName/versionCode` 为 HyTrans（当前 1.8.4/19），`productFlavors.voxnexus` 内为 VoxTrans（当前 1.2.4/9）；同步更新 `docs/CHANGELOG.md`。
 2. **双版本分支**：原生通过 `isVoxVariant()`（`R.string.variant_mode == "voxnexus"`）区分；前端通过 `Android.getVariant()` 与 `body.variant-voxnexus` 区分。新增功能如需区分版本，必须同时检查 `hymt` 与 `voxnexus` 两条路径。
 3. **界面**：全部在 `app/src/main/assets/www/`，无框架/无 CDN；原生与 JS 通过 `window.Android.*` + `window.onNativeEvent(e)` 通信，字段变更同步更新 `docs/ARCHITECTURE.md`。
 4. **离线**：运行时仅访问 `127.0.0.1` 或子进程 stdin/stdout；唯一联网行为是用户主动点击的「下载语音模型」。
@@ -160,10 +162,11 @@ adb logcat -s HyTrans:* AndroidRuntime:E
     ./scripts/build-and-sign.sh
     ```
     并真机自测：HyTrans 文本/文档/语音/对讲/术语表/加速后端切换；VoxTrans 品牌、33 语言、隐藏项、中英互译。
+   自动化检查：`./scripts/verify-release.sh`（对齐+哈希+文档一致性）；真机可通过 `node scripts/smoke/check_ui.js <ws>`、`node scripts/smoke/check_translate.js <ws>` 跑 CDP 冒烟。
 
 ## 6. 当前能力一览
 
-| 能力 | HyTrans 1.8.3 | VoxTrans 1.2.3 |
+| 能力 | HyTrans 1.8.4 | VoxTrans 1.2.4 |
 |---|---|---|
 | 翻译模型 | Hy-MT3-1.8B Q4_K_M | VoxNexus-MT-0.6B Q4_0 |
 | 目标语言 | 78 种 | 33 种（`zh-CN→zh-Hans`、`zh-TW→zh-Hant`、`tl→fil`） |
@@ -181,6 +184,10 @@ adb logcat -s HyTrans:* AndroidRuntime:E
 - **HyTrans vs VoxTrans 端到端**：同名测试句，VoxTrans 在骁龙快约 2.6–4.0×、天玑快约 3.6–4.9×。
 - **ASR**：SenseVoice-Small 比 Qwen3-ASR 0.6B 快约 10–18×（RTF 0.02–0.03 vs 0.20–0.57），故放弃 Qwen3-ASR。
 - **Parakeet v3 Q4_K_M（可选外语引擎）**：JNI 直连 transcribe.cpp（无网络/进程开销），ARMv8.2 dotprod+i8mm+fp16 优化库 + ARMv8-A 基线兜底；动态线程（骁龙 4 线程、天玑 6 线程）；长语音边录边分段识别并实时显示部分结果（SenseVoice 与 Parakeet 均已接入）。优化后骁龙 2.75–5.33s 音频识别约 0.45–0.75s（RTF ≈ 0.14–0.17），天玑约 0.43–0.77s（RTF ≈ 0.13–0.16）；较初版提速约 15–35%。
+
+## 7.1 工程与发布
+- Git 仓库已初始化，定版标签 `v1.8.4`（提交作者：略懂的大龙猫）；模型与 APK 二进制不入库。
+- 核心逻辑拆分：`ModelStore`（模型目录/收集/GGUF 校验）、`AsrController`（双 ASR 路由/线程/分段流式）。
 
 ## 8. 分发/备份
 - 工程含资源约 3.5 GB（模型约 3.3 GiB、原生库约 125 MB、原始引擎存档约 57 MB）；`dist/` 保留历史 APK。
