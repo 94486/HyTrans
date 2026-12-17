@@ -71,7 +71,7 @@
 
 ### 2.2 OCR JNI（PP-OCRv6 small / RapidOCRLite，v1.9.0 新增）
 - 源码：`RapidAI/RapidOCRLite`（纯 C++20，无 ONNX Runtime/OpenCV，Apache-2.0）+ 本工程 `third_party/ppocr_jni/ppocr_jni.cpp`。
-- 构建：`scripts/build-ppocr-jni.sh`（NDK r29 + CMake/Ninja）先静态编译 `librapidocrlite.a`（`PPOCR_BUILD_SHARED=OFF`、`PPOCR_BUILD_STATIC=ON`、关闭 Vulkan/Metal/examples/tests），再链接 `ppocr_jni`（`-Wl,-z,max-page-size=16384`），strip 后复制到两个 flavor 的 `jniLibs/arm64-v8a/libppocr_jni.so`（1,744,488 字节）。
+- 构建：`scripts/build-ppocr-jni.sh`（NDK r29 + CMake/Ninja）固定克隆 RapidOCRLite 提交 `3ee105a`（可通过 `RAPIDOCRLITE_REF` 覆盖，保证可复现），先静态编译 `librapidocrlite.a`（`PPOCR_BUILD_SHARED=OFF`、`PPOCR_BUILD_STATIC=ON`、关闭 Vulkan/Metal/examples/tests），再链接 `ppocr_jni`（`-Wl,-z,max-page-size=16384`），strip 后复制到两个 flavor 的 `jniLibs/arm64-v8a/libppocr_jni.so`（1,744,488 字节）。
 - JNI 接口：`nativeInit(det,rec,dict,cls,threads)`、`nativeRecognize(rgb,w,h)`、`nativeRelease`；CPU 后端，`rec_parallelism = clamp(cores/2, 2, 4)`。
 - 模型：`resources/models/ppocr/`（PP-OCRv6 det 9.9 MB / rec 21.2 MB / dict 75 KB + PP-OCRv4 cls 0.6 MB，Apache-2.0）。
 

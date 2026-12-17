@@ -20,12 +20,11 @@ public class AsrController {
         void onStreamError(Throwable error, String side);
     }
 
-    private static final String PARAKEET_LANGS = ",bg,hr,cs,da,nl,en,et,fi,fr,de,el,hu,it,lv,lt,mt,pl,pt,ro,sk,sl,es,sv,ru,uk,";
-    private static final String SENSE_LANGS = ",zh-CN,zh-TW,yue,en,ja,ko,";
     private static final int SAMPLE_RATE = 16000;
 
     private final ModelStore modelStore;
     private final Listener listener;
+    private final AsrRouting routing;
 
     private volatile boolean asrLoaded = false;
     private volatile boolean parakeetLoaded = false;
@@ -82,6 +81,7 @@ public class AsrController {
     public AsrController(ModelStore modelStore, Listener listener) {
         this.modelStore = modelStore;
         this.listener = listener;
+        this.routing = AsrRouting.fromText(modelStore.readAssetText("asr_routes.txt"));
     }
 
     public void setEngineSetting(String engine) {
@@ -123,42 +123,15 @@ public class AsrController {
     }
 
     private boolean isParakeetLang(String lang) {
-        return lang != null && !lang.isEmpty() && PARAKEET_LANGS.contains("," + lang + ",");
-    }
-
-    private boolean isSenseLang(String lang) {
-        return lang != null && SENSE_LANGS.contains("," + lang + ",");
+        return routing.supportsParakeet(lang);
     }
 
     public String resolveEngine(String lang) {
-        boolean p = modelStore.parakeetReady();
-        boolean sVoice = modelStore.asrReady();
-        String mode = engineSetting == null ? "auto" : engineSetting;
-        String l = lang == null ? "" : lang;
-        boolean sSup = isSenseLang(l);
-        boolean pSup = isParakeetLang(l);
-        if ("parakeet".equals(mode)) {
-            if (p && pSup) return "parakeet";
-            if (sVoice && sSup) return "sensevoice";
-            return "none";
-        }
-        if ("sensevoice".equals(mode)) {
-            if (sVoice && sSup) return "sensevoice";
-            if (p && pSup) return "parakeet";
-            return "none";
-        }
-        if (l.isEmpty()) {
-            if (sVoice) return "sensevoice";
-            if (p) return "parakeet";
-            return "none";
-        }
-        if (sVoice && sSup) return "sensevoice";
-        if (p && pSup) return "parakeet";
-        return "none";
+        return routing.resolve(engineSetting, lang, modelStore.asrReady(), modelStore.parakeetReady());
     }
 
     private String normalizeParakeetLang(String lang) {
-        return isParakeetLang(lang) ? lang : "";
+        return routing.normalizeParakeetLang(lang);
     }
 
     public boolean prepareRoute() {

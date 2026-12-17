@@ -106,8 +106,6 @@ function applyVariantUI() {
   if (bs) bs.textContent = '本地离线翻译 · VoxNexus-MT';
   const at = $('#aboutTitle');
   if (at) at.textContent = '关于 VoxTrans';
-  const av = $('#aboutVersion');
-  if (av) av.textContent = 'v1.3.2';
   if (!VOX_SUPPORTED.has(settings.source)) settings.source = 'zh-CN';
   if (!VOX_SUPPORTED.has(settings.target)) settings.target = 'en';
   if (settings.target === settings.source) settings.target = settings.source === 'en' ? 'zh-CN' : 'en';
@@ -151,12 +149,6 @@ let runtimeInfo = null;
 let asrTaskBusy = false;
 let parakeetTaskBusy = false;
 let transferState = { asr: null, parakeet: null, ocr: null };
-let ocrStatus = { ready: false, loaded: false, size: 0 };
-let ocrTaskBusy = false;
-let ocrPicking = false;
-let ocrTranslating = false;
-let ocrTranslateAbort = null;
-let ocrResult = { name: '', source: '', translation: '' };
 let voicePanelOpen = false;
 let voiceUiState = 'idle';
 let voiceTimer = null;
@@ -182,7 +174,44 @@ function loadJson(key, fallback) {
   } catch (e) { return fallback; }
 }
 function saveJson(key, val) {
-  try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) { /* ignore */ }
+  try { localStorage.setItem(key, JSON.stringify(val)); return true; }
+  catch (e) { console.warn('saveJson failed', key, e); return false; }
+}
+const HISTORY_MAX_ITEMS = 100;
+const HISTORY_MAX_CHARS = 2 * 1024 * 1024;
+const HISTORY_ITEM_SRC_MAX = 120000;
+const HISTORY_ITEM_OUT_MAX = 400000;
+function trimHistory() {
+  while (history.length > HISTORY_MAX_ITEMS) history.pop();
+  for (const h of history) {
+    if ((h.src || '').length > HISTORY_ITEM_SRC_MAX) h.src = h.src.slice(0, HISTORY_ITEM_SRC_MAX) + '…';
+    if ((h.out || '').length > HISTORY_ITEM_OUT_MAX) h.out = h.out.slice(0, HISTORY_ITEM_OUT_MAX) + '…';
+  }
+  let total = 0;
+  try { total = JSON.stringify(history).length; } catch (e) { total = 0; }
+  while (history.length > 1 && total > HISTORY_MAX_CHARS) {
+    history.pop();
+    try { total = JSON.stringify(history).length; } catch (e) { total = 0; }
+  }
+}
+function saveHistory() {
+  trimHistory();
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try { localStorage.setItem(LS_HISTORY, JSON.stringify(history)); return true; }
+    catch (e) {
+      if (history.length > 1) { history.pop(); continue; }
+      if (history.length === 1) {
+        const h = history[0];
+        h.src = (h.src || '').slice(0, Math.max(0, Math.floor((h.src || '').length / 2)));
+        h.out = (h.out || '').slice(0, Math.max(0, Math.floor((h.out || '').length / 2)));
+        if ((h.src.length + h.out.length) < 200) history = [];
+        continue;
+      }
+      console.warn('saveHistory quota exceeded', e);
+      return false;
+    }
+  }
+  return false;
 }
 function saveSettings() { saveJson(LS_SETTINGS, settings); }
 function loadSettings() {
@@ -200,6 +229,7 @@ function loadStores() {
   glossary = Array.isArray(g) ? g.filter(x => x && x.src && x.dst) : [];
   const h = loadJson(LS_HISTORY, []);
   history = Array.isArray(h) ? h.filter(x => x && x.out) : [];
+  trimHistory();
 }
 function toast(msg, ms = 2200) {
   const el = $('#toast');
@@ -1035,8 +1065,7 @@ function addHistory(item) {
     out: item.out || '',
     name: item.name || ''
   });
-  if (history.length > 100) history = history.slice(0, 100);
-  saveJson(LS_HISTORY, history);
+  saveHistory();
   if (activeTab === 'history') renderHistory();
 }
 function renderHistory() {
@@ -1637,213 +1666,7 @@ function initIntercom() {
   icResetPanels();
 }
 
-/* ================= OCR（PP-OCRv6 small） ================= */
-function refreshOcrStatus() {
-  if (!window.Android || typeof Android.getOcrStatus !== 'function') return;
-  try {
-    const raw = Android.getOcrStatus();
-    if (raw) {
-      ocrStatus = { ...ocrStatus, ...JSON.parse(raw) };
-      renderOcrUI();
-    }
-  } catch (e) { /* ignore */ }
-}
-function renderOcrUI() {
-  const badge = $('#ocrBadge');
-  const detail = $('#ocrDetail');
-  const ready = !!ocrStatus.ready;
-  if (badge) {
-    badge.dataset.state = ready ? 'ready' : 'stopped';
-    badge.textContent = ready ? (ocrStatus.loaded ? '已加载' : '已就绪') : '未就绪';
-  }
-  if (detail) {
-    detail.textContent = `PP-OCRv6 small · ${ready && ocrStatus.size ? fmtSize(ocrStatus.size) : '约 30 MB'} · 中英等 50 语言`;
-  }
-  const dl = $('#btnOcrDownload'), im = $('#btnOcrImport');
-  if (dl) {
-    dl.disabled = ocrTaskBusy;
-    dl.textContent = ocrTaskBusy ? '处理中…' : (ready ? '重新下载' : '下载 OCR 模型');
-  }
-  if (im) im.disabled = ocrTaskBusy;
-  const pick = $('#btnOcrPick');
-  if (pick) pick.disabled = ocrPicking;
-  const cam = $('#btnOcrCamera');
-  if (cam) cam.disabled = ocrPicking;
-  const tr = $('#btnOcrTranslate');
-  if (tr) tr.disabled = ocrTranslating;
-  const stop = $('#btnOcrStop');
-  if (stop) stop.hidden = !ocrTranslating;
-}
-function updateOcrProgress(e) {
-  ocrTaskBusy = true;
-  renderOcrUI();
-  const wrap = $('#ocrModelProgressWrap');
-  const bar = $('#ocrModelProgressBar');
-  const txt = $('#ocrModelProgressText');
-  if (!wrap) return;
-  wrap.hidden = false;
-  const pct = e.progress >= 0 ? e.progress : 0;
-  if (bar) bar.style.width = Math.max(0, Math.min(100, pct)) + '%';
-  if (txt) txt.textContent = transferProgressText(e, 'ocr', 'OCR 模型');
-}
-function hideOcrModelProgress() {
-  const wrap = $('#ocrModelProgressWrap');
-  if (wrap) wrap.hidden = true;
-}
-function setOcrPageProgress(show, text) {
-  const wrap = $('#ocrProgressWrap');
-  const bar = $('#ocrProgressBar');
-  const txt = $('#ocrProgressText');
-  if (!wrap) return;
-  wrap.hidden = !show;
-  if (bar) bar.style.width = show ? '100%' : '0%';
-  if (txt) txt.textContent = text || '';
-}
-function handleOcrResult(e) {
-  ocrPicking = false;
-  setOcrPageProgress(false, '');
-  const preview = $('#ocrPreview');
-  if (preview && e.preview) {
-    preview.src = e.preview;
-    const pw = $('#ocrPreviewWrap');
-    if (pw) pw.hidden = false;
-  }
-  const name = e.name || '图片';
-  const fn = $('#ocrFileName');
-  if (fn) fn.textContent = name;
-  const conf = e.avgConfidence ? Math.round(e.avgConfidence * 100) : 0;
-  const sec = ((e.elapsedMs || 0) / 1000).toFixed(1);
-  const meta = $('#ocrMeta');
-  if (meta) meta.textContent = `${e.lineCount || 0} 行 · 置信度 ${conf}% · ${sec}s`;
-  const src = e.text || '';
-  const ta = $('#ocrSourceText');
-  if (ta) ta.value = src;
-  const sc = $('#ocrSourceCard');
-  const rc = $('#ocrResultCard');
-  const ot = $('#ocrOutputText');
-  if (rc) rc.hidden = true;
-  if (ot) ot.textContent = '';
-  const sm = $('#ocrSourceMeta');
-  if (sm) sm.textContent = `${e.width || 0}×${e.height || 0}`;
-  ocrResult = { name: name, source: src, translation: '' };
-  refreshOcrStatus();
-  if (!src.trim()) {
-    if (sc) sc.hidden = true;
-    renderOcrUI();
-    toast('未识别到文字，请靠近清晰文字重试或换一张图片', 3200);
-    return;
-  }
-  if (sc) sc.hidden = false;
-  renderOcrUI();
-  doOcrTranslate();
-}
-function handleOcrError(msg) {
-  ocrPicking = false;
-  setOcrPageProgress(false, '');
-  const m = msg || 'OCR 处理失败';
-  const meta = $('#ocrMeta');
-  if (meta) meta.textContent = '识别失败';
-  toast(m, 3600);
-}
-async function doOcrTranslate() {
-  if (ocrTranslating) return;
-  const ta = $('#ocrSourceText');
-  const source = (ta ? ta.value : '').trim();
-  if (!source) { toast('没有可翻译的文字'); return; }
-  const srcEl = $('#ocrSourceLang'), tgtEl = $('#ocrTargetLang');
-  const srcCode = srcEl ? srcEl.value : settings.source;
-  const tgtCode = tgtEl ? tgtEl.value : settings.target;
-  try {
-    await ensureEngineReady();
-  } catch (e) {
-    toast(e.message || '引擎尚未就绪');
-    return;
-  }
-  ocrTranslateAbort = new AbortController();
-  ocrTranslating = true;
-  ocrResult.source = source;
-  ocrResult.translation = '';
-  const card = $('#ocrResultCard');
-  if (card) card.hidden = false;
-  const outText = $('#ocrOutputText');
-  const outMeta = $('#ocrOutputMeta');
-  if (outText) { outText.textContent = ''; outText.classList.add('streaming'); resetFollowScroll(outText); }
-  if (outMeta) outMeta.textContent = '生成中…';
-  renderOcrUI();
-  const started = performance.now();
-  let current = '';
-  try {
-    const res = await translateText(source, {
-      srcCode, tgtCode,
-      signal: ocrTranslateAbort.signal,
-      onDelta: (piece, full) => {
-        current = full;
-        if (outText) { outText.textContent = full; followScrollBottom(outText); }
-        if (outMeta) outMeta.textContent = '生成中… ' + ((performance.now() - started) / 1000).toFixed(1) + 's';
-      }
-    });
-    current = (res && res.text) || current;
-    const elapsed = (performance.now() - started) / 1000;
-    if (outText) outText.textContent = current || '（模型未返回内容）';
-    if (outMeta) outMeta.textContent = metaLine(elapsed, current, res);
-    ocrResult.translation = current;
-    lastTranslatePerf = {
-      sec: elapsed,
-      tokS: res && res.timings && res.timings.predicted_per_second ? Number(res.timings.predicted_per_second) : null,
-      outChars: current.length
-    };
-    renderEnginePerf();
-    if (current.trim()) {
-      addHistory({ mode: 'ocr', name: ocrResult.name, src: source, tgt: ocrTargetLangInfo().zh, out: current });
-    }
-  } catch (e) {
-    if (e && e.name === 'AbortError') {
-      if (outText) outText.textContent = current;
-      if (outMeta) outMeta.textContent = '已停止';
-    } else {
-      const msg = (e && e.message) ? e.message : String(e);
-      if (outText) outText.textContent = current || ('翻译失败：' + msg);
-      if (outMeta) outMeta.textContent = '出错';
-      toast(msg);
-    }
-  } finally {
-    ocrTranslating = false;
-    ocrTranslateAbort = null;
-    if (outText) outText.classList.remove('streaming');
-    renderOcrUI();
-  }
-}
-function stopOcrTranslate() {
-  if (ocrTranslateAbort) {
-    try { ocrTranslateAbort.abort(); } catch (e) { /* ignore */ }
-  }
-}
-function ocrExportBase() {
-  const raw = ocrResult.name || 'ocr';
-  const base = raw.replace(/\.[^.]+$/, '') || 'ocr';
-  return base + '_译文';
-}
-function ocrCurrentTranslation() {
-  const out = ocrResult.translation || (($('#ocrOutputText') || {}).textContent || '').trim();
-  return out;
-}
-function ocrSaveText(format) {
-  if (!window.Android) { toast('请在 App 中使用'); return; }
-  const source = ocrResult.source || (($('#ocrSourceText') || {}).value || '').trim();
-  const translation = ocrCurrentTranslation();
-  if (!translation.trim()) { toast('还没有译文可保存'); return; }
-  const base = ocrExportBase();
-  if (format === 'docx') {
-    if (typeof Android.exportOcrDocx !== 'function') { toast('当前版本不支持 DOCX 导出'); return; }
-    Android.exportOcrDocx(base + '.docx', source, translation);
-  } else if (format === 'md') {
-    const md = `# OCR 翻译\n\n## 原文\n\n${source}\n\n## 译文\n\n${translation}\n`;
-    Android.exportText(base + '.md', md);
-  } else {
-    const txt = `原文：\n${source}\n\n译文：\n${translation}\n`;
-    Android.exportText(base + '.txt', txt);
-  }
-}
+/* OCR 相关状态与函数位于 ocr.js */
 
 /* ================= 原生事件 ================= */
 window.onNativeEvent = function (e) {
@@ -2022,8 +1845,25 @@ window.onNativeEvent = function (e) {
 };
 
 /* ================= 语音识别（SenseVoice / Parakeet） ================= */
-const PARAKEET_LANGS = new Set(['bg', 'hr', 'cs', 'da', 'nl', 'en', 'et', 'fi', 'fr', 'de', 'el', 'hu', 'it', 'lv', 'lt', 'mt', 'pl', 'pt', 'ro', 'sk', 'sl', 'es', 'sv', 'ru', 'uk']);
-const SENSE_LANGS = new Set(['zh-CN', 'zh-TW', 'yue', 'en', 'ja', 'ko']);
+let PARAKEET_LANGS = new Set(['bg', 'hr', 'cs', 'da', 'nl', 'en', 'et', 'fi', 'fr', 'de', 'el', 'hu', 'it', 'lv', 'lt', 'mt', 'pl', 'pt', 'ro', 'sk', 'sl', 'es', 'sv', 'ru', 'uk']);
+let SENSE_LANGS = new Set(['zh-CN', 'zh-TW', 'yue', 'en', 'ja', 'ko']);
+function applyAsrRoutingConfig() {
+  if (!window.Android || typeof Android.getAsrRoutingConfig !== 'function') return;
+  try {
+    const txt = Android.getAsrRoutingConfig() || '';
+    for (const raw of txt.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq).trim().toLowerCase();
+      const list = line.slice(eq + 1).split(',').map(x => x.trim()).filter(Boolean);
+      if (!list.length) continue;
+      if (key === 'sense') { SENSE_LANGS = new Set(list); }
+      else if (key === 'parakeet') { PARAKEET_LANGS = new Set(list); }
+    }
+  } catch (e) { /* keep defaults */ }
+}
 function parakeetReady() { return !!(parakeetStatus && parakeetStatus.ready); }
 function resolveAsrRoute(lang) {
   const p = parakeetReady();
@@ -2527,7 +2367,7 @@ function bindEvents() {
       return;
     }
     history = [];
-    saveJson(LS_HISTORY, history);
+    saveHistory();
     $('#btnClearHistory').dataset.confirm = '0';
     $('#btnClearHistory').textContent = '清空';
     renderHistory();
@@ -2559,7 +2399,7 @@ function bindEvents() {
       toast('已载入历史记录');
     } else if (act === 'del') {
       history = history.filter(h => h.id !== id);
-      saveJson(LS_HISTORY, history);
+      saveHistory();
       renderHistory();
     }
   });
@@ -2837,6 +2677,7 @@ async function init() {
   try {
     if (window.Android && typeof Android.getVariant === 'function') appVariant = Android.getVariant() || 'hymt';
   } catch (e) { appVariant = 'hymt'; }
+  applyAsrRoutingConfig();
   loadSettings();
   applyVariantUI();
   loadStores();

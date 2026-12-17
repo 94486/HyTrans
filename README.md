@@ -5,8 +5,8 @@
 面向 Android 的**完全离线翻译应用**：文本翻译、文档翻译、语音输入翻译、面对面「对讲」、系统 TTS 朗读、术语表与历史记录；全部在本机完成推理。
 
 **当前定版（2026-12-17）**：
-- **HyTrans 离线翻译**：`com.hytrans.app`，版本 **1.9.2**（versionCode 23），Hy-MT3-1.8B Q4_K_M，完整功能。
-- **VoxTrans 离线翻译（备选）**：`com.hytrans.vox`，版本 **1.3.2**（versionCode 13），VoxNexus-MT-0.6B Q4_0，轻量快速，可与 HyTrans 并存安装。
+- **HyTrans 离线翻译**：`com.hytrans.app`，版本 **1.9.3**（versionCode 24），Hy-MT3-1.8B Q4_K_M，完整功能。
+- **VoxTrans 离线翻译（备选）**：`com.hytrans.vox`，版本 **1.3.3**（versionCode 14），VoxNexus-MT-0.6B Q4_0，轻量快速，可与 HyTrans 并存安装。
 - **OCR 图片翻译（v1.9.0 新增）**：两个版本均内置 **PP-OCRv6 small**（RapidOCRLite CPU，约 30 MB：det/rec/dict + 可选 cls），支持从相册选图或直接拍照，识别后自动翻译，结果可保存为 **TXT / MD / DOCX**；切到 OCR 页保留已加载的 ASR 模型（不自动卸载，性能够用），翻译模型 + OCR 模型协同工作。
 - 语音识别：默认 **SenseVoice-Small**（中/英/日/韩/粤）；新增可选 **Parakeet TDT 0.6B v3 Q4_K_M（483MB，25 种欧洲语言）** 外语语音引擎，按源语言自动路由；Qwen3-ASR 经真机验证后放弃（详见 `docs/FINAL_REPORT.md`）。
 - 支持 ABI：`arm64-v8a`；最低 Android 10（API 29）；targetSdk 34；compileSdk 35。
@@ -22,14 +22,18 @@ HyTrans/
 ├─ THIRD_PARTY_NOTICES.md          # 第三方组件与许可证说明
 ├─ gradlew / gradlew.bat / gradle/ # Gradle Wrapper 8.9（国内镜像）
 ├─ keystore/debug.keystore         # 开发调试签名（与手机已装版本同签名）
-├─ scripts/build-and-sign.sh|ps1   # 构建两个 flavor + 16KB 对齐 + 重签
+├─ version.properties              # 单一版本来源（Gradle / 构建 / 发布校验统一读取）
+├─ .github/workflows/ci.yml        # CI：JS 语法检查 + JVM 单测 + lint + 双 flavor 构建
+├─ scripts/build-and-sign.sh|ps1   # 构建两个 flavor + 16KB 对齐 + 重签（双平台功能对齐）
+├─ scripts/ci.sh / bump-version.sh # 本地 CI 入口 / 更新版本号
+├─ scripts/smoke/run.js            # 自动 adb forward + 解析 WebView DevTools URL 跑真机冒烟
 ├─ scripts/build-parakeet-jni.sh   # 重新编译 Parakeet JNI（ARMv8.2 优化 + 基线兜底，transcribe.cpp + NDK r29）
-├─ scripts/build-ppocr-jni.sh      # 重新编译 OCR JNI（RapidOCRLite 静态库 + 包装，NDK r29）
+├─ scripts/build-ppocr-jni.sh      # 重新编译 OCR JNI（RapidOCRLite 固定提交 3ee105a + 包装，NDK r29）
 ├─ third_party/parakeet_jni/       # Parakeet JNI 包装源码与 CMake
 ├─ third_party/ppocr_jni/          # RapidOCRLite JNI 包装源码与 CMake
 ├─ dist/
-│   ├─ HyTrans-1.9.2-debug.apk     # 主应用预构建包（约 90 MB）
-│   └─ VoxTrans-1.3.2-debug.apk    # 备选应用预构建包（约 50 MB）
+│   ├─ HyTrans-1.9.3-debug.apk     # 主应用预构建包（约 90 MB）
+│   └─ VoxTrans-1.3.3-debug.apk    # 备选应用预构建包（约 50 MB）
 ├─ resources/                      # 离线模型 + 原始引擎资源 + 许可证（约 3.5 GB）
 │   ├─ models/Hy-MT3-1.8B-Q4_K_M.gguf（1286 MB）
 │   ├─ models/VoxNexus-MT-0.6B-Q4_0.gguf（346 MB）
@@ -56,9 +60,13 @@ HyTrans/
       │   ├─ java/com/hytrans/app/HexagonBackend.java
       │   ├─ kotlin/com/hytrans/app/SenseVoiceEngine.kt
       │   ├─ kotlin/com/hytrans/app/ParakeetEngine.kt
+      │   ├─ java/com/hytrans/app/{AsrRouting,OcrDocxWriter,AppLogger}.java
       │   ├─ kotlin/com/hytrans/app/OcrEngine.kt
       │   ├─ kotlin/com/k2fsa/sherpa/onnx/*
-      │   └─ assets/www/{index.html,app.css,app.js}
+      │   ├─ assets/asr_routes.txt       # ASR 语言/路由单一配置（Java/JS 共用）
+      │   ├─ assets/www/{index.html,app.css,app.js,ocr.js}
+      │   ├─ res/xml/network_security_config.xml # 仅允许 127.0.0.1/localhost 明文
+      │   └─ ../../test/java/com/hytrans/app/*Test.java # JVM 单测（路由/DOCX/日志）
       ├─ hymt/res/values/strings.xml       # HyTrans 品牌字符串
       ├─ voxnexus/res/values/strings.xml   # VoxTrans 品牌字符串
       ├─ hymt/jniLibs/arm64-v8a/           # 30 个 .so（约 88 MB）
@@ -99,15 +107,15 @@ BT="$ANDROID_HOME/build-tools/36.0.0"
 "$BT/zipalign" -f -P 16 4 app/build/outputs/apk/hymt/debug/app-hymt-debug.apk /tmp/hy.apk
 "$BT/apksigner" sign --ks keystore/debug.keystore --ks-pass pass:android \
   --key-pass pass:android --ks-key-alias androiddebugkey \
-  --out dist/HyTrans-1.9.2-debug.apk /tmp/hy.apk
-"$BT/zipalign" -c -P 16 4 dist/HyTrans-1.9.2-debug.apk
-# VoxTrans 同理：app/build/outputs/apk/voxnexus/debug/app-voxnexus-debug.apk -> dist/VoxTrans-1.3.2-debug.apk
+  --out dist/HyTrans-1.9.3-debug.apk /tmp/hy.apk
+"$BT/zipalign" -c -P 16 4 dist/HyTrans-1.9.3-debug.apk
+# VoxTrans 同理：app/build/outputs/apk/voxnexus/debug/app-voxnexus-debug.apk -> dist/VoxTrans-1.3.3-debug.apk
 ```
 
 ### 3.3 安装与调试
 ```bash
-adb install -r dist/HyTrans-1.9.2-debug.apk
-adb install -r dist/VoxTrans-1.3.2-debug.apk
+adb install -r dist/HyTrans-1.9.3-debug.apk
+adb install -r dist/VoxTrans-1.3.3-debug.apk
 adb logcat -s HyTrans:* AndroidRuntime:E
 ```
 - 当前为 debug 签名（`keystore/debug.keystore`，alias `androiddebugkey`，密码 `android`），不可用于正式发布。
@@ -167,7 +175,7 @@ adb logcat -s HyTrans:* AndroidRuntime:E
 
 ## 5. 开发规范
 
-1. **版本号**：修改 `app/build.gradle`：`defaultConfig.versionName/versionCode` 为 HyTrans（当前 1.9.2/23），`productFlavors.voxnexus` 内为 VoxTrans（当前 1.3.2/13）；同步更新 `docs/CHANGELOG.md`。
+1. **版本号**：只修改根目录 `version.properties`（或运行 `scripts/bump-version.sh <hyVer> <hyCode> <voxVer> <voxCode>`）；Gradle、`build-and-sign.sh|ps1`、`verify-release.sh` 与关于页版本号（`getDeviceInfo().versionName` 注入）全部读取同一份版本源，不再手改 HTML/JS/脚本；随后同步更新 `docs/CHANGELOG.md`。
 2. **双版本分支**：原生通过 `isVoxVariant()`（`R.string.variant_mode == "voxnexus"`）区分；前端通过 `Android.getVariant()` 与 `body.variant-voxnexus` 区分。新增功能如需区分版本，必须同时检查 `hymt` 与 `voxnexus` 两条路径。
 3. **界面**：全部在 `app/src/main/assets/www/`，无框架/无 CDN；原生与 JS 通过 `window.Android.*` + `window.onNativeEvent(e)` 通信，字段变更同步更新 `docs/ARCHITECTURE.md`。
 4. **离线**：运行时仅访问 `127.0.0.1` 或子进程 stdin/stdout；唯一联网行为是用户主动点击的「下载语音模型」。
@@ -184,11 +192,11 @@ adb logcat -s HyTrans:* AndroidRuntime:E
     ./scripts/build-and-sign.sh
     ```
     并真机自测：HyTrans 文本/文档/语音/对讲/OCR/术语表/加速后端切换；VoxTrans 品牌、33 语言、隐藏项、中英互译、OCR。
-   自动化检查：`./scripts/verify-release.sh`（对齐+哈希+文档一致性）；真机可通过 `node scripts/smoke/check_ui.js <ws>`、`node scripts/smoke/check_translate.js <ws>` 跑 CDP 冒烟。
+   自动化检查：`./scripts/ci.sh`（JS 语法 + Gradle 单测 + 双 flavor 构建，CI 同样执行）；`./scripts/verify-release.sh`（对齐+哈希+文档一致性）；真机可通过 `node scripts/smoke/run.js hymt ui|translate`、`node scripts/smoke/run.js vox ui` 自动完成 adb forward 与 CDP 冒烟。
 
 ## 6. 当前能力一览
 
-| 能力 | HyTrans 1.9.2 | VoxTrans 1.3.2 |
+| 能力 | HyTrans 1.9.3 | VoxTrans 1.3.3 |
 |---|---|---|
 | 翻译模型 | Hy-MT3-1.8B Q4_K_M | VoxNexus-MT-0.6B Q4_0 |
 | 目标语言 | 78 种 | 33 种（`zh-CN→zh-Hans`、`zh-TW→zh-Hant`、`tl→fil`） |

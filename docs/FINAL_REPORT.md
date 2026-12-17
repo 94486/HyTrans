@@ -1,24 +1,24 @@
 # 最终方案与真机验收报告（定版）
 
 > 定版日期：2026-12-17　｜　作者：**略懂的大龙猫**
-> 结论：主应用 **HyTrans 1.9.2**、备选 **VoxTrans 1.3.2**；语音识别默认 **SenseVoice-Small**（中/英/日/韩/粤），可选 **Parakeet TDT 0.6B v3 Q4_K_M** 外语引擎（25 种欧洲语言，自动路由）；新增 **OCR 图片翻译模式（PP-OCRv6 small，RapidOCRLite CPU）**，进入 OCR 仅保留翻译模型 + OCR 模型，结果可保存 TXT/MD/DOCX；Qwen3-ASR 经实测后放弃。
+> 结论：主应用 **HyTrans 1.9.3**、备选 **VoxTrans 1.3.3**；语音识别默认 **SenseVoice-Small**（中/英/日/韩/粤），可选 **Parakeet TDT 0.6B v3 Q4_K_M** 外语引擎（25 种欧洲语言，自动路由）；新增 **OCR 图片翻译模式（PP-OCRv6 small，RapidOCRLite CPU）**，进入 OCR 仅保留翻译模型 + OCR 模型，结果可保存 TXT/MD/DOCX；Qwen3-ASR 经实测后放弃。
 
 ## 1. 定版产物
 
 | 应用 | 包名 | 版本 | 模型 | APK | SHA-256 |
 |---|---|---|---|---|---|
-| **HyTrans 离线翻译** | `com.hytrans.app` | 1.9.2 (versionCode 23) | Hy-MT3-1.8B Q4_K_M + PP-OCRv6 small OCR（+ 可选 Parakeet Q4 ASR） | `dist/HyTrans-1.9.2-debug.apk`（约 90 MB） | `e57195db0c9f2d2f1e45b0bd62606274aa475173c00c5ea74b0da308c879789d` |
-| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.3.2 (versionCode 13) | VoxNexus-MT-0.6B Q4_0 + PP-OCRv6 small OCR（+ 可选 Parakeet Q4 ASR） | `dist/VoxTrans-1.3.2-debug.apk`（约 50 MB） | `7db7f2df4d834d9a11ca85b7d435d229f2d6c039f2d74abd5e85f821c9402338` |
+| **HyTrans 离线翻译** | `com.hytrans.app` | 1.9.3 (versionCode 24) | Hy-MT3-1.8B Q4_K_M + PP-OCRv6 small OCR（+ 可选 Parakeet Q4 ASR） | `dist/HyTrans-1.9.3-debug.apk`（约 90 MB） | `bc5f9bb8762555365a3abe760f83a26fa748c9775250c9a03ec6b5593245a2f4` |
+| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.3.3 (versionCode 14) | VoxNexus-MT-0.6B Q4_0 + PP-OCRv6 small OCR（+ 可选 Parakeet Q4 ASR） | `dist/VoxTrans-1.3.3-debug.apk`（约 50 MB） | `3ffe5c9b589b05e3c5cd5e030cd535288c9b1a2990dbcc9ace6bb6a992add97d` |
 
 - 两个 APK 均已通过 `zipalign -c -P 16 4` 校验，并使用同一 `keystore/debug.keystore` 调试签名，可同时安装在同一台设备。
-- 骁龙验证机已安装最终版本：`com.hytrans.app` 1.9.2、`com.hytrans.vox` 1.3.2，并同步 SenseVoice + Parakeet Q4 + PP-OCRv6 small 模型；`dist/` 两个最终 APK 已推送到 `/sdcard/Download/`。天玑设备本次未连接，待连接后同步安装 `HyTrans 1.9.2` / `VoxTrans 1.3.2` 与 OCR 模型。
+- 骁龙验证机已安装最终版本：`com.hytrans.app` 1.9.3、`com.hytrans.vox` 1.3.3，并同步 SenseVoice + Parakeet Q4 + PP-OCRv6 small 模型；`dist/` 两个最终 APK 已推送到 `/sdcard/Download/`。天玑设备本次未连接，待连接后同步安装 `HyTrans 1.9.3` / `VoxTrans 1.3.3` 与 OCR 模型。
 - 验证设备：
   - **骁龙**：Lenovo TB710FU（SM8650Q / 骁龙 8 Gen 3 / Adreno 750 / Hexagon v75 / Android 16）
   - **天玑**：REDMI K80 Ultra（MT6991 / 天玑 9400+ / Android 17）
 
 ## 2. 最优方案
 
-### 2.1 主应用 HyTrans 1.9.2（功能完整）
+### 2.1 主应用 HyTrans 1.9.3（功能完整）
 - **翻译模型**：Hy-MT3-1.8B Q4_K_M（1286 MB），78 种目标语言、翻译风格、术语表、历史记录、文档翻译、对讲模式。
 - **加速策略（默认「最优模式」自动选择，可手动切换，失败自动回退 CPU）**：
   - 骁龙 8 Gen 3：**Hexagon NPU**（llama.cpp 官方 b13368 Snapdragon 构建，`-ngl 99 --device HTP0`）。实测 prefill 1083.6 t/s、decode 36.3 t/s（CPU 为 115.8 / 28.3）；App 内端到端 35.7–36.5 tok/s。
@@ -29,7 +29,7 @@
 - **OCR 图片翻译（v1.9.0 新增）**：PP-OCRv6 small（det 9.9 MB + rec 21.2 MB + dict 75 KB + 可选 cls 0.6 MB，约 31 MB）通过 RapidOCRLite v5.0.0a18（纯 C++20，无 ONNX Runtime/OpenCV，Apache-2.0）运行在 CPU（2–4 线程）；新增底部「OCR」页与设置页 OCR 模型卡：相册选图或直接拍照识别（v1.9.2，临时照片识别后自动清理）→可编辑原文→自动流式翻译→可保存 TXT / MD / DOCX（有效 OOXML ZIP，含标题/原文/译文），历史记录标记 `OCR`，支持复制/TTS 朗读；修复未选图时预览区破图占位 bug（`.ocr-preview-wrap[hidden]`）并补充空结果提示；进入 OCR 页不自动卸载 SenseVoice/Parakeet（保留已加载 ASR 模型），离开 OCR 页卸载 OCR 引擎，翻译模型保持加载；`releaseAsrEngines` 保留为手动释放接口。
 - **可选模型**：`resources/models/Huihui-HY-MT1.5-1.8B-abliterated.Q4_K_M.gguf` 作为无限制版候选，可按需导入；默认仍推荐 Hy-MT3。
 
-### 2.2 备选应用 VoxTrans 1.3.2（轻量快速）
+### 2.2 备选应用 VoxTrans 1.3.3（轻量快速）
 - **翻译模型**：VoxNexus-MT-0.6B Q4_0（346 MB，T5Gemma2，33 语言）。
 - **引擎**：VoxNexus MT v0.1.3 官方 arm64 引擎，CPU 常驻 CLI worker 池（按语言对缓存，最多 4 个）。
 - **UI 差异**：品牌/包名/模型目录独立；隐藏术语表、翻译风格、加速后端、生成参数等不支持的 UI；语言限定 33 种（`zh-CN→zh-Hans`、`zh-TW→zh-Hant`、`tl→fil`）。
@@ -107,6 +107,16 @@
 - 导出：TXT（原文+译文）、MD（`# OCR 翻译` / `## 原文` / `## 译文`）、DOCX（`unzip -t` 通过，`[Content_Types].xml`、`_rels/.rels`、`word/document.xml` 可解析，原文与译文段落齐全；字数 1,325 字节）。
 - 编辑后重新翻译：将原文改为「今天天气很好，我们去公园散步吧。」后点击翻译，HyTrans 0.6s 输出正确英文，历史记录新增 OCR 条目。
 - 拍照与初始界面（v1.9.2）：修复前未选图时可见破图占位条，修复后 `#ocrPreviewWrap` 为 `display:none`、页面仅显示语言卡与选图/拍照卡；点击「拍照」成功调起系统相机（ZUI Camera），拍照确认后返回 App 完成 OCR（约 0.3s）并显示预览，临时 MediaStore 照片已删除（`content query` 无 `OCR_%` 记录、`Pictures/HyTrans` 为空）；取消拍照后 `ocrPicking=false`、进度隐藏、按钮恢复可用；空识别结果隐藏原文/译文卡并提示重试。
+
+### 4.4 工程化与维护改进（v1.9.3）
+- **版本单源**：新增 `version.properties`，Gradle、`build-and-sign.sh|ps1`、`verify-release.sh` 统一读取；关于页版本改由 `getDeviceInfo().versionName` 注入，移除 HTML/JS 硬编码版本；新增 `scripts/bump-version.sh`。
+- **测试与 CI**：新增 JVM 单测 `AsrRoutingTest` / `OcrDocxWriterTest` / `AppLoggerTest`（`./gradlew test` 全部通过，HyTrans/VoxTrans 两个 flavor 均执行）；新增 `scripts/ci.sh`、`.github/workflows/ci.yml`（JS 语法 + test + lint + 双 flavor 构建）；新增 `scripts/smoke/run.js` 自动完成 `adb forward` 与 DevTools URL 解析，真机冒烟 `hymt ui|translate`、`vox ui` 均通过。
+- **模块拆分**：Java 新增 `AsrRouting`（纯路由逻辑）、`OcrDocxWriter`（DOCX 生成）、`AppLogger`（轮转/崩溃日志）；前端 OCR 逻辑拆分为 `ocr.js`，`app.js` 行数由约 2908 降至约 2749；一次性 IO/下载/导入/OCR 任务统一到 `hytrans-io` 线程池并在销毁时关闭。
+- **配置单一来源**：ASR 语言/路由移至 `assets/asr_routes.txt`，`AsrController` 读取并由 Bridge `getAsrRoutingConfig()` 注入 JS，消除 Java/JS 路由漂移。
+- **边界加固**：历史记录新增单条/总量裁剪与 `QuotaExceededError` 降级；OCR/SenseVoice/Parakeet 模型下载与导入增加 SHA-256 校验；拍照临时照片启动时清理 24h 前残留；全局 `[hidden]{display:none!important}` 防止占位元素外露；全局崩溃日志 `files/crash.log` 纳入诊断信息。
+- **安全/发布**：Manifest 改用 `network_security_config.xml`（仅 127.0.0.1/localhost 允许明文，移除全局 usesCleartextTraffic）；WebView 关闭 content 访问与 file-from-file；`release` buildType 启用 R8/资源压缩并支持环境变量注入正式签名（`assembleHymtRelease` 已验证可构建）。
+- **构建可复现**：`build-ppocr-jni.sh` 固定 RapidOCRLite 提交 `3ee105a`；`build-and-sign.ps1` 补齐 JS 语法检查、SHA-256 输出与 `VERIFY_DOCS=1` 校验，与 bash 脚本行为对齐。
+- **真机回归（骁龙 8 Gen 3）**：HyTrans 1.9.3 / VoxTrans 1.3.3 安装后页面加载正常（`ocr.js` 拆分、`asr_routes.txt` 动态配置生效，zh/en→SenseVoice、fr→Parakeet）；收紧网络配置后 HyTrans 翻译正常（0.4s / 34.4 tok/s），说明本机 127.0.0.1 回环未被拦截。
 
 ## 5. 部署与模型目录注意事项
 

@@ -22,6 +22,16 @@ if (-not (Test-Path "local.properties")) {
   Write-Output "created local.properties -> $sdk"
 }
 
+$jsOk = $true
+if (Get-Command node -ErrorAction SilentlyContinue) {
+  node --check app/src/main/assets/www/app.js
+  if ($LASTEXITCODE -ne 0) { $jsOk = $false }
+  node --check app/src/main/assets/www/ocr.js
+  if ($LASTEXITCODE -ne 0) { $jsOk = $false }
+  if (-not $jsOk) { throw "JS syntax check failed" }
+  Write-Output "JS syntax OK"
+}
+
 if (Test-Path ".\gradlew.bat") {
   & .\gradlew.bat --no-daemon --console=plain assembleHymtDebug assembleVoxnexusDebug
 } else {
@@ -29,13 +39,13 @@ if (Test-Path ".\gradlew.bat") {
 }
 if ($LASTEXITCODE -ne 0) { throw "Gradle build failed" }
 
-$lines = Get-Content "app\build.gradle"
-$hyLine = $lines | Select-String -Pattern 'versionName\s+"([^"]+)"' | Select-Object -First 1
-$hyVer = $hyLine.Matches[0].Groups[1].Value
-$voxIdx = ($lines | Select-String -Pattern 'voxnexus\s*\{' | Select-Object -First 1).LineNumber
-$voxTail = $lines[$voxIdx..($lines.Length - 1)]
-$voxLine = $voxTail | Select-String -Pattern 'versionName\s+"([^"]+)"' | Select-Object -First 1
-$voxVer = $voxLine.Matches[0].Groups[1].Value
+$props = @{}
+Get-Content "version.properties" | ForEach-Object {
+  if ($_ -match '^\s*([^#=]+?)\s*=\s*(.*?)\s*$') { $props[$matches[1]] = $matches[2] }
+}
+$hyVer = $props["hymt.versionName"]
+$voxVer = $props["voxnexus.versionName"]
+if (-not $hyVer -or -not $voxVer) { throw "version.properties missing version entries" }
 
 $outDir = "dist"
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
@@ -59,3 +69,15 @@ function Sign-Apk([string]$src, [string]$out) {
 
 Sign-Apk "app\build\outputs\apk\hymt\debug\app-hymt-debug.apk" (Join-Path $outDir "HyTrans-$hyVer-debug.apk")
 Sign-Apk "app\build\outputs\apk\voxnexus\debug\app-voxnexus-debug.apk" (Join-Path $outDir "VoxTrans-$voxVer-debug.apk")
+
+Write-Output "SHA-256:"
+Get-FileHash (Join-Path $outDir "HyTrans-$hyVer-debug.apk") -Algorithm SHA256 | ForEach-Object { Write-Output ($_.Hash.ToLower() + "  " + $_.Path) }
+Get-FileHash (Join-Path $outDir "VoxTrans-$voxVer-debug.apk") -Algorithm SHA256 | ForEach-Object { Write-Output ($_.Hash.ToLower() + "  " + $_.Path) }
+if ($env:VERIFY_DOCS -eq "1") {
+  if (Get-Command bash -ErrorAction SilentlyContinue) {
+    & bash "scripts/verify-release.sh"
+    if ($LASTEXITCODE -ne 0) { throw "verify-release.sh failed" }
+  } else {
+    Write-Warning "VERIFY_DOCS=1 but bash not found; skipping verify-release.sh"
+  }
+}

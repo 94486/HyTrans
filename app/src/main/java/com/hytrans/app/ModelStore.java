@@ -5,9 +5,12 @@ import android.app.Activity;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -49,6 +52,42 @@ public class ModelStore {
     public void ensureModelDir() {
         externalModelsDir();
         internalModelsDir();
+    }
+
+    /** 计算文件 SHA-256（小写十六进制）；失败返回空字符串。 */
+    public static String sha256(File file) {
+        if (file == null || !file.isFile()) return "";
+        try (InputStream in = new FileInputStream(file)) {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+            byte[] digest = md.digest();
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) sb.append(String.format(Locale.ROOT, "%02x", b & 0xFF));
+            return sb.toString();
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    public static boolean sha256Matches(File file, String expected) {
+        if (expected == null || expected.isEmpty()) return true;
+        String actual = sha256(file);
+        return !actual.isEmpty() && actual.equalsIgnoreCase(expected);
+    }
+
+    /** 读取 assets 下的文本配置；失败返回空字符串。 */
+    public String readAssetText(String name) {
+        try (InputStream in = activity.getAssets().open(name);
+             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Throwable e) {
+            return "";
+        }
     }
 
     public JSONObject modelJson(File f) throws Exception {

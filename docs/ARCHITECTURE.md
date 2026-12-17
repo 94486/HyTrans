@@ -34,7 +34,10 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 
 | 文件 | 职责 |
 |---|---|
-| `MainActivity.java` | Activity/WebView 初始化、Bridge、HyTrans llama-server 管理（CPU/Hexagon）、VoxTrans worker 池管理、ASR 录音与识别调度、对讲事件、TTS、文件 IO、权限 |
+| `MainActivity.java` | Activity/WebView 初始化、Bridge、HyTrans llama-server 管理（CPU/Hexagon）、VoxTrans worker 池管理、ASR 录音与识别调度、对讲事件、TTS、文件 IO、权限（v1.9.3 起使用统一 `hytrans-io` 线程池并接入崩溃日志） |
+| `AsrRouting.java` | ASR 语言能力/路由纯逻辑（从 `assets/asr_routes.txt` 读取配置），供 `AsrController` 与 JVM 单测使用 |
+| `OcrDocxWriter.java` | OCR 译文 DOCX（OOXML ZIP）生成，纯 Java、可单测 |
+| `AppLogger.java` | 应用日志追加/轮转/尾部读取与崩溃堆栈格式化（`files/crash.log`） |
 | `EngineCapabilities.java` | SoC/加速能力探测（`hytrans.engine.v2`）：`hexagon{available,packaged,htpLib,reason}`、`backends:[cpu,hexagon]`、`tuned{threads:4,ctx:2048,temperature:0.7,topP:0.6,topK:20,repeatPenalty:1.05,maxTokens:2048}` |
 | `HexagonBackend.java` | 骁龙 Hexagon NPU 就绪检查：骁龙 SoC + `libggml-hexagon.so` + `libggml-htp-v*.so` 是否打包 |
 | `kotlin/com/hytrans/app/SenseVoiceEngine.kt` | SenseVoice `OfflineRecognizer` 单例封装（init / recognize / reset） |
@@ -45,7 +48,11 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 | `kotlin/com/k2fsa/sherpa/onnx/*.kt` | sherpa-onnx 2.0.2 Kotlin API（含 Qwen3-ASR 配置定义，但当前未启用） |
 | `assets/www/index.html` | 页面结构；`#brandTitle/#brandSub/#aboutTitle/#aboutVersion/#accelCard/#genCard` 供 variant 切换 |
 | `assets/www/app.css` | 主题变量、卡片/导航/对讲分屏；末尾 `.variant-voxnexus` 隐藏术语/风格/加速/生成参数等节点 |
-| `assets/www/app.js` | 状态存储、变体 UI、SSE 流式/ Vox 逐行调用、文档分块、语音输入、对讲状态机、原生事件分发 |
+| `assets/www/app.js` | 状态存储、变体 UI、SSE 流式/ Vox 逐行调用、文档分块、语音输入、对讲状态机、原生事件分发（OCR 模块已拆至 `ocr.js`） |
+| `assets/www/ocr.js` | OCR 页状态与逻辑：模型状态/下载进度、选图/拍照结果、识别文本、自动流式翻译、历史写入、TXT/MD/DOCX 导出 |
+| `assets/asr_routes.txt` | ASR 语言与路由单一配置（`sense=`/`parakeet=`）；Java 读取、JS 通过 `getAsrRoutingConfig()` 加载，默认值仅作离线兜底 |
+| `version.properties` | 单一版本来源；Gradle、构建脚本、发布校验读取，`getDeviceInfo().versionName` 注入关于页 |
+| `src/test/java/com/hytrans/app/*Test.java` | JVM 单测：`AsrRoutingTest`、`OcrDocxWriterTest`、`AppLoggerTest` |
 | `src/hymt/res/values/strings.xml` | `variant_mode=hymt`、品牌名/副标题 |
 | `src/voxnexus/res/values/strings.xml` | `variant_mode=voxnexus`、品牌名/副标题/关于标题 |
 | `src/hymt/jniLibs/arm64-v8a/` | 30 个 .so：llama.cpp CPU+Hexagon HTP、KleidiAI 7 变体、sherpa-onnx/ORT、parakeet_jni、ppocr_jni、OpenSSL、libc++ 等 |
@@ -121,7 +128,7 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 - 两个 flavor 共用；模型路径：`.../com.hytrans.app/files/ocr/` 与 `.../com.hytrans.vox/files/ocr/`，包含 `PP-OCRv6_det_small.onnx`（9.9 MB）、`PP-OCRv6_rec_small.onnx`（21.2 MB）、`ppocrv6_dict.txt`（75 KB）以及可选的 `ch_ppocr_mobile_v2.0_cls_mobile.onnx`（0.6 MB）。`ModelStore.ocrReady()` 校验 det >5MB、rec >10MB、dict >10KB；cls 可缺省。
 - 原生引擎：`libppocr_jni.so`（RapidOCRLite v5.0.0a18 静态链接，纯 C++20，无 ONNX Runtime/OpenCV，Apache-2.0）。`OcrEngine.init(det,rec,dict,clsPath,threads)` 调 `rpocr_create`（`RPOCR_BACKEND_CPU`、`RPOCR_MODEL_PPOCR`、`rec_parallelism=threads`、`use_cls=cls存在?1:0`），线程数 `clamp(cores/2,2,4)`；`recognize(rgb,w,h)` 返回 JSON `{ok,lines:[{text,confidence,x,y,w,h}]}`，行文本按检测顺序换行拼接。
 - 图片流程：`Bridge.pickOcrImage()`（SAF `image/*`）或 `Bridge.captureOcrImage()`（拍照）→ `runOcrImage(uri)`（后台线程）：`decodeOcrBitmap(uri,1600)`（EXIF 方向校正 + 最长边 ≤1600 采样）→ `makeOcrPreview`（≤480px JPEG base64 预览）→ 懒加载 OCR 引擎 → ARGB 转 RGB → `OcrEngine.recognize` → 发送 `ocrResult {name,text,lineCount,avgConfidence,elapsedMs,totalMs,width,height,preview}`；期间发送 `ocrState {state:loading|recognizing|idle}`，失败发 `ocrError`。无识别文字时前端隐藏原文/译文卡并提示重试。
-- 拍照（v1.9.2）：`captureOcrImage()` 向 MediaStore 插入临时照片 `Pictures/HyTrans/OCR_yyyyMMdd_HHmmss.jpg`，以 `ACTION_IMAGE_CAPTURE` + `EXTRA_OUTPUT` 调起系统相机（不声明/申请 CAMERA 权限）；成功后在 `runOcrImageFromCamera(uri)` 中识别并在 `finally` 删除临时 MediaStore 记录，取消/启动失败同样清理并发送 `ocrState idle`；无相机应用时发 `ocrError`。
+- 拍照（v1.9.2，v1.9.3 兜底清理）：`captureOcrImage()` 向 MediaStore 插入临时照片 `Pictures/HyTrans/OCR_yyyyMMdd_HHmmss.jpg`，以 `ACTION_IMAGE_CAPTURE` + `EXTRA_OUTPUT` 调起系统相机（不声明/申请 CAMERA 权限）；成功后在 `runOcrImageFromCamera(uri)` 中识别并在 `finally` 删除临时 MediaStore 记录，取消/启动失败同样清理并发送 `ocrState idle`；无相机应用时发 `ocrError`；App 启动时后台清理超过 24 小时的残留 `OCR_*.jpg`，`onDestroy` 也会清理未完成的 pending Uri。
 - 前端 `#tab-ocr`：源/目标语言选择（复用 `languagesForVariant()`，与主界面 `settings.source/target` 同步；VoxTrans 无「自动识别」）→ 选择图片 → 预览/识别文本可编辑 → 自动调用 `doOcrTranslate()` 流式翻译（`translateText`，可停止）→ 结果写历史 `mode:'ocr'`；支持复制、TTS 朗读、保存 **TXT / MD / DOCX**（`Android.exportText` / `Android.exportOcrDocx`；DOCX 由 `writeOcrDocx` 生成最小 OOXML ZIP：`[Content_Types].xml`、`_rels/.rels`、`word/document.xml`，含标题、原文、译文段落）。
 - 模式隔离：`switchTab('ocr')` **不再自动卸载** SenseVoice/Parakeet（v1.9.1 调整：性能够用，保留已加载 ASR 模型；`Android.releaseAsrEngines()` 仍保留为手动接口）；离开 OCR 页调用 `Android.releaseOcrEngine()` 释放 OCR 引擎（识别中跳过）。
 - 初始界面（v1.9.2）：修复 `.ocr-preview-wrap` 的 `display:flex` 覆盖 `hidden` 导致未选图时显示破图占位框的问题（新增 `.ocr-preview-wrap[hidden]{display:none}`）；选择区新增「拍照」按钮 `#btnOcrCamera` 与提示文案。
@@ -146,7 +153,8 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 | `voxTranslate(text, src, tgt)` | VoxNexus 单行同步翻译（仅 voxnexus 版本可用） |
 | `setAsrEngine(engine)` / `setAsrLang(lang)` | 设置 ASR 路由模式（auto/sensevoice/parakeet）与当前请求语言提示 |
 | `getParakeetStatus()` / `importParakeetModel()` / `downloadParakeetModel()` | Parakeet 外语语音模型状态、导入（SAF）、下载（hf-mirror） |
-| `getOcrStatus()` / `pickOcrImage()` / `captureOcrImage()` / `downloadOcrModel()` / `importOcrModel()` | OCR 模型状态/相册选图/拍照识别/模型下载/模型导入（SAF 多选） |
+| `getOcrStatus()` / `pickOcrImage()` / `captureOcrImage()` / `downloadOcrModel()` / `importOcrModel()` | OCR 模型状态/相册选图/拍照识别/模型下载/模型导入（SAF 多选）；下载与导入均做 SHA-256 校验 |
+| `getAsrRoutingConfig()` | 返回 `assets/asr_routes.txt` 文本，保证 JS 路由表与原生一致 |
 | `releaseAsrEngines()` / `releaseOcrEngine()` | 手动释放 SenseVoice+Parakeet（当前 UI 不自动调用）/ 释放 OCR 引擎（OCR 识别中跳过） |
 | `getEngineCapabilities()` | SoC/Hexagon 能力、后端可用性与 `tuned` 参数（JSON，`hytrans.engine.v2`） |
 | `listModels()` / `importModel()` / `deleteModel(path)` | GGUF 模型管理（导入按流复制并上报进度） |
@@ -156,6 +164,14 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 | `importAsrModel()` / `downloadAsrModel()` | 导入/下载 SenseVoice 模型 |
 | `speak(text, lang)` / `stopSpeak()` | 系统 TTS |
 | `copyText()` / `shareText()` / `toast()` / `setKeepAwake()` / `openUrl()` | 系统能力 |
+
+## 7.1 工程化配置（v1.9.3）
+- **模型校验**：OCR 4 个模型、SenseVoice 两文件、Parakeet 模型在下载与导入时均做 SHA-256 校验（常量与 `resources/SHA256SUMS` 一致），校验失败不覆盖已有模型。
+- **安全**：`AndroidManifest.xml` 移除全局 `usesCleartextTraffic=true`，改用 `res/xml/network_security_config.xml` 仅允许 `127.0.0.1`/`localhost` 明文（本机推理服务、模型下载均为 HTTPS）；WebView 关闭 `allowContentAccess` 与 `allowFileAccessFromFileURLs`（保留 `allowUniversalAccessFromFileURLs` 供 file 页面访问本机回环）。
+- **发布构建**：`buildTypes.release` 开启 R8（`minifyEnabled true` + `shrinkResources true` + `proguard-rules.pro` 保留 Bridge/原生/JNI 类）；支持通过环境变量 `HYTRANS_KEYSTORE`/`HYTRANS_KEYSTORE_PASSWORD`/`HYTRANS_KEY_ALIAS`/`HYTRANS_KEY_PASSWORD` 注入正式签名，未提供时产物为未签名 release。
+- **日志**：安装全局 `UncaughtExceptionHandler` 写入轮转文件 `files/crash.log`（≤512KB），`getDiagnostics()` 追加其尾部。
+- **线程**：一次性 IO/下载/导入/OCR 任务统一提交到 `hytrans-io` 线程池并在 `onDestroy` 关闭，仅录音/引擎进程等长生命周期线程保留独立 `Thread`。
+- **CSS**：全局 `[hidden] { display:none !important; }` 防止局部 `display` 覆盖 `hidden` 再次导致占位元素外露。
 
 ## 8. 原生事件（`window.onNativeEvent(e)`）
 
@@ -181,7 +197,7 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 - 生成参数不再由用户设置：`AUTO_GEN` / `EngineCapabilities.tuned`：`threads=4, ctx=2048, temperature=0.7, topP=0.6, topK=20, repeatPenalty=1.05, maxTokens=2048`。
 - `LANGUAGES` 全表 78 项；voxnexus 通过 `languagesForVariant()` 过滤为 33 项；`syncLanguageUI()` / `icSyncLangUI()` 保证选择合法且双方语言不同。
 - 对讲状态：`intercom = {phase, side, abort, timer, startAt, last:{A,B}}`；`icApplyPhaseUI()` 同步面板状态与 `setKeepAwake`。
-- 历史最多 100 条；`renderHistory()` 按 `mode` 显示 文本 / 文档·文件名 / 对讲 / OCR·文件名。
+- 历史最多 100 条，并限制单条 `src` ≤12 万字符、`out` ≤40 万字符、总 JSON ≤约 2 MB；超出时裁剪旧记录/长文本，`saveHistory()` 捕获 `QuotaExceededError` 逐级降级，避免 `localStorage` 配额溢出；`renderHistory()` 按 `mode` 显示 文本 / 文档·文件名 / 对讲 / OCR·文件名。
 - OCR 状态：`ocrStatus {ready,loaded,size}`、`ocrResult {name,source,translation}`、`ocrPicking/ocrTranslating/ocrTaskBusy`；原生 `getOcrStatus()` 每次读取真实文件与加载状态。
 - **性能展示（v1.8.3）**：推理引擎卡 `#enginePerf` 显示模型加载耗时与上次翻译耗时/tok/s（VoxTrans 无 tok/s 时显示字数）；语音识别卡 `#asrPerf` 显示上次识别引擎/线程/耗时/RTF 或分段实时停止后等待时间与音频时长；模型徽章在首次使用后从「已就绪」变为「已加载」；关于卡 `#aboutMem` 显示 App 进程内存与系统可用内存（进入设置页/启动时刷新，设置页停留每 3s 刷新）。
 - **UI 细节（v1.8.5）**：推理引擎/加速后端/生成参数合并为单卡（`#accelSection`/`#genSection`，VoxTrans 隐藏后两者）；ASR 下载/导入按钮处理中禁用并显示 `处理中…`，进度带平均速度与剩余时间估算；对讲页 `#icEngineA/B` 显示每侧识别引擎，不支持当前语言时麦克风禁用并带原因；输出/文档新增「回到底部」按钮（`#btnOutputBottom/#btnDocBottom`）；关于卡新增「第三方许可」弹窗与「复制诊断信息」（Bridge `getDiagnostics()` 含版本/设备/后端/模型/ASR/日志尾部）；`voxnexus.log` 超过 2MB 自动轮转；`prefers-reduced-motion` 关闭过渡动画。
@@ -196,9 +212,10 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 
 ## 11. 测试要点（改动后自测）
 1. HyTrans：中↔英文本、长文本流式、停止；文档 txt/md/docx 翻译/导出；语音输入/对讲/朗读；术语表/风格/历史；加速后端 auto/cpu/hexagon 切换与自动回退。
-2. VoxTrans：品牌/标题/关于版本（`VoxTrans` / `v1.3.2`）、语言下拉 33 项且无“自动识别”、术语/风格/加速/生成参数 UI 隐藏、中英互译、超长句切分、对讲与文档路径。
+2. VoxTrans：品牌/标题/关于版本（`VoxTrans` / `v1.3.3`）、语言下拉 33 项且无“自动识别”、术语/风格/加速/生成参数 UI 隐藏、中英互译、超长句切分、对讲与文档路径。
 3. 两版本首次启动无模型时提示正常；导入模型后加载成功；`Android/data/<包名>/files/models` 目录由 App 创建（避免 shell 预创建导致不可见）。
 4. Parakeet：安装 Q4 模型后设置页显示「已就绪」；源语言德语/法语自动路由 Parakeet，中文/英语自动走 SenseVoice；`asrResult.engine` 与 `voiceEngineLabel` 一致；英文/法/德/西转写正确；未安装时 parakeet chip 禁用。
 5. 长语音：Parakeet 说 15s 以上时 `asrPartial` 在录音期间更新预览；停止后很快返回合并结果；取消后无残留 worker 输出。
 6. OCR：设置页 OCR 模型显示「已就绪/已加载」；初始 OCR 页不显示破图预览占位；进入 OCR 页不自动卸载 ASR（已加载状态保持）；相册选图与拍照均可识别→自动翻译→保存 TXT/MD/DOCX（DOCX 可被 unzip/Word 打开）；拍照取消/完成均清理临时照片；无文字结果隐藏原文/译文卡并提示；离开 OCR 页后 `getOcrStatus().loaded=false`。
-7. 构建产物通过 `zipalign -c -P 16 4` 校验，Android 16 无 16KB 对齐弹窗。
+7. 工程检查：`scripts/ci.sh` 或 `./gradlew test` 通过；`node scripts/smoke/run.js hymt ui|translate`、`node scripts/smoke/run.js vox ui` 自动冒烟通过；`scripts/build-ppocr-jni.sh` 固定提交 3ee105a；版本变更只需改 `version.properties`。
+8. 构建产物通过 `zipalign -c -P 16 4` 校验，Android 16 无 16KB 对齐弹窗。

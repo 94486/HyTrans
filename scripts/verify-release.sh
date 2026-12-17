@@ -15,8 +15,10 @@ ZIPALIGN=""
 for cand in "$BT/zipalign" "$BT/zipalign.exe"; do [ -f "$cand" ] && ZIPALIGN="$cand" && break; done
 if [ -z "$ZIPALIGN" ]; then echo "ERROR: zipalign not found" >&2; exit 1; fi
 
-HY_VER="$(grep -E 'versionName' app/build.gradle | head -1 | sed -E 's/.*"([^"]+)".*/\1/')"
-VOX_VER="$(grep -A4 'voxnexus {' app/build.gradle | grep -E 'versionName' | head -1 | sed -E 's/.*"([^"]+)".*/\1/')"
+if [ ! -f version.properties ]; then echo "ERROR: version.properties missing" >&2; exit 1; fi
+ver_prop() { grep -m1 "^$1=" version.properties | cut -d= -f2- | tr -d '\r'; }
+HY_VER="$(ver_prop hymt.versionName)"
+VOX_VER="$(ver_prop voxnexus.versionName)"
 HY_OUT="dist/HyTrans-${HY_VER}-debug.apk"
 VOX_OUT="dist/VoxTrans-${VOX_VER}-debug.apk"
 
