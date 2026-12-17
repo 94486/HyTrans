@@ -1,6 +1,6 @@
 # 开发逻辑与核心数据总览（阶段总结）
 
-> 适用版本：HyTrans **1.9.12**（versionCode 33） / VoxTrans **1.4.8**（versionCode 23）
+> 适用版本：HyTrans **1.9.13**（versionCode 34） / VoxTrans **1.4.9**（versionCode 24）
 > 更新日期：2026-12-17
 > 作者：**略懂的大龙猫**
 
@@ -19,10 +19,10 @@
 4. **可靠防错**：模型校验、QNN 失败回退、无 CPU 兜底警告、跨 App HTP 互斥、导入空间预检、诊断日志、崩溃日志、16 KB 对齐发布校验。
 
 阶段产物：
-- `dist/HyTrans-1.9.12-debug.apk`（94,416,954 B ≈ 90 MiB）
-  SHA-256 `7cecd4c6cc20b3d56ba4225120f660c4813c94fa74f1ae813cb6b935e0ade017`
-- `dist/VoxTrans-1.4.8-debug.apk`（141,307,435 B ≈ 135 MiB）
-  SHA-256 `1a2b614a1657f2e7f2fdcf8770debd96849e3066376ce2f30b5ec53d5d7dd6a9`
+- `dist/HyTrans-1.9.13-debug.apk`（94,429,242 B ≈ 90 MiB）
+  SHA-256 `7a71b923e2f50426e4927b1cfb3b940366807d6820d21b533ef818cbffa520ea`
+- `dist/VoxTrans-1.4.9-debug.apk`（141,315,627 B ≈ 135 MiB）
+  SHA-256 `3b90d6bbdf3dd41a219f20c792d7c8c89e0079795447d733c5c9b7a59e88483e`
 
 ---
 
@@ -71,7 +71,7 @@ MainActivity（Java，按 variant_mode 区分 hymt / voxnexus）
 ```
 
 关键数据流：
-- **TTS 语言回退（v1.9.12/1.4.8）**：`ttsLocaleCandidates()` 对 `zh-TW/zh-HK/yue` 回退 `zh-CN/zh`、`en-GB` 回退 `en-US/en`，再回退默认 locale；区分缺语音数据/未安装语音包/不支持；诊断包含 `ttsReady/ttsEngine/ttsLocale`；天玑小米引擎实测通过。
+- **TTS 语言回退与引擎回退（v1.9.13/1.4.9）**：`ttsStrongLocales()` 对 `zh-TW/zh-HK/yue` 回退 `zh-CN/zh`、`en-GB` 回退 `en-US/en`；当前 TTS 引擎不支持目标语言时自动枚举并尝试设备上其他 TTS 引擎（如联想云端引擎离线失效时尝试其他引擎）；同语系/默认语音回退静默处理，不再弹离线/未安装提示；诊断包含 `ttsReady/ttsEngine/ttsLocale`。
 - **统一翻译入口契约**：`translateText(text, opts)` 在 HyTrans 下必须优先使用 `opts.prompt`，否则 `buildPrompt(text, opts.tgtCode)`（目标语言可覆盖），VoxTrans 使用 `opts.srcCode/tgtCode`；对讲必须传 `buildIntercomPrompt`。v1.9.11 修复了对讲曾忽略 tgtCode 的历史回归，并新增 `run.js hymt|vox intercom` 回归冒烟。
 - **文本翻译**：前端 `translateText()` → HyTrans `streamChat()`（SSE）或 VoxTrans `voxTranslateText()`（逐片调用 `Android.voxTranslate`）→ 历史记录 `localStorage`（上限 100 条 + 容量裁剪）。
 - **语音输入/对讲**：`AudioRecord` 16 kHz PCM → 录音期间按 ≥5s+0.6s 静音或 10s 硬切分段 → `AsrController` 边录边识别（`asrPartial`）→ 停止后合并 → 翻译 → 可选 TTS。
