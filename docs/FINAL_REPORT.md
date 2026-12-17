@@ -117,7 +117,7 @@
 
 ### 4.4 工程化与维护改进（v1.9.3）
 - **版本单源**：新增 `version.properties`，Gradle、`build-and-sign.sh|ps1`、`verify-release.sh` 统一读取；关于页版本改由 `getDeviceInfo().versionName` 注入，移除 HTML/JS 硬编码版本；新增 `scripts/bump-version.sh`。
-- **测试与 CI**：新增 JVM 单测 `AsrRoutingTest` / `OcrDocxWriterTest` / `AppLoggerTest`（`./gradlew test` 全部通过，HyTrans/VoxTrans 两个 flavor 均执行）；新增 `scripts/ci.sh`、`.github/workflows/ci.yml`（JS 语法 + test + lint + 双 flavor 构建）；新增 `scripts/smoke/run.js` 自动完成 `adb forward` 与 DevTools URL 解析，真机冒烟 `hymt ui|translate`、`vox ui` 均通过。
+- **测试与 CI**：新增 JVM 单测 `AsrRoutingTest` / `OcrDocxWriterTest` / `AppLoggerTest`（`./gradlew test` 全部通过，HyTrans/VoxTrans 两个 flavor 均执行）；新增 `scripts/ci.sh`、`docs/github-actions-ci.yml`（GitHub Actions 模板：JS 语法 + test + lint + 双 flavor 构建）；新增 `scripts/smoke/run.js` 自动完成 `adb forward` 与 DevTools URL 解析，真机冒烟 `hymt ui|translate`、`vox ui` 均通过。
 - **模块拆分**：Java 新增 `AsrRouting`（纯路由逻辑）、`OcrDocxWriter`（DOCX 生成）、`AppLogger`（轮转/崩溃日志）；前端 OCR 逻辑拆分为 `ocr.js`，`app.js` 行数由约 2908 降至约 2749；一次性 IO/下载/导入/OCR 任务统一到 `hytrans-io` 线程池并在销毁时关闭。
 - **配置单一来源**：ASR 语言/路由移至 `assets/asr_routes.txt`，`AsrController` 读取并由 Bridge `getAsrRoutingConfig()` 注入 JS，消除 Java/JS 路由漂移。
 - **边界加固**：历史记录新增单条/总量裁剪与 `QuotaExceededError` 降级；OCR/SenseVoice/Parakeet 模型下载与导入增加 SHA-256 校验；拍照临时照片启动时清理 24h 前残留；全局 `[hidden]{display:none!important}` 防止占位元素外露；全局崩溃日志 `files/crash.log` 纳入诊断信息。
@@ -176,7 +176,7 @@
 ### 4.11 对讲翻译回归复盘与最终修复（v1.9.10/v1.4.6 → v1.9.11/v1.4.7）
 - **现象**：对讲模式中对方（B 侧，英语）说话后，HyTrans 侧的 A 侧没有翻译成中文。
 - **根因**：对讲调用 `translateIntercomTurn()` 只向 `translateText()` 传了 `srcCode/tgtCode`；HyTrans 分支的 `translateText()` 实际执行 `streamChat(opts.prompt || buildPrompt(text), opts)`，`buildPrompt()` 只读取主界面全局 `settings.target`，完全忽略 `tgtCode`；对讲专用 `buildIntercomPrompt()` 在代码中定义但从未被调用。VoxTrans 分支 `voxTranslateText()` 使用了 `srcCode/tgtCode`，因此一直正常。
-- **为什么“之前正常、后来出问题”**：在现有 Git 历史中该缺陷从基线快照 `95e679d` 就已存在（`buildIntercomPrompt` 未被调用）。它是否显现取决于主界面全局目标语言：当主界面目标恰好是中文时，`buildPrompt` 也会把英语翻成中文，看起来正常；主界面默认目标为英文时就会把“英语→中文”按“翻译成英文”处理，表现为不翻译。也就是说这是历史潜伏缺陷在默认设置/实际使用路径下暴露，并非模型包/QNN 迭代改坏；但它确实说明此前缺少对讲“非默认目标语言”的自动化回归。
+- **为什么“之前正常、后来出问题”**：在现有 Git 历史中该缺陷从基线快照 就已存在（`buildIntercomPrompt` 未被调用）。它是否显现取决于主界面全局目标语言：当主界面目标恰好是中文时，`buildPrompt` 也会把英语翻成中文，看起来正常；主界面默认目标为英文时就会把“英语→中文”按“翻译成英文”处理，表现为不翻译。也就是说这是历史潜伏缺陷在默认设置/实际使用路径下暴露，并非模型包/QNN 迭代改坏；但它确实说明此前缺少对讲“非默认目标语言”的自动化回归。
 - **彻底修复**：
   1. 对讲 `translateIntercomTurn()` 显式传入 `prompt: buildIntercomPrompt(text, srcCode, dstCode)`（保留口语化提示词与术语表风格）。
   2. 统一入口层面修复根因：`buildPrompt(text, targetCode)` 支持目标语言覆盖，`translateText()` 的 HyTrans 分支改为 `buildPrompt(text, opts.tgtCode)`，以后任何带 `tgtCode` 的调用方都不会再被全局目标带偏；VoxTrans 分支原本即遵守 `srcCode/tgtCode`。
@@ -187,7 +187,7 @@
 
 ### 4.12 天玑 TTS 朗读误报修复（v1.9.12 / v1.4.8）
 - **现象**：天玑（REDMI K80 Ultra / MT6991 / Android 17，小米语音引擎 `com.xiaomi.mibrain.speech` 1.6.5）朗读时出现「系统语音不支持该语言」提示。
-- **代码追溯**：TTS 相关代码在 Git 基线 `95e679d` 与本版本之间的各次提交中没有被修改；问题来自语言判定过于脆弱：`speakNow()` 直接把 `Locale.forLanguageTag(tts)` 交给 `setLanguage()`，当请求 `zh-TW`（LANGUAGES 的繁体中文）或 `yue`（映射 `zh-HK`）时引擎返回 `LANG_NOT_SUPPORTED(-2)`，旧逻辑随即提示不支持；同时把 `LANG_MISSING_DATA(-1)` 与 `LANG_NOT_SUPPORTED(-2)` 合并处理，容易在引擎实际能读中文/英语时显示“不支持”。并非近期模型包/QNN 改动修改了 TTS 代码，但旧实现确实存在地区变体与提示不准确的问题。
+- **代码追溯**：TTS 相关代码在 Git 基线 与本版本之间的各次提交中没有被修改；问题来自语言判定过于脆弱：`speakNow()` 直接把 `Locale.forLanguageTag(tts)` 交给 `setLanguage()`，当请求 `zh-TW`（LANGUAGES 的繁体中文）或 `yue`（映射 `zh-HK`）时引擎返回 `LANG_NOT_SUPPORTED(-2)`，旧逻辑随即提示不支持；同时把 `LANG_MISSING_DATA(-1)` 与 `LANG_NOT_SUPPORTED(-2)` 合并处理，容易在引擎实际能读中文/英语时显示“不支持”。并非近期模型包/QNN 改动修改了 TTS 代码，但旧实现确实存在地区变体与提示不准确的问题。
 - **真机定位（天玑）**：`zh-CN`、`en-US`、`en-GB` 返回 `setLanguage=0` 可正常 onStart/onDone；`zh-TW`、`zh-HK` 返回 `-2`；`fr-FR`、`de-DE`、`es-ES`、`ja-JP`、`ko-KR` 返回 `-2`（小米默认语音引擎不支持这些语音包）。
 - **修复**：
   - `ttsLocaleCandidates()` 增加同语系回退：`zh-TW/zh-HK/yue → zh-CN/zh`，`en-GB → en-US/en`，其他语言尝试 `Locale(language)`；最后才回退系统默认 locale。

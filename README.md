@@ -25,7 +25,7 @@ HyTrans/
 ├─ gradlew / gradlew.bat / gradle/ # Gradle Wrapper 8.9（国内镜像）
 ├─ keystore/debug.keystore         # 开发调试签名（与手机已装版本同签名）
 ├─ version.properties              # 单一版本来源（Gradle / 构建 / 发布校验统一读取）
-├─ .github/workflows/ci.yml        # CI：JS 语法检查 + JVM 单测 + lint + 双 flavor 构建
+├─ docs/github-actions-ci.yml      # GitHub Actions CI 模板（本地用 scripts/ci.sh；需要时复制到 .github/workflows/ci.yml）
 ├─ scripts/build-and-sign.sh|ps1   # 构建两个 flavor + 16KB 对齐 + 重签（双平台功能对齐）
 ├─ scripts/ci.sh / bump-version.sh # 本地 CI 入口 / 更新版本号
 ├─ scripts/smoke/run.js            # 自动 adb forward + 解析 WebView DevTools URL 跑真机冒烟
