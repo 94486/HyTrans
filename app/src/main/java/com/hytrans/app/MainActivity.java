@@ -4,12 +4,14 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -197,6 +199,11 @@ public class MainActivity extends Activity {
     private volatile String intercomSide = null;
     private ModelStore modelStore;
     private AsrController asrController;
+    private volatile boolean bundledSynced = false;
+    private volatile boolean bundledPageLoaded = false;
+    private boolean bundledAnnounced = false;
+    private BundledModels.Result bundledResult;
+    private BroadcastReceiver htpPeerReceiver;
 
     private final AsrController.Listener asrListener = new AsrController.Listener() {
         @Override
@@ -279,7 +286,14 @@ public class MainActivity extends Activity {
             WebView.setWebContentsDebuggingEnabled(true);
         }
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        webView.setWebViewClient(new WebViewClient());
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                bundledPageLoaded = true;
+                announceBundledModelsIfNeeded();
+            }
+        });
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onConsoleMessage(android.webkit.ConsoleMessage msg) {
@@ -296,8 +310,76 @@ public class MainActivity extends Activity {
         asrController = new AsrController(modelStore, asrListener);
         modelStore.ensureModelDir();
         initTts();
+        registerHtpPeerReceiver();
         runIo(this::cleanupStaleOcrPhotos);
+        runIo(this::syncBundledModelsOnce);
         webView.loadUrl("file:///android_asset/www/index.html");
+    }
+
+    private void registerHtpPeerReceiver() {
+        if (htpPeerReceiver != null) return;
+        htpPeerReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null || intent.getAction() == null) return;
+                String action = intent.getAction();
+                if ("com.hytrans.vox.action.RELEASE_QNN".equals(action)) {
+                    if (asrController != null) asrController.releaseParakeetQnn();
+                } else if ("com.hytrans.app.action.STOP_ENGINE".equals(action)) {
+                    if (!isVoxVariant() && EngineCapabilities.BACKEND_HEXAGON.equals(activeBackend)) {
+                        stopServerInternal();
+                    }
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter();
+        filter.addAction("com.hytrans.vox.action.RELEASE_QNN");
+        filter.addAction("com.hytrans.app.action.STOP_ENGINE");
+        try {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(htpPeerReceiver, filter, Context.RECEIVER_EXPORTED);
+            else registerReceiver(htpPeerReceiver, filter);
+        } catch (Throwable ignored) {
+            htpPeerReceiver = null;
+        }
+    }
+
+    private void syncBundledModelsOnce() {
+        BundledModels.Result r;
+        try {
+            r = BundledModels.syncAll(this, modelStore);
+        } catch (Throwable t) {
+            r = new BundledModels.Result();
+            r.error = t.getMessage() == null ? t.toString() : t.getMessage();
+        }
+        synchronized (this) {
+            bundledResult = r;
+            bundledSynced = true;
+        }
+        mainHandler.post(this::announceBundledModelsIfNeeded);
+    }
+
+    private void announceBundledModelsIfNeeded() {
+        BundledModels.Result r;
+        synchronized (this) {
+            if (!bundledPageLoaded || !bundledSynced || bundledAnnounced || bundledResult == null) return;
+            bundledAnnounced = true;
+            r = bundledResult;
+        }
+        if (r.error != null && !r.error.isEmpty()) toast("内置模型解压失败：" + r.error);
+        try {
+            JSONObject o = new JSONObject();
+            o.put("type", "bundledModelsReady");
+            o.put("changed", r.changed);
+            o.put("asrChanged", r.asrChanged);
+            o.put("ocrChanged", r.ocrChanged);
+            o.put("modelChanged", r.modelChanged);
+            o.put("modelName", r.modelName == null ? "" : r.modelName);
+            o.put("models", modelStore.collectModels());
+            o.put("asr", asrJson());
+            o.put("ocr", ocrJson());
+            emit(o);
+        } catch (Exception ignored) {
+        }
     }
 
     @Override
@@ -342,6 +424,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         cancelVoiceInternal(false);
+        if (htpPeerReceiver != null) {
+            try { unregisterReceiver(htpPeerReceiver); } catch (Throwable ignored) {}
+            htpPeerReceiver = null;
+        }
         if (asrController != null) asrController.release();
         try { OcrEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
         if (pendingOcrCameraUri != null) {
@@ -2449,6 +2535,12 @@ public class MainActivity extends Activity {
             serverStarter = new Thread(() -> {
                 Process p = null;
                 try {
+                    if (useHexagon) {
+                        modelStore.requestReleaseVoxQnn();
+                        try { Thread.sleep(350); } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
                     List<String> cmd = new ArrayList<>();
                     cmd.add(bin.getAbsolutePath());
                     cmd.add("-m");
@@ -2584,6 +2676,10 @@ public class MainActivity extends Activity {
                 }
                 if (!allowed) {
                     toast("只能删除应用模型目录内的文件");
+                    return;
+                }
+                if (modelStore.isBundledModelName(f.getName())) {
+                    toast("内置模型不可删除");
                     return;
                 }
                 if (isServerUsing(path)) {

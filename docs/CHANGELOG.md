@@ -1,3 +1,11 @@
+## HyTrans v1.9.6 (versionCode 27) / VoxTrans v1.4.2 (versionCode 17)
+- **基础模型内置，简化安装**：Gradle `syncBundledModels` 将 SenseVoice-Small + PP-OCRv6 small 打包进两版本 APK，VoxNexus-MT-0.6B 仅打包进 VoxTrans；首次启动由 `BundledModels` 后台原子释放到应用目录（已有有效文件不覆盖），`bundledModelsReady` 事件刷新模型列表并自动启动内置 VoxTrans 模型。**HyTrans 仅需手动导入 HY-MT3-1.8B**；Parakeet CPU/QNN 与 Huihui 仍按设备/语种手动可选。
+- **内置模型保护**：模型 JSON 增加 `bundled` 标记；VoxNexus 内置模型在模型列表显示「内置」且隐藏删除按钮，`deleteModel()` 拒绝删除；`verify-release.sh` 增加内置 assets 校验（HyTrans 不含 VoxNexus、VoxTrans 必含 7 个内置模型文件）。
+- **修复跨 App HTP 冲突**：增加双向广播互斥——VoxTrans 加载 Parakeet QNN 前发送 `com.hytrans.app.action.STOP_ENGINE` 请求停止 HyTrans Hexagon 引擎（等待 350 ms）；HyTrans 启动 Hexagon 前发送 `com.hytrans.vox.action.RELEASE_QNN` 请求释放 VoxTrans QNN。实测广播停止 HyTrans server 后可用内存回到约 3.57 GB。
+- **继承 v1.9.5/1.4.1 防误设置**：QNN 无 CPU 兜底警告、HTP 互斥提示、QNN 导入空间预检、诊断信息补全等保持生效；新增运行实测矩阵/内置模型验证结果见 `docs/RUNTIME_TEST_MATRIX.md`。
+- **真机验证（骁龙 8 Gen 3，Android 16）**：模拟缺失后启动 VoxTrans 自动释放 VoxNexus/SenseVoice/OCR 且 SHA-256 与 `resources/models/` 一致（翻译 0.71s）；HyTrans 自动释放 SenseVoice/OCR，手动 HY-MT3 加载后 Hexagon 翻译 0.40s / 35.9 tok/s；内置 VoxNexus 删除被拒；`hymt/vox ui|translate` 冒烟通过；天玑未连接。
+- 产物：`dist/HyTrans-1.9.6-debug.apk`（SHA-256 `f060a6e104a977e7bafbf77512273f974d3ab3bb250d1fa2468da5f99f54abc5`，365,576,777 字节 ≈ 349 MiB）、`dist/VoxTrans-1.4.2-debug.apk`（SHA-256 `7ae1e84d0de54054e2b6abcc92c9f4a826761023e031f3ef49708da353f54149`，775,319,706 字节 ≈ 740 MiB），均通过 16KB 对齐校验并安装到骁龙验证机。
+
 ## HyTrans v1.9.5 (versionCode 26) / VoxTrans v1.4.1 (versionCode 16)
 - **运行场景实测矩阵**：新增 `docs/RUNTIME_TEST_MATRIX.md`，汇总正常/降级/故障/冲突场景（模型缺失、导入取消、无 CPU 兜底、跨 App HTP 占用等）的预期、实测与规避措施，并列出采集缺口。
 - **防误设置加固**：

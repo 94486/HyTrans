@@ -54,4 +54,20 @@ grep -q "$VOX_HASH" docs/CHANGELOG.md || fail "CHANGELOG.md missing current VoxT
 grep -q "${HY_VER}" README.md || fail "README.md missing HyTrans version ${HY_VER}"
 grep -q "${VOX_VER}" README.md || fail "README.md missing VoxTrans version ${VOX_VER}"
 
+command -v unzip >/dev/null 2>&1 || fail "unzip not found (needed to verify bundled models)"
+for entry in \
+  assets/bundled/sensevoice/model.int8.onnx \
+  assets/bundled/sensevoice/tokens.txt \
+  assets/bundled/ocr/PP-OCRv6_det_small.onnx \
+  assets/bundled/ocr/PP-OCRv6_rec_small.onnx \
+  assets/bundled/ocr/ppocrv6_dict.txt \
+  assets/bundled/ocr/ch_ppocr_mobile_v2.0_cls_mobile.onnx; do
+  unzip -Z1 "$HY_OUT" | grep -qx "$entry" || fail "HyTrans APK missing bundled asset: $entry"
+  unzip -Z1 "$VOX_OUT" | grep -qx "$entry" || fail "VoxTrans APK missing bundled asset: $entry"
+done
+unzip -Z1 "$VOX_OUT" | grep -qx "assets/bundled/voxnexus/VoxNexus-MT-0.6B-Q4_0.gguf" || fail "VoxTrans APK missing bundled VoxNexus model"
+if unzip -Z1 "$HY_OUT" | grep -q "^assets/bundled/voxnexus/"; then
+  fail "HyTrans APK should not bundle VoxNexus model"
+fi
+
 echo "Release verification OK"
