@@ -56,6 +56,7 @@ HyTrans/
 │   ├─ DEVELOPMENT_LOGIC.md        # ★ 阶段开发逻辑、架构与核心数据总览
 │   ├─ FINAL_REPORT.md             # ★ 定版方案、真机实测、取舍与部署注意
 │   ├─ ENGINE_SELECTION.md         # ★ 模型/引擎/硬件分工选型依据与验证方法
+│   ├─ TEST_PLAN.md                # ★ 完整测试方案（功能/模型包/故障/性能/发布验收）
 │   ├─ RUNTIME_TEST_MATRIX.md      # ★ 运行场景实测矩阵、故障/冲突与防误设置
 │   ├─ ARCHITECTURE.md             # 代码结构、双版本机制、Bridge API、事件协议
 │   ├─ NATIVE_LIBS.md              # 原生库清单、来源、改动与 16KB 对齐
