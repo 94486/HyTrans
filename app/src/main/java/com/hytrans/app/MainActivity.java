@@ -9,7 +9,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.Matrix;
+import android.media.ExifInterface;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
@@ -24,6 +28,7 @@ import android.os.PowerManager;
 import android.provider.OpenableColumns;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
+import android.util.Base64;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
@@ -40,6 +45,7 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -71,6 +77,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 public class MainActivity extends Activity {
     private static final String TAG = "HyTrans";
@@ -80,6 +87,8 @@ public class MainActivity extends Activity {
     private static final int REQ_AUDIO_PERM = 1004;
     private static final int REQ_IMPORT_ASR = 1005;
     private static final int REQ_IMPORT_PARAKEET = 1006;
+    private static final int REQ_PICK_OCR_IMAGE = 1007;
+    private static final int REQ_IMPORT_OCR = 1008;
     private static final String PARAKEET_MODEL_NAME = ModelStore.PARAKEET_MODEL_NAME;
     private static final String PARAKEET_MODEL_URL = "https://hf-mirror.com/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/main/parakeet-tdt-0.6b-v3-Q4_K_M.gguf";
     private static final long PARAKEET_MODEL_SIZE = 485_425_504L;
@@ -91,6 +100,18 @@ public class MainActivity extends Activity {
     private static final String ASR_MODEL_URL = "https://modelscope.cn/models/pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue/resolve/master/model.int8.onnx";
     private static final String ASR_TOKENS_URL = "https://modelscope.cn/models/pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue/resolve/master/tokens.txt";
     private static final String ASR_MODEL_SHA_HINT = "SenseVoice-Small int8";
+    private static final String OCR_DET_NAME = ModelStore.OCR_DET_NAME;
+    private static final String OCR_REC_NAME = ModelStore.OCR_REC_NAME;
+    private static final String OCR_DICT_NAME = ModelStore.OCR_DICT_NAME;
+    private static final String OCR_CLS_NAME = ModelStore.OCR_CLS_NAME;
+    private static final String OCR_DET_URL = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/det/PP-OCRv6_det_small.onnx";
+    private static final String OCR_REC_URL = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/rec/PP-OCRv6_rec_small.onnx";
+    private static final String OCR_DICT_URL = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/paddle/PP-OCRv6/rec/PP-OCRv6_rec_small/ppocrv6_dict.txt";
+    private static final String OCR_CLS_URL = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/onnx/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_mobile.onnx";
+    private static final long OCR_DET_SIZE = 9_929_594L;
+    private static final long OCR_REC_SIZE = 21_234_383L;
+    private static final long OCR_DICT_SIZE = 74_947L;
+    private static final long OCR_CLS_SIZE = 585_532L;
 
     private WebView webView;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -124,6 +145,12 @@ public class MainActivity extends Activity {
     private String sharedText = "";
     private String pendingExportContent = "";
     private String pendingExportName = "";
+    private String pendingExportKind = "text";
+    private String pendingExportSource = "";
+    private String pendingExportTranslation = "";
+    private volatile boolean ocrLoaded = false;
+    private volatile boolean ocrRunning = false;
+    private volatile boolean ocrDownloading = false;
 
     private TextToSpeech tts;
     private boolean ttsReady = false;
@@ -278,6 +305,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         cancelVoiceInternal(false);
         if (asrController != null) asrController.release();
+        try { OcrEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
         serverGen.incrementAndGet();
         stopServerInternal();
         if (tts != null) {
@@ -1290,6 +1318,379 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------------- OCR (PP-OCRv6 small / RapidOCRLite) ----------------
+
+    private JSONObject ocrJson() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("ready", modelStore.ocrReady());
+            o.put("loaded", ocrLoaded);
+            long size = 0;
+            for (File f : new File[]{modelStore.ocrDetFile(), modelStore.ocrRecFile(), modelStore.ocrDictFile(), modelStore.ocrClsFile()}) {
+                if (f.isFile()) size += f.length();
+            }
+            o.put("size", size);
+        } catch (Exception ignored) {
+        }
+        return o;
+    }
+
+    private void emitOcrReady() {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("type", "ocrReady");
+            o.put("status", ocrJson());
+            emit(o);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void emitOcrError(String msg) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("type", "ocrError");
+            o.put("error", msg == null ? "OCR 处理失败" : msg);
+            emit(o);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void emitOcrState(String state) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("type", "ocrState");
+            o.put("state", state);
+            emit(o);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private int ocrThreads() {
+        int cores = Runtime.getRuntime().availableProcessors();
+        return Math.max(2, Math.min(4, cores / 2));
+    }
+
+    private String ensureOcrLoaded() {
+        if (ocrLoaded) return "";
+        if (!modelStore.ocrReady()) return "OCR 模型未就绪，请先到设置页下载或导入 PP-OCRv6 模型";
+        File cls = modelStore.ocrClsFile();
+        String clsPath = cls.isFile() ? cls.getAbsolutePath() : "";
+        String err = OcrEngine.INSTANCE.init(
+                modelStore.ocrDetFile().getAbsolutePath(),
+                modelStore.ocrRecFile().getAbsolutePath(),
+                modelStore.ocrDictFile().getAbsolutePath(),
+                clsPath,
+                ocrThreads());
+        if (err == null || err.isEmpty()) {
+            ocrLoaded = true;
+            return "";
+        }
+        return err;
+    }
+
+    private Bitmap decodeOcrBitmap(Uri uri, int maxSide) throws IOException {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new IOException("无法读取图片");
+            BitmapFactory.decodeStream(in, null, bounds);
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw new IOException("无法解码图片");
+        int sample = 1;
+        while (Math.max(bounds.outWidth, bounds.outHeight) / sample > maxSide * 2) sample *= 2;
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = sample;
+        opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        Bitmap bitmap;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new IOException("无法读取图片");
+            bitmap = BitmapFactory.decodeStream(in, null, opts);
+        }
+        if (bitmap == null) throw new IOException("无法解码图片");
+        int orientation = ExifInterface.ORIENTATION_NORMAL;
+        try (InputStream ein = getContentResolver().openInputStream(uri)) {
+            if (ein != null) {
+                ExifInterface exif = new ExifInterface(ein);
+                orientation = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+            }
+        } catch (Exception ignored) {
+        }
+        Matrix m = new Matrix();
+        switch (orientation) {
+            case ExifInterface.ORIENTATION_ROTATE_90: m.postRotate(90); break;
+            case ExifInterface.ORIENTATION_ROTATE_180: m.postRotate(180); break;
+            case ExifInterface.ORIENTATION_ROTATE_270: m.postRotate(270); break;
+            case ExifInterface.ORIENTATION_FLIP_HORIZONTAL: m.postScale(-1, 1); break;
+            case ExifInterface.ORIENTATION_FLIP_VERTICAL: m.postScale(1, -1); break;
+            case ExifInterface.ORIENTATION_TRANSPOSE: m.postRotate(90); m.postScale(-1, 1); break;
+            case ExifInterface.ORIENTATION_TRANSVERSE: m.postRotate(270); m.postScale(-1, 1); break;
+            default: break;
+        }
+        if (!m.isIdentity()) {
+            Bitmap rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), m, true);
+            if (rotated != bitmap) bitmap.recycle();
+            bitmap = rotated;
+        }
+        int w = bitmap.getWidth();
+        int h = bitmap.getHeight();
+        float scale = Math.min(1f, (float) maxSide / Math.max(w, h));
+        if (scale < 1f) {
+            Bitmap scaled = Bitmap.createScaledBitmap(bitmap, Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)), true);
+            if (scaled != bitmap) bitmap.recycle();
+            bitmap = scaled;
+        }
+        return bitmap;
+    }
+
+    private String makeOcrPreview(Bitmap bitmap) {
+        try {
+            int w = bitmap.getWidth();
+            int h = bitmap.getHeight();
+            float scale = Math.min(1f, 480f / Math.max(w, h));
+            Bitmap preview = scale < 1f
+                    ? Bitmap.createScaledBitmap(bitmap, Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)), true)
+                    : bitmap;
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            preview.compress(Bitmap.CompressFormat.JPEG, 72, bos);
+            if (preview != bitmap) preview.recycle();
+            return "data:image/jpeg;base64," + Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP);
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    private void runOcrImage(Uri uri) {
+        if (ocrRunning) {
+            emitOcrError("正在识别上一张图片，请稍候");
+            return;
+        }
+        if (recording || asrBusy) {
+            emitOcrError("正在处理语音，请稍候");
+            return;
+        }
+        if (!modelStore.ocrReady()) {
+            emitOcrError("OCR 模型未就绪，请先到设置页下载或导入 PP-OCRv6 模型");
+            return;
+        }
+        ocrRunning = true;
+        Bitmap bitmap = null;
+        try {
+            emitOcrState("loading");
+            String name = queryDisplayName(uri);
+            long tLoad0 = System.currentTimeMillis();
+            bitmap = decodeOcrBitmap(uri, 1600);
+            String preview = makeOcrPreview(bitmap);
+            String err = ensureOcrLoaded();
+            if (err != null && !err.isEmpty()) throw new IllegalStateException(err);
+            emitOcrState("recognizing");
+            int w = bitmap.getWidth();
+            int h = bitmap.getHeight();
+            int[] pixels = new int[w * h];
+            bitmap.getPixels(pixels, 0, w, 0, 0, w, h);
+            byte[] rgb = new byte[w * h * 3];
+            for (int i = 0; i < pixels.length; i++) {
+                int p = pixels[i];
+                rgb[i * 3] = (byte) ((p >> 16) & 0xFF);
+                rgb[i * 3 + 1] = (byte) ((p >> 8) & 0xFF);
+                rgb[i * 3 + 2] = (byte) (p & 0xFF);
+            }
+            long t0 = System.currentTimeMillis();
+            String raw = OcrEngine.INSTANCE.recognize(rgb, w, h);
+            long elapsed = System.currentTimeMillis() - t0;
+            JSONObject parsed = new JSONObject(raw);
+            if (!parsed.optBoolean("ok", false)) {
+                throw new IOException(parsed.optString("error", "OCR 识别失败"));
+            }
+            JSONArray lines = parsed.optJSONArray("lines");
+            StringBuilder text = new StringBuilder();
+            double confSum = 0;
+            int confCount = 0;
+            if (lines != null) {
+                for (int i = 0; i < lines.length(); i++) {
+                    JSONObject line = lines.optJSONObject(i);
+                    if (line == null) continue;
+                    String t = line.optString("text", "").trim();
+                    if (t.isEmpty()) continue;
+                    if (text.length() > 0) text.append('\n');
+                    text.append(t);
+                    confSum += line.optDouble("confidence", 0);
+                    confCount++;
+                }
+            }
+            JSONObject o = new JSONObject();
+            o.put("type", "ocrResult");
+            o.put("name", name);
+            o.put("text", text.toString());
+            o.put("lineCount", confCount);
+            o.put("avgConfidence", confCount > 0 ? confSum / confCount : 0);
+            o.put("elapsedMs", elapsed);
+            o.put("totalMs", System.currentTimeMillis() - tLoad0);
+            o.put("width", w);
+            o.put("height", h);
+            o.put("preview", preview);
+            ocrRunning = false;
+            emit(o);
+            emitOcrState("idle");
+        } catch (Throwable e) {
+            ocrRunning = false;
+            String msg = e.getMessage() == null ? e.toString() : e.getMessage();
+            emitOcrError("OCR 识别失败：" + msg);
+            emitOcrState("idle");
+        } finally {
+            if (bitmap != null) bitmap.recycle();
+        }
+    }
+
+    private void downloadOcrFile(String url, File dst, String displayName, long expectedSize) throws Exception {
+        HttpURLConnection conn = null;
+        File tmp = new File(dst.getAbsolutePath() + ".part");
+        boolean ok = false;
+        try {
+            URL u = new URL(url);
+            conn = (HttpURLConnection) u.openConnection();
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(20_000);
+            conn.setReadTimeout(60_000);
+            conn.setRequestProperty("User-Agent", "HyTrans/1.8 Android");
+            int code = conn.getResponseCode();
+            if (code != 200) throw new IOException("HTTP " + code);
+            long total = conn.getContentLengthLong();
+            if (total <= 0) total = expectedSize;
+            try (InputStream in = conn.getInputStream(); OutputStream out = new FileOutputStream(tmp)) {
+                byte[] buf = new byte[128 * 1024];
+                long copied = 0;
+                int len;
+                long lastEmit = 0;
+                int lastPct = -1;
+                while ((len = in.read(buf)) > 0) {
+                    out.write(buf, 0, len);
+                    copied += len;
+                    long now = System.currentTimeMillis();
+                    if (now - lastEmit > 180) {
+                        lastEmit = now;
+                        int pct = total > 0 ? (int) Math.min(100, copied * 100 / total) : -1;
+                        if (pct != lastPct) {
+                            lastPct = pct;
+                            JSONObject o = new JSONObject();
+                            o.put("type", "ocrProgress");
+                            o.put("stage", "download");
+                            o.put("name", displayName);
+                            o.put("progress", pct);
+                            o.put("copied", copied);
+                            o.put("total", total);
+                            emit(o);
+                        }
+                    }
+                }
+            }
+            if (tmp.length() < 1024) throw new IOException("下载文件无效");
+            if (dst.exists()) dst.delete();
+            if (!tmp.renameTo(dst)) throw new IOException("保存失败：" + displayName);
+            ok = true;
+        } finally {
+            if (conn != null) conn.disconnect();
+            if (!ok && tmp.exists()) tmp.delete();
+        }
+    }
+
+    private void downloadOcrInternal() {
+        if (recording || asrBusy || ocrRunning || ocrDownloading) {
+            emitOcrError("正在处理其他任务，请稍候");
+            return;
+        }
+        ocrDownloading = true;
+        try {
+            downloadOcrFile(OCR_DET_URL, modelStore.ocrDetFile(), OCR_DET_NAME, OCR_DET_SIZE);
+            downloadOcrFile(OCR_REC_URL, modelStore.ocrRecFile(), OCR_REC_NAME, OCR_REC_SIZE);
+            downloadOcrFile(OCR_DICT_URL, modelStore.ocrDictFile(), OCR_DICT_NAME, OCR_DICT_SIZE);
+            downloadOcrFile(OCR_CLS_URL, modelStore.ocrClsFile(), OCR_CLS_NAME, OCR_CLS_SIZE);
+            ocrLoaded = false;
+            try { OcrEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+            ocrDownloading = false;
+            emitOcrReady();
+        } catch (Exception e) {
+            ocrDownloading = false;
+            emitOcrError("OCR 模型下载失败：" + e.getMessage());
+        }
+    }
+
+    private void importOcrFiles(List<Uri> uris) {
+        if (recording || asrBusy || ocrRunning || ocrDownloading) {
+            emitOcrError("正在处理其他任务，请稍候");
+            return;
+        }
+        try {
+            boolean any = false;
+            for (Uri uri : uris) {
+                String display = queryDisplayName(uri);
+                String lower = display.toLowerCase(Locale.ROOT);
+                String targetName = null;
+                if (lower.endsWith(".onnx")) {
+                    if (lower.contains("cls") || lower.contains("textline_ori")) targetName = OCR_CLS_NAME;
+                    else if (lower.contains("rec")) targetName = OCR_REC_NAME;
+                    else if (lower.contains("det")) targetName = OCR_DET_NAME;
+                } else if (lower.endsWith(".txt") || lower.contains("dict")) {
+                    targetName = OCR_DICT_NAME;
+                }
+                if (targetName == null) continue;
+                long total = querySize(uri);
+                File tmp = new File(modelStore.ocrDir(), targetName + ".part");
+                File dst = new File(modelStore.ocrDir(), targetName);
+                boolean ok = false;
+                try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(tmp)) {
+                    if (in == null) throw new IOException("无法读取 " + display);
+                    byte[] buf = new byte[1024 * 1024];
+                    long copied = 0;
+                    int len;
+                    long lastEmit = 0;
+                    int lastPct = -1;
+                    while ((len = in.read(buf)) > 0) {
+                        out.write(buf, 0, len);
+                        copied += len;
+                        long now = System.currentTimeMillis();
+                        if (now - lastEmit > 180) {
+                            lastEmit = now;
+                            int pct = total > 0 ? (int) Math.min(100, copied * 100 / total) : -1;
+                            if (pct != lastPct) {
+                                lastPct = pct;
+                                JSONObject o = new JSONObject();
+                                o.put("type", "ocrProgress");
+                                o.put("stage", "import");
+                                o.put("name", display);
+                                o.put("progress", pct);
+                                o.put("copied", copied);
+                                o.put("total", total);
+                                emit(o);
+                            }
+                        }
+                    }
+                    ok = true;
+                }
+                try {
+                    if (!ok) throw new IOException("导入失败");
+                    if (dst.exists()) dst.delete();
+                    if (!tmp.renameTo(dst)) throw new IOException("保存失败：" + targetName);
+                } finally {
+                    if (tmp.exists()) tmp.delete();
+                }
+                any = true;
+            }
+            if (!any) {
+                emitOcrError("请选择 PP-OCRv6_det_small.onnx、PP-OCRv6_rec_small.onnx、ppocrv6_dict.txt（可选 cls 模型）");
+                return;
+            }
+            if (!modelStore.ocrReady()) {
+                emitOcrError("OCR 模型不完整：需要检测模型、识别模型与字典文件");
+                return;
+            }
+            ocrLoaded = false;
+            try { OcrEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+            emitOcrReady();
+        } catch (Exception e) {
+            emitOcrError("导入 OCR 模型失败：" + e.getMessage());
+        }
+    }
+
     // ---------------- Bridge ----------------
 
     public class Bridge {
@@ -1377,6 +1778,60 @@ public class MainActivity extends Activity {
             sb.append("--- llama-server.log ---").append(nl).append(tailLogText(serverLog, 1800)).append(nl);
             sb.append("--- voxnexus.log ---").append(nl).append(tailLogText(new File(getFilesDir(), "voxnexus.log"), 1200)).append(nl);
             return sb.toString();
+        }
+
+        @JavascriptInterface
+        public String getOcrStatus() {
+            return ocrJson().toString();
+        }
+
+        @JavascriptInterface
+        public void pickOcrImage() {
+            mainHandler.post(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("image/*");
+                    startActivityForResult(i, REQ_PICK_OCR_IMAGE);
+                } catch (Exception e) {
+                    emitOcrError("无法打开图片选择器：" + e.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void downloadOcrModel() {
+            new Thread(MainActivity.this::downloadOcrInternal, "ocr-download").start();
+        }
+
+        @JavascriptInterface
+        public void importOcrModel() {
+            mainHandler.post(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("*/*");
+                    i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    startActivityForResult(i, REQ_IMPORT_OCR);
+                } catch (Exception e) {
+                    emitOcrError("无法打开文件选择器：" + e.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void releaseAsrEngines() {
+            mainHandler.post(() -> {
+                if (recording || asrBusy) cancelVoiceInternal(false);
+            });
+            if (asrController != null) asrController.release();
+        }
+
+        @JavascriptInterface
+        public void releaseOcrEngine() {
+            if (ocrRunning) return;
+            try { OcrEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+            ocrLoaded = false;
         }
 
         @JavascriptInterface
@@ -1813,13 +2268,35 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void exportText(String filename, String content) {
+            pendingExportKind = "text";
             pendingExportName = (filename == null || filename.trim().isEmpty()) ? "hytrans-export.txt" : filename.trim();
             pendingExportContent = content == null ? "" : content;
             mainHandler.post(() -> {
                 try {
                     Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                     i.addCategory(Intent.CATEGORY_OPENABLE);
-                    i.setType("text/plain");
+                    String mime = pendingExportName.toLowerCase(Locale.ROOT).endsWith(".md") ? "text/markdown" : "text/plain";
+                    i.setType(mime);
+                    i.putExtra(Intent.EXTRA_TITLE, pendingExportName);
+                    startActivityForResult(i, REQ_EXPORT_TEXT);
+                } catch (Exception e) {
+                    toast("无法导出：" + e.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void exportOcrDocx(String filename, String source, String translation) {
+            pendingExportKind = "docx";
+            pendingExportName = (filename == null || filename.trim().isEmpty()) ? "ocr-export.docx" : filename.trim();
+            pendingExportContent = "";
+            pendingExportSource = source == null ? "" : source;
+            pendingExportTranslation = translation == null ? "" : translation;
+            mainHandler.post(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
                     i.putExtra(Intent.EXTRA_TITLE, pendingExportName);
                     startActivityForResult(i, REQ_EXPORT_TEXT);
                 } catch (Exception e) {
@@ -1944,7 +2421,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK || data == null) return;
+        if (resultCode != RESULT_OK || data == null) {
+            if (requestCode == REQ_PICK_OCR_IMAGE || requestCode == REQ_IMPORT_OCR) emitOcrState("idle");
+            return;
+        }
         final Uri uri = data.getData();
         if (requestCode == REQ_IMPORT_ASR) {
             List<Uri> uris = new ArrayList<>();
@@ -1961,6 +2441,23 @@ public class MainActivity extends Activity {
         }
         if (requestCode == REQ_IMPORT_PARAKEET) {
             if (uri != null) new Thread(() -> importParakeetUri(uri), "import-parakeet").start();
+            return;
+        }
+        if (requestCode == REQ_IMPORT_OCR) {
+            List<Uri> uris = new ArrayList<>();
+            ClipData clip = data.getClipData();
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    Uri u = clip.getItemAt(i).getUri();
+                    if (u != null) uris.add(u);
+                }
+            }
+            if (data.getData() != null) uris.add(data.getData());
+            new Thread(() -> importOcrFiles(uris), "import-ocr").start();
+            return;
+        }
+        if (requestCode == REQ_PICK_OCR_IMAGE) {
+            if (uri != null) new Thread(() -> runOcrImage(uri), "hytrans-ocr").start();
             return;
         }
         if (uri == null) return;
@@ -2160,10 +2657,68 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
+    private static String xmlEscape(String value) {
+        if (value == null) return "";
+        return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                .replace("\"", "&quot;").replace("'", "&apos;");
+    }
+
+    private static void appendDocxParagraph(StringBuilder sb, String text, boolean bold) {
+        sb.append("<w:p><w:r><w:rPr>");
+        if (bold) sb.append("<w:b/>");
+        sb.append("<w:rFonts w:eastAsia=\"Microsoft YaHei\" w:ascii=\"Arial\" w:hAnsi=\"Arial\"/>");
+        if (bold) sb.append("<w:sz w:val=\"28\"/>");
+        sb.append("</w:rPr><w:t xml:space=\"preserve\">").append(xmlEscape(text)).append("</w:t></w:r></w:p>");
+    }
+
+    private static void appendDocxLines(StringBuilder sb, String text) {
+        if (text == null || text.isEmpty()) return;
+        String[] lines = text.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
+        for (String line : lines) appendDocxParagraph(sb, line, false);
+    }
+
+    private void writeOcrDocx(OutputStream out, String source, String translation) throws IOException {
+        ZipOutputStream zos = new ZipOutputStream(out);
+        zos.putNextEntry(new ZipEntry("[Content_Types].xml"));
+        zos.write(("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                + "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+                + "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
+                + "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
+                + "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>"
+                + "</Types>").getBytes(StandardCharsets.UTF_8));
+        zos.closeEntry();
+        zos.putNextEntry(new ZipEntry("_rels/.rels"));
+        zos.write(("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>"
+                + "</Relationships>").getBytes(StandardCharsets.UTF_8));
+        zos.closeEntry();
+        StringBuilder body = new StringBuilder();
+        body.append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>")
+                .append("<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>");
+        appendDocxParagraph(body, "OCR 翻译", true);
+        appendDocxParagraph(body, "原文", true);
+        appendDocxLines(body, source);
+        if (translation != null && !translation.isEmpty()) {
+            appendDocxParagraph(body, "译文", true);
+            appendDocxLines(body, translation);
+        }
+        body.append("<w:sectPr/></w:body></w:document>");
+        zos.putNextEntry(new ZipEntry("word/document.xml"));
+        zos.write(body.toString().getBytes(StandardCharsets.UTF_8));
+        zos.closeEntry();
+        zos.finish();
+    }
+
     private void exportToUri(Uri uri) {
-        try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+        boolean docx = "docx".equals(pendingExportKind);
+        try (OutputStream out = getContentResolver().openOutputStream(uri, docx ? "w" : "wt")) {
             if (out == null) throw new IOException("无法写入目标文件");
-            out.write(pendingExportContent.getBytes(StandardCharsets.UTF_8));
+            if (docx) {
+                writeOcrDocx(out, pendingExportSource, pendingExportTranslation);
+            } else {
+                out.write(pendingExportContent.getBytes(StandardCharsets.UTF_8));
+            }
             out.flush();
             JSONObject o = new JSONObject();
             o.put("type", "exported");

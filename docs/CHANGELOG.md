@@ -1,3 +1,12 @@
+## HyTrans v1.9.0 (versionCode 21) / VoxTrans v1.3.0 (versionCode 11)
+- **新增 OCR 图片翻译模式（PP-OCRv6 small）**：底部导航新增「OCR」页（源/目标语言、选择图片、预览、可编辑识别文本、自动流式翻译、复制/朗读、保存 **TXT / MD / DOCX**）；历史记录新增 `OCR · 文件名` 标签；输出区接入「回到底部」。
+- **OCR 引擎与模型**：接入 RapidOCRLite v5.0.0a18（纯 C++20，Apache-2.0，`libppocr_jni.so` 约 1.7 MB，源码 `third_party/ppocr_jni/`、重编脚本 `scripts/build-ppocr-jni.sh`）；支持 PP-OCRv6 small det/rec/dict（约 31 MB）与可选 PP-OCRv4 mobile cls；图片自动按 EXIF 旋转并缩放至最长边 1600，CPU 2–4 线程。设置页新增「OCR 模型」卡：`下载 OCR 模型`（ModelScope，约 30 MB）与 `导入模型文件`（多选），带进度/速度/ETA 与错误提示。
+- **模式隔离**：切换到 OCR 页时停止录音并卸载 SenseVoice/Parakeet ASR 引擎，仅保留翻译模型 + OCR 模型；离开 OCR 页卸载 OCR 引擎；取消图片/文件选择正确复位忙碌状态；识别中离开/重入有防护。
+- **DOCX 导出**：`exportOcrDocx` 生成最小有效 OOXML ZIP（`[Content_Types].xml`、`_rels/.rels`、`word/document.xml`，含标题/原文/译文段落，XML 转义），可在 Word/WPS 打开。
+- **资源/文档**：新增 `resources/models/ppocr/` 4 个模型、`resources/licenses/rapidocrlite/LICENSE` 与 `NOTICE`，`resources/SHA256SUMS` 更新为 27 项；同步更新 README、ARCHITECTURE、NATIVE_LIBS、FINAL_REPORT、THIRD_PARTY_NOTICES。
+- **真机验收（骁龙 8 Gen 3，HyTrans/VoxTrans）**：1000×560 中英混排 6 行图片识别准确率 100%、约 0.5s；自动翻译 HyTrans 1.18s（37.4 tok/s）/ VoxTrans 1.0s；TXT/MD/DOCX 均保存并校验通过（DOCX `unzip -t` 与 XML 段落正确）；编辑原文重译、历史写入、OCR 加载/卸载状态切换验证通过。天玑设备本次未连接。
+- 产物：`dist/HyTrans-1.9.0-debug.apk`（SHA-256 `fb811beffb04b3f234ad16d595b7b3c3f075da9d38c26aebba5734ac749e0bc6`）、`dist/VoxTrans-1.3.0-debug.apk`（SHA-256 `b949ca82d5a1b4ef3a0552dc17702fdca401432eea4174b0034f35a02e17cb0d`），均通过 16KB 对齐校验并安装到骁龙验证机。
+
 # 版本变更记录
 
 ## HyTrans v1.8.5 (versionCode 20) / VoxTrans v1.2.5 (versionCode 10)

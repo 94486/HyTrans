@@ -26,6 +26,12 @@ ws.onopen = async () => {
       hasAsrPerf: !!document.querySelector('#asrPerf'),
       hasEnginePerf: !!document.querySelector('#enginePerf'),
       hasAboutMem: !!document.querySelector('#aboutMem'),
+      ocrTab: !!document.querySelector('#tab-ocr'),
+      ocrNav: !!document.querySelector('.nav-item[data-tab="ocr"]'),
+      ocrCard: !!document.querySelector('#ocrBadge') && !!document.querySelector('#btnOcrDownload'),
+      ocrLangs: document.querySelectorAll('#ocrSourceLang option').length,
+      ocrSave: !!document.querySelector('#btnOcrSaveTxt') && !!document.querySelector('#btnOcrSaveMd') && !!document.querySelector('#btnOcrSaveDocx'),
+      ocrFn: typeof handleOcrResult === 'function' && typeof doOcrTranslate === 'function',
       routes: {
         zh: resolveAsrRoute('zh-CN'), en: resolveAsrRoute('en'),
         fr: resolveAsrRoute('fr'), auto: resolveAsrRoute('')
@@ -35,6 +41,7 @@ ws.onopen = async () => {
     console.log(JSON.stringify(state, null, 2));
     ok = state.asrCards === 1 && state.chips === 3 && state.hasVoicePartial && state.hasAsrPerf &&
       state.hasEnginePerf && state.hasAboutMem && state.author && state.author.includes('略懂的大龙猫') &&
+      state.ocrTab && state.ocrNav && state.ocrCard && state.ocrLangs > 0 && state.ocrSave && state.ocrFn &&
       state.routes.fr === 'parakeet';
   } catch (e) { console.log('ERR', e.message); }
   ws.close();
