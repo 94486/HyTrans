@@ -107,7 +107,7 @@ function applyVariantUI() {
   const at = $('#aboutTitle');
   if (at) at.textContent = '关于 VoxTrans';
   const av = $('#aboutVersion');
-  if (av) av.textContent = 'v1.2.5';
+  if (av) av.textContent = 'v1.3.0';
   if (!VOX_SUPPORTED.has(settings.source)) settings.source = 'zh-CN';
   if (!VOX_SUPPORTED.has(settings.target)) settings.target = 'en';
   if (settings.target === settings.source) settings.target = settings.source === 'en' ? 'zh-CN' : 'en';
@@ -150,7 +150,13 @@ let lastEngineLoadMs = null;
 let runtimeInfo = null;
 let asrTaskBusy = false;
 let parakeetTaskBusy = false;
-let transferState = { asr: null, parakeet: null };
+let transferState = { asr: null, parakeet: null, ocr: null };
+let ocrStatus = { ready: false, loaded: false, size: 0 };
+let ocrTaskBusy = false;
+let ocrPicking = false;
+let ocrTranslating = false;
+let ocrTranslateAbort = null;
+let ocrResult = { name: '', source: '', translation: '' };
 let voicePanelOpen = false;
 let voiceUiState = 'idle';
 let voiceTimer = null;
@@ -266,11 +272,44 @@ function syncLanguageUI() {
   }
   src.value = settings.source;
   dst.value = settings.target;
+  syncOcrLangUI();
+}
+function buildOcrLangSelects() {
+  const src = $('#ocrSourceLang'), dst = $('#ocrTargetLang');
+  if (!src || !dst) return;
+  const langs = languagesForVariant();
+  const autoOpt = isVoxVariant() ? '' : '<option value="auto">自动识别</option>';
+  src.innerHTML = autoOpt + langs.map(l => `<option value="${l.code}">${esc(l.zh)}</option>`).join('');
+  dst.innerHTML = langs.map(l => `<option value="${l.code}">${esc(l.zh)}</option>`).join('');
+  syncOcrLangUI();
+}
+function syncOcrLangUI() {
+  const src = $('#ocrSourceLang'), dst = $('#ocrTargetLang');
+  if (!src || !dst) return;
+  const defSrc = isVoxVariant() ? 'zh-CN' : 'auto';
+  if (!Array.from(src.options).some(o => o.value === settings.source)) settings.source = defSrc;
+  if (!Array.from(dst.options).some(o => o.value === settings.target)) settings.target = 'en';
+  if (isVoxVariant() && settings.target === settings.source) settings.target = settings.source === 'en' ? 'zh-CN' : 'en';
+  src.value = settings.source;
+  dst.value = settings.target;
+}
+function ocrTargetLangInfo() {
+  const code = ($('#ocrTargetLang') && $('#ocrTargetLang').value) || settings.target;
+  return LANGUAGES.find(l => l.code === code) || LANGUAGES.find(l => l.code === 'en') || LANGUAGES[0];
 }
 
 /* ================= 页面切换 ================= */
 function switchTab(name) {
+  const prev = activeTab;
   if (activeTab === 'intercom' && name !== 'intercom') icLeave();
+  if (prev === 'ocr' && name !== 'ocr') {
+    stopOcrTranslate();
+    if (window.Android && typeof Android.releaseOcrEngine === 'function') {
+      try { Android.releaseOcrEngine(); } catch (e) { /* ignore */ }
+    }
+    ocrStatus.loaded = false;
+    renderOcrUI();
+  }
   activeTab = name;
   $$('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + name));
   $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
@@ -278,7 +317,17 @@ function switchTab(name) {
   if (main) main.scrollTop = 0;
   if (name === 'history') renderHistory();
   if (name === 'glossary') renderGlossary();
-  if (name === 'settings') { renderModels(); setEngineUI(); renderEngineCapabilities(); refreshRuntimeInfo(); renderEnginePerf(); renderAsrPerf(); }
+  if (name === 'settings') { renderModels(); setEngineUI(); renderEngineCapabilities(); refreshRuntimeInfo(); renderEnginePerf(); renderAsrPerf(); refreshOcrStatus(); renderOcrUI(); }
+  if (name === 'ocr') {
+    if (window.Android && typeof Android.releaseAsrEngines === 'function') {
+      try { Android.releaseAsrEngines(); } catch (e) { /* ignore */ }
+    }
+    refreshAsrStatus();
+    refreshParakeetStatus();
+    refreshOcrStatus();
+    syncOcrLangUI();
+    renderOcrUI();
+  }
 }
 
 /* ================= 引擎状态 ================= */
@@ -867,6 +916,7 @@ function jumpButtonFor(el) {
   if (!el) return null;
   if (el.id === 'outputText') return $('#btnOutputBottom');
   if (el.id === 'docOutput') return $('#btnDocBottom');
+  if (el.id === 'ocrOutputText') return $('#btnOcrBottom');
   return null;
 }
 function updateJumpButton(el) {
@@ -1005,7 +1055,7 @@ function renderHistory() {
   }
   if (empty) empty.hidden = true;
   list.innerHTML = items.map(h => {
-    const tag = h.mode === 'doc' ? `文档${h.name ? ' · ' + esc(h.name) : ''}` : h.mode === 'intercom' ? '对讲' : '文本';
+    const tag = h.mode === 'doc' ? `文档${h.name ? ' · ' + esc(h.name) : ''}` : h.mode === 'intercom' ? '对讲' : h.mode === 'ocr' ? `OCR${h.name ? ' · ' + esc(h.name) : ''}` : '文本';
     return `<div class="list-card" data-id="${esc(h.id)}">
       <div class="hist-head">
         <span class="hist-langs">${esc(h.tgt || '')} · ${tag}</span>
@@ -1590,6 +1640,202 @@ function initIntercom() {
   icResetPanels();
 }
 
+/* ================= OCR（PP-OCRv6 small） ================= */
+function refreshOcrStatus() {
+  if (!window.Android || typeof Android.getOcrStatus !== 'function') return;
+  try {
+    const raw = Android.getOcrStatus();
+    if (raw) {
+      ocrStatus = { ...ocrStatus, ...JSON.parse(raw) };
+      renderOcrUI();
+    }
+  } catch (e) { /* ignore */ }
+}
+function renderOcrUI() {
+  const badge = $('#ocrBadge');
+  const detail = $('#ocrDetail');
+  const ready = !!ocrStatus.ready;
+  if (badge) {
+    badge.dataset.state = ready ? 'ready' : 'stopped';
+    badge.textContent = ready ? (ocrStatus.loaded ? '已加载' : '已就绪') : '未就绪';
+  }
+  if (detail) {
+    detail.textContent = `PP-OCRv6 small · ${ready && ocrStatus.size ? fmtSize(ocrStatus.size) : '约 30 MB'} · 中英等 50 语言`;
+  }
+  const dl = $('#btnOcrDownload'), im = $('#btnOcrImport');
+  if (dl) {
+    dl.disabled = ocrTaskBusy;
+    dl.textContent = ocrTaskBusy ? '处理中…' : (ready ? '重新下载' : '下载 OCR 模型');
+  }
+  if (im) im.disabled = ocrTaskBusy;
+  const pick = $('#btnOcrPick');
+  if (pick) pick.disabled = ocrPicking;
+  const tr = $('#btnOcrTranslate');
+  if (tr) tr.disabled = ocrTranslating;
+  const stop = $('#btnOcrStop');
+  if (stop) stop.hidden = !ocrTranslating;
+}
+function updateOcrProgress(e) {
+  ocrTaskBusy = true;
+  renderOcrUI();
+  const wrap = $('#ocrModelProgressWrap');
+  const bar = $('#ocrModelProgressBar');
+  const txt = $('#ocrModelProgressText');
+  if (!wrap) return;
+  wrap.hidden = false;
+  const pct = e.progress >= 0 ? e.progress : 0;
+  if (bar) bar.style.width = Math.max(0, Math.min(100, pct)) + '%';
+  if (txt) txt.textContent = transferProgressText(e, 'ocr', 'OCR 模型');
+}
+function hideOcrModelProgress() {
+  const wrap = $('#ocrModelProgressWrap');
+  if (wrap) wrap.hidden = true;
+}
+function setOcrPageProgress(show, text) {
+  const wrap = $('#ocrProgressWrap');
+  const bar = $('#ocrProgressBar');
+  const txt = $('#ocrProgressText');
+  if (!wrap) return;
+  wrap.hidden = !show;
+  if (bar) bar.style.width = show ? '100%' : '0%';
+  if (txt) txt.textContent = text || '';
+}
+function handleOcrResult(e) {
+  ocrPicking = false;
+  setOcrPageProgress(false, '');
+  const preview = $('#ocrPreview');
+  if (preview && e.preview) {
+    preview.src = e.preview;
+    const pw = $('#ocrPreviewWrap');
+    if (pw) pw.hidden = false;
+  }
+  const name = e.name || '图片';
+  const fn = $('#ocrFileName');
+  if (fn) fn.textContent = name;
+  const conf = e.avgConfidence ? Math.round(e.avgConfidence * 100) : 0;
+  const sec = ((e.elapsedMs || 0) / 1000).toFixed(1);
+  const meta = $('#ocrMeta');
+  if (meta) meta.textContent = `${e.lineCount || 0} 行 · 置信度 ${conf}% · ${sec}s`;
+  const src = e.text || '';
+  const ta = $('#ocrSourceText');
+  if (ta) ta.value = src;
+  const sc = $('#ocrSourceCard');
+  if (sc) sc.hidden = false;
+  const sm = $('#ocrSourceMeta');
+  if (sm) sm.textContent = `${e.width || 0}×${e.height || 0}`;
+  ocrResult = { name: name, source: src, translation: '' };
+  refreshOcrStatus();
+  renderOcrUI();
+  if (src.trim()) doOcrTranslate();
+}
+function handleOcrError(msg) {
+  ocrPicking = false;
+  setOcrPageProgress(false, '');
+  const m = msg || 'OCR 处理失败';
+  const meta = $('#ocrMeta');
+  if (meta) meta.textContent = '识别失败';
+  toast(m, 3600);
+}
+async function doOcrTranslate() {
+  if (ocrTranslating) return;
+  const ta = $('#ocrSourceText');
+  const source = (ta ? ta.value : '').trim();
+  if (!source) { toast('没有可翻译的文字'); return; }
+  const srcEl = $('#ocrSourceLang'), tgtEl = $('#ocrTargetLang');
+  const srcCode = srcEl ? srcEl.value : settings.source;
+  const tgtCode = tgtEl ? tgtEl.value : settings.target;
+  try {
+    await ensureEngineReady();
+  } catch (e) {
+    toast(e.message || '引擎尚未就绪');
+    return;
+  }
+  ocrTranslateAbort = new AbortController();
+  ocrTranslating = true;
+  ocrResult.source = source;
+  ocrResult.translation = '';
+  const card = $('#ocrResultCard');
+  if (card) card.hidden = false;
+  const outText = $('#ocrOutputText');
+  const outMeta = $('#ocrOutputMeta');
+  if (outText) { outText.textContent = ''; outText.classList.add('streaming'); resetFollowScroll(outText); }
+  if (outMeta) outMeta.textContent = '生成中…';
+  renderOcrUI();
+  const started = performance.now();
+  let current = '';
+  try {
+    const res = await translateText(source, {
+      srcCode, tgtCode,
+      signal: ocrTranslateAbort.signal,
+      onDelta: (piece, full) => {
+        current = full;
+        if (outText) { outText.textContent = full; followScrollBottom(outText); }
+        if (outMeta) outMeta.textContent = '生成中… ' + ((performance.now() - started) / 1000).toFixed(1) + 's';
+      }
+    });
+    current = (res && res.text) || current;
+    const elapsed = (performance.now() - started) / 1000;
+    if (outText) outText.textContent = current || '（模型未返回内容）';
+    if (outMeta) outMeta.textContent = metaLine(elapsed, current, res);
+    ocrResult.translation = current;
+    lastTranslatePerf = {
+      sec: elapsed,
+      tokS: res && res.timings && res.timings.predicted_per_second ? Number(res.timings.predicted_per_second) : null,
+      outChars: current.length
+    };
+    renderEnginePerf();
+    if (current.trim()) {
+      addHistory({ mode: 'ocr', name: ocrResult.name, src: source, tgt: ocrTargetLangInfo().zh, out: current });
+    }
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      if (outText) outText.textContent = current;
+      if (outMeta) outMeta.textContent = '已停止';
+    } else {
+      const msg = (e && e.message) ? e.message : String(e);
+      if (outText) outText.textContent = current || ('翻译失败：' + msg);
+      if (outMeta) outMeta.textContent = '出错';
+      toast(msg);
+    }
+  } finally {
+    ocrTranslating = false;
+    ocrTranslateAbort = null;
+    if (outText) outText.classList.remove('streaming');
+    renderOcrUI();
+  }
+}
+function stopOcrTranslate() {
+  if (ocrTranslateAbort) {
+    try { ocrTranslateAbort.abort(); } catch (e) { /* ignore */ }
+  }
+}
+function ocrExportBase() {
+  const raw = ocrResult.name || 'ocr';
+  const base = raw.replace(/\.[^.]+$/, '') || 'ocr';
+  return base + '_译文';
+}
+function ocrCurrentTranslation() {
+  const out = ocrResult.translation || (($('#ocrOutputText') || {}).textContent || '').trim();
+  return out;
+}
+function ocrSaveText(format) {
+  if (!window.Android) { toast('请在 App 中使用'); return; }
+  const source = ocrResult.source || (($('#ocrSourceText') || {}).value || '').trim();
+  const translation = ocrCurrentTranslation();
+  if (!translation.trim()) { toast('还没有译文可保存'); return; }
+  const base = ocrExportBase();
+  if (format === 'docx') {
+    if (typeof Android.exportOcrDocx !== 'function') { toast('当前版本不支持 DOCX 导出'); return; }
+    Android.exportOcrDocx(base + '.docx', source, translation);
+  } else if (format === 'md') {
+    const md = `# OCR 翻译\n\n## 原文\n\n${source}\n\n## 译文\n\n${translation}\n`;
+    Android.exportText(base + '.md', md);
+  } else {
+    const txt = `原文：\n${source}\n\n译文：\n${translation}\n`;
+    Android.exportText(base + '.txt', txt);
+  }
+}
+
 /* ================= 原生事件 ================= */
 window.onNativeEvent = function (e) {
   if (!e || !e.type) return;
@@ -1719,6 +1965,47 @@ window.onNativeEvent = function (e) {
         if (msg.includes('下载')) msg += '（可改用「导入 GGUF」本地导入）';
         toast(msg, 3800);
       }
+      break;
+    case 'ocrProgress':
+      updateOcrProgress(e);
+      break;
+    case 'ocrReady':
+      ocrTaskBusy = false;
+      transferState.ocr = null;
+      hideOcrModelProgress();
+      refreshOcrStatus();
+      renderOcrUI();
+      toast('OCR 模型已就绪');
+      break;
+    case 'ocrError':
+      ocrTaskBusy = false;
+      transferState.ocr = null;
+      hideOcrModelProgress();
+      refreshOcrStatus();
+      renderOcrUI();
+      {
+        let msg = e.error || 'OCR 处理失败';
+        if (msg.includes('模型下载失败')) msg += '（可改用「导入模型文件」）';
+        if (ocrPicking || ($('#tab-ocr') && $('#tab-ocr').classList.contains('active'))) handleOcrError(msg);
+        else toast(msg, 3800);
+      }
+      break;
+    case 'ocrState': {
+      const state = e.state || 'idle';
+      if (state === 'loading') setOcrPageProgress(true, '正在加载 OCR 模型…');
+      else if (state === 'recognizing') setOcrPageProgress(true, '正在识别图片文字…');
+      else if (state === 'idle') {
+        ocrPicking = false;
+        ocrTaskBusy = false;
+        transferState.ocr = null;
+        setOcrPageProgress(false, '');
+        hideOcrModelProgress();
+        renderOcrUI();
+      }
+      break;
+    }
+    case 'ocrResult':
+      handleOcrResult(e);
       break;
     default:
       break;
@@ -2125,8 +2412,8 @@ function bindEvents() {
   $('#enginePill').addEventListener('click', () => switchTab('settings'));
 
   // 语言
-  $('#sourceLang').addEventListener('change', e => { settings.source = e.target.value; saveSettings(); renderParakeetUI(); });
-  $('#targetLang').addEventListener('change', e => { settings.target = e.target.value; saveSettings(); });
+  $('#sourceLang').addEventListener('change', e => { settings.source = e.target.value; saveSettings(); renderParakeetUI(); syncOcrLangUI(); });
+  $('#targetLang').addEventListener('change', e => { settings.target = e.target.value; saveSettings(); syncOcrLangUI(); });
   $('#btnSwap').addEventListener('click', () => {
     if (settings.source === 'auto') { toast('源语言为自动识别，无法互换'); return; }
     const s = settings.source;
@@ -2419,7 +2706,7 @@ function bindEvents() {
   });
 
   // 输出回到底部
-  [['#btnOutputBottom', '#outputText'], ['#btnDocBottom', '#docOutput']].forEach(([b, o]) => {
+  [['#btnOutputBottom', '#outputText'], ['#btnDocBottom', '#docOutput'], ['#btnOcrBottom', '#ocrOutputText']].forEach(([b, o]) => {
     const btn = $(b), el = $(o);
     if (!btn || !el) return;
     btn.addEventListener('click', () => {
@@ -2441,6 +2728,57 @@ function bindEvents() {
   $('#btnLicenses').addEventListener('click', () => { const m = $('#licenseMask'); if (m) m.hidden = false; });
   $('#btnLicenseClose').addEventListener('click', () => { const m = $('#licenseMask'); if (m) m.hidden = true; });
   $('#licenseMask').addEventListener('click', ev => { if (ev.target && ev.target.id === 'licenseMask') ev.target.hidden = true; });
+
+  // OCR
+  $('#ocrSourceLang').addEventListener('change', e => { settings.source = e.target.value; saveSettings(); syncLanguageUI(); });
+  $('#ocrTargetLang').addEventListener('change', e => { settings.target = e.target.value; saveSettings(); syncLanguageUI(); });
+  $('#btnOcrPick').addEventListener('click', () => {
+    if (!window.Android || typeof Android.pickOcrImage !== 'function') { toast('请在 App 中使用'); return; }
+    if (!ocrStatus.ready) { toast('请先在设置页下载或导入 PP-OCRv6 OCR 模型'); switchTab('settings'); return; }
+    if (ocrPicking) return;
+    ocrPicking = true;
+    renderOcrUI();
+    setOcrPageProgress(true, '正在读取图片…');
+    try { Android.pickOcrImage(); } catch (e) { ocrPicking = false; setOcrPageProgress(false, ''); renderOcrUI(); toast('无法打开图片选择器：' + e); }
+  });
+  $('#btnOcrTranslate').addEventListener('click', doOcrTranslate);
+  $('#btnOcrStop').addEventListener('click', stopOcrTranslate);
+  $('#ocrResultCard').addEventListener('click', ev => {
+    const btn = ev.target.closest('[data-ocr-out]');
+    if (!btn) return;
+    const text = ocrCurrentTranslation();
+    if (!text) { toast('还没有译文'); return; }
+    const act = btn.dataset.ocrOut;
+    if (act === 'copy') {
+      if (window.Android) Android.copyText(text);
+    } else if (act === 'speak') {
+      if (window.Android) Android.speak(text, ocrTargetLangInfo().tts);
+    }
+  });
+  $('#btnOcrSaveTxt').addEventListener('click', () => ocrSaveText('txt'));
+  $('#btnOcrSaveMd').addEventListener('click', () => ocrSaveText('md'));
+  $('#btnOcrSaveDocx').addEventListener('click', () => ocrSaveText('docx'));
+  $('#btnOcrDownload').addEventListener('click', () => {
+    if (!window.Android) { toast('请在 App 中使用'); return; }
+    const wrap = $('#ocrModelProgressWrap');
+    if (wrap) wrap.hidden = false;
+    const bar = $('#ocrModelProgressBar');
+    if (bar) bar.style.width = '0%';
+    const txt = $('#ocrModelProgressText');
+    if (txt) txt.textContent = '准备下载 PP-OCRv6 small OCR 模型（约 30 MB）…';
+    ocrTaskBusy = true;
+    transferState.ocr = null;
+    renderOcrUI();
+    try { Android.downloadOcrModel(); } catch (e) { ocrTaskBusy = false; renderOcrUI(); toast('无法开始下载：' + e); }
+  });
+  $('#btnOcrImport').addEventListener('click', () => {
+    if (!window.Android) { toast('请在 App 中使用'); return; }
+    const wrap = $('#ocrModelProgressWrap');
+    if (wrap) wrap.hidden = false;
+    const txt = $('#ocrModelProgressText');
+    if (txt) txt.textContent = '请选择 PP-OCRv6 det/rec 模型、字典和 cls 模型（可多选）…';
+    try { Android.importOcrModel(); } catch (e) { toast('无法打开文件选择器：' + e); }
+  });
 
   // 对讲模式
   $('#icMicA').addEventListener('click', () => icMicTap('A'));
@@ -2485,6 +2823,7 @@ async function init() {
   applyVariantUI();
   loadStores();
   buildLanguageSelects();
+  buildOcrLangSelects();
   bindEvents();
   initIntercom();
   syncSettingsInputs();
@@ -2501,6 +2840,8 @@ async function init() {
   renderParakeetUI();
   renderEnginePerf();
   renderAsrPerf();
+  refreshOcrStatus();
+  renderOcrUI();
   refreshRuntimeInfo();
   loadEngineCapabilities();
 

@@ -23,6 +23,10 @@ public class ModelStore {
     public static final String ASR_TOKENS_NAME = "tokens.txt";
     public static final String PARAKEET_MODEL_NAME = "parakeet-tdt-0.6b-v3-Q4_K_M.gguf";
     public static final long PARAKEET_MIN_SIZE = 400_000_000L;
+    public static final String OCR_DET_NAME = "PP-OCRv6_det_small.onnx";
+    public static final String OCR_REC_NAME = "PP-OCRv6_rec_small.onnx";
+    public static final String OCR_DICT_NAME = "ppocrv6_dict.txt";
+    public static final String OCR_CLS_NAME = "ch_ppocr_mobile_v2.0_cls_mobile.onnx";
 
     private final Activity activity;
 
@@ -118,5 +122,33 @@ public class ModelStore {
     public boolean parakeetReady() {
         File m = parakeetModelFile();
         return m.isFile() && m.length() >= PARAKEET_MIN_SIZE && isGgufFile(m);
+    }
+
+    public File ocrDir() {
+        File d = new File(activity.getExternalFilesDir(null), "ocr");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    public File ocrDetFile() {
+        return new File(ocrDir(), OCR_DET_NAME);
+    }
+
+    public File ocrRecFile() {
+        return new File(ocrDir(), OCR_REC_NAME);
+    }
+
+    public File ocrDictFile() {
+        return new File(ocrDir(), OCR_DICT_NAME);
+    }
+
+    public File ocrClsFile() {
+        return new File(ocrDir(), OCR_CLS_NAME);
+    }
+
+    public boolean ocrReady() {
+        return ocrDetFile().isFile() && ocrDetFile().length() > 5_000_000L
+                && ocrRecFile().isFile() && ocrRecFile().length() > 10_000_000L
+                && ocrDictFile().isFile() && ocrDictFile().length() > 10_000L;
     }
 }

@@ -2,12 +2,12 @@
 
 原生库按 flavor 分目录存放：
 
-- `app/src/hymt/jniLibs/arm64-v8a/`：**29 个 `.so`**（约 86 MB），供 HyTrans 使用。
-- `app/src/voxnexus/jniLibs/arm64-v8a/`：**17 个 `.so`**（约 46 MB），供 VoxTrans 使用。
+- `app/src/hymt/jniLibs/arm64-v8a/`：**30 个 `.so`**（约 88 MB），供 HyTrans 使用。
+- `app/src/voxnexus/jniLibs/arm64-v8a/`：**18 个 `.so`**（约 47 MB），供 VoxTrans 使用。
 
 两个目录中的 arm64 库均对齐到 16 KB（ELF `PT_LOAD p_align = 0x4000`），并全部以 STORED 方式打入 APK。**升级原生库前请先读完本文。**
 
-## 1. HyTrans（hymt）：29 个 `.so`
+## 1. HyTrans（hymt）：30 个 `.so`
 
 ### 1.1 llama.cpp（v1.6.0 起：llama.cpp 官方 Snapdragon 构建）
 来源：GitHub `ggml-org/llama.cpp` Release **b13368** 的 `llama-b13368-bin-android-arm64-snapdragon.tar.gz`（SHA-256 `dcce19413c25b302410848bd38c3ca2af44839f4fb72933778870e914fdd83af`，MIT License），包含 CPU + Adreno OpenCL + Hexagon NPU 官方后端。
@@ -38,8 +38,9 @@
 | `libssl.so`、`libcrypto.so` | OpenSSL 3.6.5（Termux，已修正依赖名） |
 | `libparakeet_jni.so` | Parakeet JNI **ARMv8.2 优化版**：transcribe.cpp v0.6.0 + ggml 静态链接，`-march=armv8.2-a+dotprod+i8mm+fp16`（约 3.28 MB，源码在 `third_party/parakeet_jni/`） |
 | `libparakeet_jni_base.so` | Parakeet JNI **ARMv8-A 基线兜底版**（约 3.35 MB，供不支持 dotprod/i8mm/fp16 的旧设备，由 `ParakeetEngine` 按 `/proc/cpuinfo` 自动选择） |
+| `libppocr_jni.so` | OCR JNI（v1.9.0 新增）：静态链接 RapidOCRLite v5.0.0a18（纯 C++20，Apache-2.0）+ `third_party/ppocr_jni/` 包装，strip 后约 1.7 MB |
 
-## 2. VoxTrans（voxnexus）：17 个 `.so`
+## 2. VoxTrans（voxnexus）：18 个 `.so`
 
 来源：VoxNexus MT 官方发布包 `voxnexus-mt-v0.1.3-android-arm64-v8a`（引擎 MIT License）+ 与 HyTrans 相同的 sherpa-onnx/ONNX Runtime。
 
@@ -52,6 +53,7 @@
 | `libc++_shared.so` | 官方引擎包附带的 libc++ 运行时 |
 | `libsherpa-onnx-jni.so`、`libonnxruntime.so` | SenseVoice 语音识别（与 HyTrans 相同） |
 | `libparakeet_jni.so` / `libparakeet_jni_base.so` | 可选 Parakeet 外语语音识别（与 HyTrans 相同的 ARMv8.2 优化版 + 基线兜底版） |
+| `libppocr_jni.so` | OCR 引擎（与 HyTrans 相同，RapidOCRLite 静态链接，约 1.7 MB） |
 
 - 依赖检查：`libvoxnexus_cli.so` 的 `DT_NEEDED` 为 `libvoxnexus-mt.so`、`libllama.so`、`libggml.so`、`libggml-base.so`、`libc++_shared.so`、`libm/libc/libdl` 等，不依赖 OpenSSL/OpenCL/Hexagon。
 - VoxNexus 引擎不支持 Hexagon NPU，固定 CPU 运行；无 `libmtmd`/`libllama-server-impl`，不需要 `--mmproj`。
@@ -66,6 +68,12 @@
 - 重编：`scripts/build-parakeet-jni.sh`（需设置 `ANDROID_HOME`/`ANDROID_NDK_HOME`，脚本会按需克隆 transcribe.cpp v0.6.0 到 `third_party/transcribe.cpp` 并同时产出上述两个库）。
 - 依赖：`libc++_shared.so`、`liblog.so`、`libdl.so`、`libm.so`、`libc.so`；不依赖 OpenSSL/OpenCL/Hexagon。
 - 模型：`resources/models/parakeet/parakeet-tdt-0.6b-v3-Q4_K_M.gguf`（485,425,504 字节，CC-BY-4.0）。
+
+### 2.2 OCR JNI（PP-OCRv6 small / RapidOCRLite，v1.9.0 新增）
+- 源码：`RapidAI/RapidOCRLite`（纯 C++20，无 ONNX Runtime/OpenCV，Apache-2.0）+ 本工程 `third_party/ppocr_jni/ppocr_jni.cpp`。
+- 构建：`scripts/build-ppocr-jni.sh`（NDK r29 + CMake/Ninja）先静态编译 `librapidocrlite.a`（`PPOCR_BUILD_SHARED=OFF`、`PPOCR_BUILD_STATIC=ON`、关闭 Vulkan/Metal/examples/tests），再链接 `ppocr_jni`（`-Wl,-z,max-page-size=16384`），strip 后复制到两个 flavor 的 `jniLibs/arm64-v8a/libppocr_jni.so`（1,744,488 字节）。
+- JNI 接口：`nativeInit(det,rec,dict,cls,threads)`、`nativeRecognize(rgb,w,h)`、`nativeRelease`；CPU 后端，`rec_parallelism = clamp(cores/2, 2, 4)`。
+- 模型：`resources/models/ppocr/`（PP-OCRv6 det 9.9 MB / rec 21.2 MB / dict 75 KB + PP-OCRv4 cls 0.6 MB，Apache-2.0）。
 
 ## 3. 16 KB 页大小兼容
 

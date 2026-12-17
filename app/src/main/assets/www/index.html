@@ -213,6 +213,66 @@
       </div>
     </section>
 
+    <!-- ================= OCR ================= -->
+    <section id="tab-ocr" class="tab">
+      <div class="lang-card card">
+        <div class="lang-col">
+          <label for="ocrSourceLang">源语言</label>
+          <select id="ocrSourceLang"></select>
+        </div>
+        <div class="lang-col">
+          <label for="ocrTargetLang">目标语言</label>
+          <select id="ocrTargetLang"></select>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">图片 OCR 翻译</span>
+          <span id="ocrMeta" class="muted small"></span>
+        </div>
+        <div class="doc-pick-row">
+          <button id="btnOcrPick" class="primary-btn slim" type="button">选择图片</button>
+          <span id="ocrFileName" class="file-name">尚未选择</span>
+        </div>
+        <div id="ocrProgressWrap" class="progress-wrap" hidden>
+          <div class="progress-bar"><div id="ocrProgressBar" class="progress-fill"></div></div>
+          <span id="ocrProgressText"></span>
+        </div>
+        <div id="ocrPreviewWrap" class="ocr-preview-wrap" hidden>
+          <img id="ocrPreview" class="ocr-preview" alt="OCR 原图预览" />
+        </div>
+      </div>
+
+      <div class="card" id="ocrSourceCard" hidden>
+        <div class="card-head">
+          <span class="card-title">识别文本</span>
+          <span id="ocrSourceMeta" class="muted small"></span>
+        </div>
+        <textarea id="ocrSourceText" rows="5" placeholder="识别出的文字，可编辑后重新翻译…"></textarea>
+        <div class="action-row tight">
+          <button id="btnOcrTranslate" class="primary-btn slim" type="button">开始翻译</button>
+          <button id="btnOcrStop" class="danger-btn slim" type="button" hidden>停止</button>
+        </div>
+      </div>
+
+      <div class="card output-card" id="ocrResultCard" hidden>
+        <div class="card-head">
+          <span class="card-title">译文</span>
+          <span id="ocrOutputMeta" class="muted small"></span>
+        </div>
+        <div id="ocrOutputText" class="output-text"></div>
+        <div class="output-jump-row"><button id="btnOcrBottom" class="text-btn" type="button" hidden>回到底部 ↓</button></div>
+        <div class="output-actions">
+          <button class="icon-btn" data-ocr-out="copy" type="button">复制</button>
+          <button class="icon-btn" data-ocr-out="speak" type="button">朗读</button>
+          <button class="icon-btn" id="btnOcrSaveTxt" type="button">保存TXT</button>
+          <button class="icon-btn" id="btnOcrSaveMd" type="button">保存MD</button>
+          <button class="icon-btn" id="btnOcrSaveDocx" type="button">保存DOCX</button>
+        </div>
+      </div>
+    </section>
+
     <!-- ================= 术语表 ================= -->
     <section id="tab-glossary" class="tab">
       <div class="card">
@@ -312,6 +372,22 @@
 
       <div class="card">
         <div class="card-head">
+          <span class="card-title">OCR 模型</span>
+          <span id="ocrBadge" class="badge" data-state="stopped">未就绪</span>
+        </div>
+        <div id="ocrDetail" class="engine-detail">PP-OCRv6 small · 约 30 MB · 中英等 50 语言</div>
+        <div class="action-row tight">
+          <button id="btnOcrDownload" class="primary-btn slim" type="button">下载 OCR 模型</button>
+          <button id="btnOcrImport" class="secondary-btn slim" type="button">导入模型文件</button>
+        </div>
+        <div id="ocrModelProgressWrap" class="progress-wrap" hidden>
+          <div class="progress-bar"><div id="ocrModelProgressBar" class="progress-fill"></div></div>
+          <span id="ocrModelProgressText"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
           <span class="card-title">推理引擎</span>
           <span id="engineBadge" class="badge" data-state="stopped">未启动</span>
         </div>
@@ -350,7 +426,7 @@
       </div>
 
       <div class="card about-card">
-        <div class="card-head"><span class="card-title" id="aboutTitle">关于 HyTrans</span><span id="aboutVersion" class="muted small">v1.8.5</span></div>
+        <div class="card-head"><span class="card-title" id="aboutTitle">关于 HyTrans</span><span id="aboutVersion" class="muted small">v1.9.0</span></div>
         <div id="aboutAuthor" class="engine-detail perf-line">作者：略懂的大龙猫</div>
         <div id="aboutMem" class="engine-detail perf-line" hidden></div>
         <div class="about-actions">
@@ -373,6 +449,10 @@
     <button class="nav-item" data-tab="doc" type="button">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5M9 13h7M9 17h5" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span>文档</span>
+    </button>
+    <button class="nav-item" data-tab="ocr" type="button">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 16l-5-5-9 8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>OCR</span>
     </button>
     <button class="nav-item" data-tab="glossary" type="button">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3V4zM5 17a3 3 0 0 1 3-3h11M9 8h6" stroke-linecap="round" stroke-linejoin="round"/></svg>

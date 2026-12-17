@@ -24,3 +24,5 @@ build-parakeet/
 *.part
 *.zip
 *.tar.gz
+build-ppocr/
+third_party/RapidOCRLite/
