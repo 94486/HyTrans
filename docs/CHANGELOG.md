@@ -1,3 +1,13 @@
+## HyTrans v1.9.5 (versionCode 26) / VoxTrans v1.4.1 (versionCode 16)
+- **运行场景实测矩阵**：新增 `docs/RUNTIME_TEST_MATRIX.md`，汇总正常/降级/故障/冲突场景（模型缺失、导入取消、无 CPU 兜底、跨 App HTP 占用等）的预期、实测与规避措施，并列出采集缺口。
+- **防误设置加固**：
+  - QNN 详情固定提示「勿与 HyTrans Hexagon 同用」；首次 QNN 加载 Toast 提示停止 HyTrans Hexagon 翻译。
+  - QNN 已就绪但未安装 CPU 兜底模型时，徽章显示「已就绪·无兜底」，详情与引擎说明明确警告；不再误显示「CPU 兜底」。
+  - QNN 模型导入前检查内部存储空间（所选文件体积 + 未生成 context 时 650 MB / 已有 context 时 16 MB 余量），不足直接报错且不开始复制。
+  - `getDiagnostics()` 补充 `parakeetQnnSupported/qnnReady/qnnContextReady/qnnSize/parakeetBackend` 与 `ocrReady/ocrLoaded/ocrSize`。
+- **真机验证（骁龙 8 Gen 3，Android 16）**：确认 HyTrans Hexagon 切后台仍保留 `libllama_server.so` 与 HTP/约 1.9 GB 可用内存占用；VoxTrans QNN 就绪且无 CPU 兜底时新警告文案生效（测试后恢复模型）；缺少 tokens.txt 时正确降级 CPU；取消 QNN 导入状态不变；HyTrans 1.9.5 Hexagon 翻译 0.34s / 34.4 tok/s；VoxTrans 1.4.1 翻译 0.82s；`hymt/vox ui|translate`、`ci.sh`、`verify-release.sh` 通过。天玑设备本次未连接。
+- 产物：`dist/HyTrans-1.9.5-debug.apk`（SHA-256 `3de118106c6f73ce0a5536ee267abef8005e5f248d393a1a0495d00540da9909`，94,400,570 字节）、`dist/VoxTrans-1.4.1-debug.apk`（SHA-256 `e1ffd5932823d582e3ed0119da9bca7cdf0e8ae3f212c0f4f9ae1f5792580ead`，141,286,955 字节），均通过 16KB 对齐校验并安装到骁龙验证机。
+
 ## HyTrans v1.9.4 (versionCode 25) / VoxTrans v1.4.0 (versionCode 15)
 - **VoxTrans 可选 Parakeet QNN（骁龙 Hexagon NPU，仅 VoxTrans）**：新增 `ParakeetQnnEngine.kt`，在骁龙 SM8650/SM8635/SM7675（HTP v75）上使用官方 sherpa-onnx 2.0.2 QNN 预编译 JNI（`provider="qnn"`、`model_type="nemo_transducer"`、`htpPerfMode=true`）运行 Parakeet TDT 0.6B v3，>10s 音频按 10s 分块；天玑及其他平台/加载或识别失败自动回退既有 CPU Parakeet GGUF。
 - **模型管理与存储**：QNN 模型必须放 App 内部存储 `files/parakeet_qnn/`（绕开 Android linker namespace 限制）；设置页新增「Parakeet QNN」行，支持 SAF 多选导入 4 文件（`libencoder.so`/`libdecoder.so`/`libjoiner.so`/`tokens.txt`，ELF/大小校验、原子替换、导入后清理旧 context）与二次确认删除；`getParakeetStatus()` 增加 `qnnSupported/qnnReady/qnnSize/qnnContextReady/qnnReason/qnnLoaded/backend`，`asrResult` 增加 `backend`；路由徽章/性能行/对讲标签显示 Parakeet QNN 或 CPU 兜底。

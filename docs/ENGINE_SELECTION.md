@@ -1,8 +1,8 @@
 # 模型与引擎选型依据（供对比、验证与迭代）
 
-> 对应版本：HyTrans **1.9.4**（versionCode 25） / VoxTrans **1.4.0**（versionCode 15）
+> 对应版本：HyTrans **1.9.5**（versionCode 26） / VoxTrans **1.4.1**（versionCode 16）
 > 更新日期：2026-12-17
-> 相关文档：[FINAL_REPORT.md](FINAL_REPORT.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[NATIVE_LIBS.md](NATIVE_LIBS.md)、[NPU_QNN.md](NPU_QNN.md)、[experiments/PARAKET_QNN_BENCH.md](experiments/PARAKET_QNN_BENCH.md)
+> 相关文档：[FINAL_REPORT.md](FINAL_REPORT.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[RUNTIME_TEST_MATRIX.md](RUNTIME_TEST_MATRIX.md)、[NATIVE_LIBS.md](NATIVE_LIBS.md)、[NPU_QNN.md](NPU_QNN.md)、[experiments/PARAKET_QNN_BENCH.md](experiments/PARAKET_QNN_BENCH.md)
 
 本文记录“为什么选这个模型 / 引擎 / 硬件后端”，以及当时的实测数据、否决方案和重新评估条件。后续替换模型、升级推理引擎或新增硬件加速路径前，先读本文并更新第 6 节的验证记录与第 5 节的结论。
 
@@ -112,7 +112,7 @@
 | GPU | 不参与核心推理 | 不参与核心推理 | Adreno OpenCL Q4 异常/更慢；Mali Vulkan 慢于 KleidiAI CPU |
 
 ### 4.2 骁龙为什么仅 VoxTrans 启用 QNN
-- **HyTrans 默认 Hexagon 翻译与 QNN 都要占 HTP**：在 8 GB 的 SM8650 设备上，llama-server 以 `-ngl 99 --device HTP0` 运行时启动 QNN Parakeet 会导致应用/系统异常（首次生成 context 与已缓存 context 均复现），因此 HyTrans 保持“NPU 翻译 + CPU Parakeet”。
+- **HyTrans 默认 Hexagon 翻译与 QNN 都要占 HTP**：在 8 GB 的 SM8650 设备上，llama-server 以 `-ngl 99 --device HTP0` 运行时启动 QNN Parakeet 会导致应用/系统异常（首次生成 context 与已缓存 context 均复现）；2026-12-17 复测确认 HyTrans Hexagon 引擎切到后台后 `libllama_server.so` 仍存活并占用 HTP（系统可用内存约 1.9 GB），而切到 VoxTrans 前台不会自动停止它。因此 HyTrans 保持“NPU 翻译 + CPU Parakeet”，VoxTrans 在 QNN 详情与首次加载提示中明确「勿与 HyTrans Hexagon 同用」，并建议先手工停止 HyTrans 翻译引擎。
 - **VoxTrans 翻译固定 CPU**：HTP 空闲，QNN Parakeet 与翻译天然异构分工；已实测 QNN 识别、SenseVoice CPU、Vox 翻译共存正常。
 - 12/16 GB 骁龙设备是否可共存属于后续实验项（见第 5 节触发条件），未经实测前不开启。
 
@@ -176,6 +176,7 @@
 - UI/冒烟：`scripts/ci.sh`、`scripts/verify-release.sh`、`node scripts/smoke/run.js hymt ui|translate`、`vox ui|translate` 通过；改动 APK 需 `zipalign -c -P 16 4` 与 16 KB 对齐。
 
 ### 6.3 已有记录入口
+- 运行场景/故障/冲突矩阵：`docs/RUNTIME_TEST_MATRIX.md`
 - Parakeet QNN vs CPU 完整数据：`docs/experiments/PARAKET_QNN_BENCH.md`
 - 版本验收与端到端速度：`docs/FINAL_REPORT.md`
 - 原生库来源/体积/对齐：`docs/NATIVE_LIBS.md`
