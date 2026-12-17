@@ -468,6 +468,40 @@ public class MainActivity extends Activity {
         for (Uri uri : stale) deleteOcrCameraUri(uri);
     }
 
+    private final AtomicInteger ttsSeq = new AtomicInteger(0);
+    private volatile String ttsEnginePkg = "";
+
+    private void configureTts(TextToSpeech t) {
+        if (t == null) return;
+        try {
+            t.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build());
+            t.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override
+                public void onStart(String utteranceId) {
+                    Log.i(TAG, "TTS onStart " + utteranceId);
+                }
+
+                @Override
+                public void onDone(String utteranceId) {
+                    Log.i(TAG, "TTS onDone " + utteranceId);
+                }
+
+                @Override
+                public void onError(String utteranceId) {
+                    Log.w(TAG, "TTS onError " + utteranceId);
+                    if (utteranceId != null && utteranceId.startsWith("hytrans-")) {
+                        mainHandler.post(() -> toast("朗读失败：系统语音引擎无法合成语音"));
+                    }
+                }
+            });
+        } catch (Exception e) {
+            Log.w(TAG, "TTS listener setup failed", e);
+        }
+    }
+
     private void initTts() {
         try {
             tts = new TextToSpeech(this, status -> {
@@ -479,29 +513,11 @@ public class MainActivity extends Activity {
                     return;
                 }
                 try {
-                    tts.setAudioAttributes(new AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build());
-                    tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                        @Override
-                        public void onStart(String utteranceId) {
-                            Log.i(TAG, "TTS onStart " + utteranceId);
-                        }
-
-                        @Override
-                        public void onDone(String utteranceId) {
-                            Log.i(TAG, "TTS onDone " + utteranceId);
-                        }
-
-                        @Override
-                        public void onError(String utteranceId) {
-                            Log.w(TAG, "TTS onError " + utteranceId);
-                        }
-                    });
-                } catch (Exception e) {
-                    Log.w(TAG, "TTS listener setup failed", e);
+                    String def = tts.getDefaultEngine();
+                    if (def != null) ttsEnginePkg = def;
+                } catch (Throwable ignored) {
                 }
+                configureTts(tts);
                 if (pendingSpeakText != null) {
                     String t = pendingSpeakText;
                     String l = pendingSpeakLang;
@@ -542,12 +558,12 @@ public class MainActivity extends Activity {
         if (loc != null && !list.contains(loc)) list.add(loc);
     }
 
-    private static List<Locale> ttsLocaleCandidates(String lang) {
+    private static List<Locale> ttsStrongLocales(String lang) {
         List<Locale> out = new ArrayList<>();
         Locale requested = (lang == null || lang.isEmpty()) ? Locale.getDefault() : Locale.forLanguageTag(lang);
         addTtsLocale(out, requested);
         String language = requested.getLanguage();
-        if ("zh".equalsIgnoreCase(language)) {
+        if ("zh".equalsIgnoreCase(language) || "yue".equalsIgnoreCase(language)) {
             addTtsLocale(out, Locale.SIMPLIFIED_CHINESE);
             addTtsLocale(out, Locale.CHINESE);
         } else if ("en".equalsIgnoreCase(language)) {
@@ -556,8 +572,167 @@ public class MainActivity extends Activity {
         } else if (language != null && !language.isEmpty()) {
             addTtsLocale(out, new Locale(language));
         }
-        addTtsLocale(out, Locale.getDefault());
         return out;
+    }
+
+    private static Locale trySetTtsLanguage(TextToSpeech t, List<Locale> candidates, int[] firstResult) {
+        if (firstResult != null && firstResult.length > 0) firstResult[0] = TextToSpeech.LANG_NOT_SUPPORTED;
+        if (t == null || candidates == null) return null;
+        for (int i = 0; i < candidates.size(); i++) {
+            Locale c = candidates.get(i);
+            int r = t.setLanguage(c);
+            if (i == 0 && firstResult != null && firstResult.length > 0) firstResult[0] = r;
+            if (r >= TextToSpeech.LANG_AVAILABLE) return c;
+        }
+        return null;
+    }
+
+    private String ttsEngineName() {
+        if (ttsEnginePkg != null && !ttsEnginePkg.isEmpty()) return ttsEnginePkg;
+        try {
+            String e = tts == null ? null : tts.getDefaultEngine();
+            return e == null ? "" : e;
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private List<String> otherTtsEngines() {
+        List<String> out = new ArrayList<>();
+        try {
+            List<TextToSpeech.EngineInfo> infos = tts == null ? null : tts.getEngines();
+            if (infos != null) {
+                String cur = ttsEngineName();
+                for (TextToSpeech.EngineInfo info : infos) {
+                    if (info == null || info.name == null || info.name.isEmpty()) continue;
+                    if (info.name.equals(cur)) continue;
+                    if (!out.contains(info.name)) out.add(info.name);
+                }
+            }
+        } catch (Throwable e) {
+            Log.w(TAG, "TTS getEngines failed", e);
+        }
+        return out;
+    }
+
+    private void switchTtsEngine(TextToSpeech candidate, String pkg) {
+        TextToSpeech old = tts;
+        configureTts(candidate);
+        tts = candidate;
+        ttsReady = true;
+        ttsInitFailed = false;
+        ttsEnginePkg = pkg;
+        if (old != null && old != candidate) {
+            try {
+                old.stop();
+            } catch (Throwable ignored) {
+            }
+            try {
+                old.shutdown();
+            } catch (Throwable ignored) {
+            }
+        }
+        Log.i(TAG, "TTS switched engine=" + pkg);
+    }
+
+    private void speakWithLocale(int seq, String text, Locale requested, Locale chosen, int requestedResult) {
+        if (seq != ttsSeq.get() || tts == null || !ttsReady) return;
+        if (chosen != null && !chosen.equals(requested)) {
+            boolean sameFamily = requested.getLanguage() != null
+                    && requested.getLanguage().equalsIgnoreCase(chosen.getLanguage());
+            if (sameFamily) {
+                Log.i(TAG, "TTS language " + requested + " -> family fallback " + chosen);
+            } else if (requestedResult == TextToSpeech.LANG_MISSING_DATA) {
+                Log.w(TAG, "TTS missing data for " + requested + ", fallback to " + chosen);
+            } else {
+                Log.w(TAG, "TTS language " + requested + " unavailable, fallback to " + chosen);
+            }
+        }
+        int max = Math.max(500, TextToSpeech.getMaxSpeechInputLength() - 300);
+        List<String> parts = splitForTts(text, max);
+        if (parts.isEmpty()) return;
+        for (int i = 0; i < parts.size(); i++) {
+            tts.speak(parts.get(i), i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, null, "hytrans-" + i);
+        }
+        Log.i(TAG, "TTS speak requested lang=" + requested.toLanguageTag() + " chosen=" + chosen.toLanguageTag()
+                + " engine=" + ttsEngineName() + " parts=" + parts.size() + " chars=" + text.length());
+    }
+
+    private void tryOtherEngines(int seq, String text, String lang, Locale requested, List<Locale> candidates,
+                                 List<String> engines, int index, int firstResult, boolean allowWeakFallback) {
+        if (seq != ttsSeq.get()) return;
+        if (engines == null || index >= engines.size()) {
+            if (!allowWeakFallback) {
+                speakWithWeakFallback(seq, text, lang, requested, candidates, firstResult);
+            } else {
+                Log.w(TAG, "TTS language unavailable on all engines: requested=" + requested);
+                toast("无法朗读：当前没有可用的系统语音引擎");
+            }
+            return;
+        }
+        final String pkg = engines.get(index);
+        final TextToSpeech[] holder = new TextToSpeech[1];
+        try {
+            holder[0] = new TextToSpeech(this, status -> mainHandler.post(() -> {
+                TextToSpeech candidate = holder[0];
+                if (seq != ttsSeq.get()) {
+                    safeShutdownTts(candidate);
+                    return;
+                }
+                if (status != TextToSpeech.SUCCESS || candidate == null) {
+                    safeShutdownTts(candidate);
+                    tryOtherEngines(seq, text, lang, requested, candidates, engines, index + 1, firstResult, allowWeakFallback);
+                    return;
+                }
+                int[] first = new int[]{TextToSpeech.LANG_NOT_SUPPORTED};
+                Locale chosen = trySetTtsLanguage(candidate, candidates, first);
+                if (chosen == null) {
+                    safeShutdownTts(candidate);
+                    tryOtherEngines(seq, text, lang, requested, candidates, engines, index + 1, firstResult, allowWeakFallback);
+                    return;
+                }
+                switchTtsEngine(candidate, pkg);
+                speakWithLocale(seq, text, requested, chosen, requFlags(firstResult, first[0]));
+            }), pkg);
+        } catch (Throwable e) {
+            Log.w(TAG, "TTS bind other engine failed: " + pkg, e);
+            safeShutdownTts(holder[0]);
+            tryOtherEngines(seq, text, lang, requested, candidates, engines, index + 1, firstResult, allowWeakFallback);
+        }
+    }
+
+    private static int requFlags(int original, int fallback) {
+        if (original == TextToSpeech.LANG_NOT_SUPPORTED && fallback == TextToSpeech.LANG_MISSING_DATA) {
+            return TextToSpeech.LANG_MISSING_DATA;
+        }
+        return original;
+    }
+
+    private void speakWithWeakFallback(int seq, String text, String lang, Locale requested,
+                                       List<Locale> strong, int requestedResult) {
+        if (seq != ttsSeq.get()) return;
+        List<Locale> weak = new ArrayList<>(strong);
+        addTtsLocale(weak, Locale.getDefault());
+        Locale chosen = trySetTtsLanguage(tts, weak, null);
+        if (chosen != null) {
+            speakWithLocale(seq, text, requested, chosen, requestedResult);
+            return;
+        }
+        List<String> engines = otherTtsEngines();
+        if (!engines.isEmpty()) {
+            tryOtherEngines(seq, text, lang, requested, weak, engines, 0, requestedResult, true);
+            return;
+        }
+        Log.w(TAG, "TTS language unavailable on all engines: requested=" + requested + " engine=" + ttsEngineName());
+        toast("无法朗读：当前没有可用的系统语音引擎");
+    }
+
+    private static void safeShutdownTts(TextToSpeech t) {
+        if (t == null) return;
+        try {
+            t.shutdown();
+        } catch (Throwable ignored) {
+        }
     }
 
     private void speakNow(String text, String lang) {
@@ -565,58 +740,27 @@ public class MainActivity extends Activity {
             if (ttsInitFailed) toast("系统语音引擎不可用，无法朗读");
             return;
         }
+        final int seq = ttsSeq.incrementAndGet();
         try {
             Locale requested = (lang == null || lang.isEmpty()) ? Locale.getDefault() : Locale.forLanguageTag(lang);
-            List<Locale> candidates = ttsLocaleCandidates(lang);
-            Locale chosen = null;
-            int requestedResult = TextToSpeech.LANG_NOT_SUPPORTED;
-            for (int i = 0; i < candidates.size(); i++) {
-                Locale c = candidates.get(i);
-                int r = tts.setLanguage(c);
-                if (i == 0) requestedResult = r;
-                if (r >= TextToSpeech.LANG_AVAILABLE) {
-                    chosen = c;
-                    break;
-                }
-            }
-            if (chosen == null) {
-                Log.w(TAG, "TTS language unavailable: requested=" + requested + " engine=" + ttsEngineName());
-                toast("当前系统语音引擎不支持朗读该语言");
+            List<Locale> strong = ttsStrongLocales(lang);
+            int[] first = new int[]{TextToSpeech.LANG_NOT_SUPPORTED};
+            Locale chosen = trySetTtsLanguage(tts, strong, first);
+            if (chosen != null) {
+                speakWithLocale(seq, text, requested, chosen, first[0]);
                 return;
             }
-            if (!chosen.equals(requested)) {
-                boolean sameFamily = requested.getLanguage() != null
-                        && requested.getLanguage().equalsIgnoreCase(chosen.getLanguage());
-                if (sameFamily) {
-                    Log.i(TAG, "TTS language " + requested + " -> family fallback " + chosen);
-                } else if (requestedResult == TextToSpeech.LANG_MISSING_DATA) {
-                    Log.w(TAG, "TTS missing data for " + requested + ", fallback to " + chosen);
-                    toast("系统语音引擎缺少该语言语音数据，已用默认语音朗读");
-                } else {
-                    Log.w(TAG, "TTS language " + requested + " unavailable, fallback to " + chosen);
-                    toast("系统未安装该语言语音包，已用默认语音朗读");
-                }
+            Log.w(TAG, "TTS current engine " + ttsEngineName() + " cannot set requested language "
+                    + requested + "/" + strong + "; trying other engines");
+            List<String> engines = otherTtsEngines();
+            if (!engines.isEmpty()) {
+                tryOtherEngines(seq, text, lang, requested, strong, engines, 0, first[0], false);
+                return;
             }
-            int max = Math.max(500, TextToSpeech.getMaxSpeechInputLength() - 300);
-            List<String> parts = splitForTts(text, max);
-            if (parts.isEmpty()) return;
-            for (int i = 0; i < parts.size(); i++) {
-                tts.speak(parts.get(i), i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, null, "hytrans-" + i);
-            }
-            Log.i(TAG, "TTS speak requested lang=" + requested.toLanguageTag() + " chosen=" + chosen.toLanguageTag()
-                    + " engine=" + ttsEngineName() + " parts=" + parts.size() + " chars=" + text.length());
+            speakWithWeakFallback(seq, text, lang, requested, strong, first[0]);
         } catch (Exception e) {
             Log.w(TAG, "speak failed", e);
             toast("朗读失败：" + e.getMessage());
-        }
-    }
-
-    private String ttsEngineName() {
-        try {
-            String e = tts == null ? null : tts.getDefaultEngine();
-            return e == null ? "" : e;
-        } catch (Throwable ignored) {
-            return "";
         }
     }
 
@@ -2849,6 +2993,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void stopSpeak() {
             mainHandler.post(() -> {
+                ttsSeq.incrementAndGet();
                 try {
                     if (tts != null) tts.stop();
                 } catch (Exception ignored) {

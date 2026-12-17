@@ -1,17 +1,17 @@
 # 最终方案与真机验收报告（定版）
 
 > 定版日期：2026-12-17　｜　作者：**略懂的大龙猫**
-> 结论：主应用 **HyTrans 1.9.12**、备选 **VoxTrans 1.4.8**；语音识别默认 **SenseVoice-Small**（中/英/日/韩/粤），可选 **Parakeet TDT 0.6B v3 Q4_K_M** 外语引擎（25 种欧洲语言，自动路由）；**离线模型包策略（APK 轻量不含模型，每个 App 导入一个 FullPack 一次安装全部模型；HyTrans-FullPack / VoxTrans-FullPack）**；**VoxTrans 1.4.x 新增可选 Parakeet QNN（骁龙 HTP v75，CPU 自动兜底），HyTrans 保持原方案不启用 QNN**；**OCR 图片翻译模式（PP-OCRv6 small，RapidOCRLite CPU）** 结果可保存 TXT/MD/DOCX；Qwen3-ASR 经实测后放弃；SenseVoice QNN、RapidOCRLite Vulkan 暂不落地。
+> 结论：主应用 **HyTrans 1.9.13**、备选 **VoxTrans 1.4.9**；语音识别默认 **SenseVoice-Small**（中/英/日/韩/粤），可选 **Parakeet TDT 0.6B v3 Q4_K_M** 外语引擎（25 种欧洲语言，自动路由）；**离线模型包策略（APK 轻量不含模型，每个 App 导入一个 FullPack 一次安装全部模型；HyTrans-FullPack / VoxTrans-FullPack）**；**VoxTrans 1.4.x 新增可选 Parakeet QNN（骁龙 HTP v75，CPU 自动兜底），HyTrans 保持原方案不启用 QNN**；**OCR 图片翻译模式（PP-OCRv6 small，RapidOCRLite CPU）** 结果可保存 TXT/MD/DOCX；Qwen3-ASR 经实测后放弃；SenseVoice QNN、RapidOCRLite Vulkan 暂不落地。
 
 ## 1. 定版产物
 
 | 应用 | 包名 | 版本 | 模型 | APK | SHA-256 |
 |---|---|---|---|---|---|
-| **HyTrans 离线翻译** | `com.hytrans.app` | 1.9.12 (versionCode 33) | 轻量 APK（无模型）；导入 `HyTrans-FullPack-1.0.0.zip`（Hy-MT3 + SenseVoice + OCR + Parakeet CPU） | `dist/HyTrans-1.9.12-debug.apk`（约 90 MiB） | `7cecd4c6cc20b3d56ba4225120f660c4813c94fa74f1ae813cb6b935e0ade017` |
-| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.4.8 (versionCode 23) | 轻量 APK（含 QNN 运行库，无模型）；导入 `VoxTrans-FullPack-1.0.0.zip`（VoxNexus + SenseVoice + OCR + Parakeet CPU + Parakeet QNN 条件文件） | `dist/VoxTrans-1.4.8-debug.apk`（约 135 MiB） | `1a2b614a1657f2e7f2fdcf8770debd96849e3066376ce2f30b5ec53d5d7dd6a9` |
+| **HyTrans 离线翻译** | `com.hytrans.app` | 1.9.13 (versionCode 34) | 轻量 APK（无模型）；导入 `HyTrans-FullPack-1.0.0.zip`（Hy-MT3 + SenseVoice + OCR + Parakeet CPU） | `dist/HyTrans-1.9.13-debug.apk`（约 90 MiB） | `7a71b923e2f50426e4927b1cfb3b940366807d6820d21b533ef818cbffa520ea` |
+| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.4.9 (versionCode 24) | 轻量 APK（含 QNN 运行库，无模型）；导入 `VoxTrans-FullPack-1.0.0.zip`（VoxNexus + SenseVoice + OCR + Parakeet CPU + Parakeet QNN 条件文件） | `dist/VoxTrans-1.4.9-debug.apk`（约 135 MiB） | `3b90d6bbdf3dd41a219f20c792d7c8c89e0079795447d733c5c9b7a59e88483e` |
 
 - 两个 APK 均已通过 `zipalign -c -P 16 4` 校验，并使用同一 `keystore/debug.keystore` 调试签名，可同时安装在同一台设备。
-- 骁龙验证机已安装最终版本：`com.hytrans.app` 1.9.12、`com.hytrans.vox` 1.4.8；两个 App 均已通过「导入模型包」分别导入对应 FullPack（HyTrans 2.11 GB / VoxTrans 1.74 GB）：逐文件 SHA-256 校验通过，导入后模型/ASR/OCR/引擎就绪并完成翻译冒烟（VoxTrans 0.52–0.86s；HyTrans 0.29s / 37.9 tok/s）；完整模型包已放在设备 `/sdcard/Download/HyTrans-Packs/`。`dist/` 两个最终 APK 已推送到 `/sdcard/Download/`。
+- 骁龙验证机已安装最终版本：`com.hytrans.app` 1.9.13、`com.hytrans.vox` 1.4.9；两个 App 均已通过「导入模型包」分别导入对应 FullPack（HyTrans 2.11 GB / VoxTrans 1.74 GB）：逐文件 SHA-256 校验通过，导入后模型/ASR/OCR/引擎就绪并完成翻译冒烟（VoxTrans 0.52–0.86s；HyTrans 0.29s / 37.9 tok/s）；完整模型包已放在设备 `/sdcard/Download/HyTrans-Packs/`。`dist/` 两个最终 APK 已推送到 `/sdcard/Download/`。
 - 天玑验证机（REDMI K80 Ultra / MT6991 / Android 17）已同步安装最终版本与两个 FullPack 并完成验收：VoxTrans 导入 VoxTrans-FullPack 成功且 QNN 4 文件按设备约束自动跳过（`skipped=4`，内部 `files/parakeet_qnn/` 为空），`qnnSupported=false`、QNN 行隐藏、推理走 CPU，翻译冒烟通过（0.75s / 46 字）；HyTrans 导入 HyTrans-FullPack 成功，`engineBinary=true`、Hexagon 不可用回退 KleidiAI CPU，翻译冒烟通过（0.53s / 27.4 tok/s）；两版本 `ui|translate` 通过。
 - 验证设备：
   - **骁龙**：Lenovo TB710FU（SM8650Q / 骁龙 8 Gen 3 / Adreno 750 / Hexagon v75 / Android 16）
@@ -21,7 +21,7 @@
 
 > 阶段开发逻辑与核心数据总览见 [DEVELOPMENT_LOGIC.md](DEVELOPMENT_LOGIC.md)；各模型/引擎的选型理由、落选对比、硬件分工、验证规范与后续提升路线见 [ENGINE_SELECTION.md](ENGINE_SELECTION.md)。
 
-### 2.1 主应用 HyTrans 1.9.12（功能完整，保持原方案）
+### 2.1 主应用 HyTrans 1.9.13（功能完整，保持原方案）
 - **翻译模型**：Hy-MT3-1.8B Q4_K_M（1286 MB），78 种目标语言、翻译风格、术语表、历史记录、文档翻译、对讲模式。
 - **加速策略（默认「最优模式」自动选择，可手动切换，失败自动回退 CPU）**：
   - 骁龙 8 Gen 3：**Hexagon NPU**（llama.cpp 官方 b13368 Snapdragon 构建，`-ngl 99 --device HTP0`）。实测 prefill 1083.6 t/s、decode 36.3 t/s（CPU 为 115.8 / 28.3）；App 内端到端 35.7–36.5 tok/s。
@@ -34,7 +34,7 @@
 - **模型包**：APK 不内置模型；导入 `HyTrans-FullPack-1.0.0.zip` 一次安装 Hy-MT3+SenseVoice+OCR+Parakeet CPU；单文件导入/下载仍保留作备用。
 - **QNN 策略**：HyTrans 不启用 QNN：设置页 QNN 行保持隐藏（`parakeetQnnSupported=false`，原因「仅 VoxTrans 支持 QNN 加速」），Parakeet 继续使用 CPU transcribe.cpp，翻译继续使用 Hexagon NPU / KleidiAI CPU 原方案。
 
-### 2.2 备选应用 VoxTrans 1.4.8（轻量快速 + 模型包 + 可选 QNN ASR）
+### 2.2 备选应用 VoxTrans 1.4.9（轻量快速 + 模型包 + 可选 QNN ASR）
 - **翻译模型**：VoxNexus-MT-0.6B Q4_0（346 MB，T5Gemma2，33 语言）。
 - **引擎**：VoxNexus MT v0.1.3 官方 arm64 引擎，CPU 常驻 CLI worker 池（按语言对缓存，最多 4 个）。
 - **UI 差异**：品牌/包名/模型目录独立；隐藏术语表、翻译风格、加速后端、生成参数等不支持的 UI；语言限定 33 种（`zh-CN→zh-Hans`、`zh-TW→zh-Hant`、`tl→fil`）。
@@ -194,6 +194,14 @@
   - 区分 `LANG_MISSING_DATA`（提示缺少语音数据）与 `LANG_NOT_SUPPORTED`（提示未安装该语言语音包，已用默认语音）；同语系回退静默处理（如繁中/粤语用普通话语音），不再误报“不支持”。
   - 日志输出 requested/chosen/engine；`getDiagnostics()` 追加 `ttsReady/ttsInitFailed/ttsEngine/ttsLocale`，便于现场定位。
 - **真机回归（天玑）**：HyTrans 1.9.12 与 VoxTrans 1.4.8 均验证：`zh-CN`/`en-US`/`en-GB` 直接成功；`zh-TW`/`zh-HK`/`yue` 静默回退 `zh-CN` 并正常朗读；`fr/de` 回退默认中文并提示「系统未安装该语言语音包，已用默认语音朗读」；`getDiagnostics()` 显示 `ttsReady=true ttsInitFailed=false ttsEngine=com.xiaomi.mibrain.speech ttsLocale=zh-CN`。
+
+### 4.13 骁龙联想 TTS 云端依赖与引擎自动回退（v1.9.13 / v1.4.9）
+- **定位**：骁龙验证机（Lenovo TB710FU）系统默认 TTS 为 `com.lenovo.menu_assistant.hd`（LenovoTTS）。其日志在离线时出现 `LenovoTTS: onSynthesizeText` → `LenovoTTS: network is not available` → 立即 `onDone`（无音频），且离线时 `setLanguage` 全部返回不可用；联网后可走云端合成并正常播放（日志显示 `TextToSpeechImpl: responseCode: 200`）。即骁龙默认联想 TTS 是**联网云端语音**，不是 App 自身 TTS 代码回归。
+- **处理**：
+  - 保留 TTS 语言同语系回退（zh-TW/zh-HK/yue → zh-CN、en-GB → en-US），且语言回退静默执行，不再弹“缺少数据/未安装语音包”等提示（按反馈移除离线/回退提醒）。
+  - 当当前 TTS 引擎无法设置目标语言时，自动枚举 `TextToSpeech.getEngines()` 并尝试设备上其他已安装引擎（如 `dev.davidv.translator`，受系统后台策略限制可能不可绑定时自动跳过），成功则切换到可用引擎并朗读；所有引擎均不可用时才提示「无法朗读：当前没有可用的系统语音引擎」。
+  - 保留 `getDiagnostics()` 的 `ttsReady/ttsInitFailed/ttsEngine/ttsLocale` 便于现场确认默认引擎。
+- **验证（骁龙/天玑）**：骁龙联网状态 1.9.13 `zh-CN` 正常 onStart/onDone（`com.lenovo.menu_assistant.hd`）；离线状态自动尝试其他引擎后回退提示；天玑 1.9.13/1.4.9 小米离线引擎 `zh-CN/en-US/en-GB` 直接成功、`zh-TW/zh-HK/yue` 静默回退 `zh-CN`；两设备 APK 均已安装。
 
 ## 5. 部署与模型目录注意事项
 

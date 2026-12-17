@@ -1,3 +1,11 @@
+## HyTrans v1.9.13 (versionCode 34) / VoxTrans v1.4.9 (versionCode 24)
+- **TTS 稳定性与引擎回退（骁龙联想 TTS / 天玑小米 TTS）**：
+  - 定位骁龙默认 TTS `com.lenovo.menu_assistant.hd` 为联网云端引擎：离线日志 `network is not available` 后立即 onDone 无音频；联网可正常合成。并非 App TTS 代码回归。
+  - App 在当前 TTS 引擎无法设置目标语言时，自动枚举设备上其他 TTS 引擎并尝试切换（如可用则使用）；所有引擎均不可用时提示「无法朗读：当前没有可用的系统语音引擎」。
+  - 保留同语系语言回退（zh-TW/zh-HK/yue→zh-CN、en-GB→en-US）；按反馈**移除语言回退/离线类提示文案**，回退静默执行；诊断保留 `ttsReady/ttsEngine/ttsLocale`；onError 才提示合成失败。
+  - 真机验证：天玑 1.9.13/1.4.9 小米离线引擎 zh-CN/en-US/en-GB 直接成功、zh-TW/zh-HK/yue 静默回退 zh-CN；骁龙联网 zh-CN 正常 onStart/onDone，离线自动尝试其他引擎后走失败提示。
+- 产物：`dist/HyTrans-1.9.13-debug.apk`（SHA-256 `7a71b923e2f50426e4927b1cfb3b940366807d6820d21b533ef818cbffa520ea`，94,429,242 字节 ≈ 90 MiB）、`dist/VoxTrans-1.4.9-debug.apk`（SHA-256 `3b90d6bbdf3dd41a219f20c792d7c8c89e0079795447d733c5c9b7a59e88483e`，141,315,627 字节 ≈ 135 MiB），均通过 16KB 对齐与模型包索引检查。
+
 ## HyTrans v1.9.12 (versionCode 33) / VoxTrans v1.4.8 (versionCode 23)
 - **修复天玑 TTS 朗读误报“不支持”**：
   - 根因：`speakNow()` 直接对 `zh-TW`/`yue(zh-HK)` 等地区标签调用 `setLanguage()`，小米默认语音引擎只支持 `zh-CN` 等部分 locale 返回 `-2`，旧逻辑直接提示不支持；`LANG_MISSING_DATA` 与 `LANG_NOT_SUPPORTED` 也未区分。TTS 代码自 Git 基线 `95e679d` 未发生提交级修改，属于历史脆弱判定在地区变体/引擎组合下暴露。
