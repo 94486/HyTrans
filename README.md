@@ -1,0 +1,188 @@
+# HyTrans — Android 本地离线翻译 App（定版开发工程）
+
+面向 Android 的**完全离线翻译应用**：文本翻译、文档翻译、语音输入翻译、面对面「对讲」、系统 TTS 朗读、术语表与历史记录；全部在本机完成推理。
+
+**当前定版（2026-12-16）**：
+- **HyTrans 离线翻译**：`com.hytrans.app`，版本 **1.8.3**（versionCode 18），Hy-MT3-1.8B Q4_K_M，完整功能。
+- **VoxTrans 离线翻译（备选）**：`com.hytrans.vox`，版本 **1.2.3**（versionCode 8），VoxNexus-MT-0.6B Q4_0，轻量快速，可与 HyTrans 并存安装。
+- 语音识别：默认 **SenseVoice-Small**（中/英/日/韩/粤）；新增可选 **Parakeet TDT 0.6B v3 Q4_K_M（483MB，25 种欧洲语言）** 外语语音引擎，按源语言自动路由；Qwen3-ASR 经真机验证后放弃（详见 `docs/FINAL_REPORT.md`）。
+- 支持 ABI：`arm64-v8a`；最低 Android 10（API 29）；targetSdk 34；compileSdk 35。
+- 验证设备：Lenovo TB710FU（骁龙 8 Gen 3 / SM8650Q / Android 16）；REDMI K80 Ultra（天玑 9400+ / MT6991 / Android 17）。
+
+## 1. 完整工程结构
+
+拷贝整个 `HyTrans` 文件夹即可继续开发。构建缓存（`.gradle/`、`.kotlin/`、`build/`、`app/build/`、`local.properties`）无需拷贝。
+
+```
+HyTrans/
+├─ README.md                       # 本文件
+├─ THIRD_PARTY_NOTICES.md          # 第三方组件与许可证说明
+├─ gradlew / gradlew.bat / gradle/ # Gradle Wrapper 8.9（国内镜像）
+├─ keystore/debug.keystore         # 开发调试签名（与手机已装版本同签名）
+├─ scripts/build-and-sign.sh|ps1   # 构建两个 flavor + 16KB 对齐 + 重签
+├─ scripts/build-parakeet-jni.sh   # 重新编译 Parakeet JNI（ARMv8.2 优化 + 基线兜底，transcribe.cpp + NDK r29）
+├─ third_party/parakeet_jni/       # Parakeet JNI 包装源码与 CMake
+├─ dist/
+│   ├─ HyTrans-1.8.3-debug.apk     # 主应用预构建包（约 88 MB）
+│   └─ VoxTrans-1.2.3-debug.apk    # 备选应用预构建包（约 48 MB）
+├─ resources/                      # 离线模型 + 原始引擎资源 + 许可证（约 3.5 GB）
+│   ├─ models/Hy-MT3-1.8B-Q4_K_M.gguf（1286 MB）
+│   ├─ models/VoxNexus-MT-0.6B-Q4_0.gguf（346 MB）
+│   ├─ models/Huihui-HY-MT1.5-1.8B-abliterated.Q4_K_M.gguf（1081 MB，可选）
+│   ├─ models/SenseVoice/{model.int8.onnx,tokens.txt}（228 MB）
+│   ├─ models/parakeet/parakeet-tdt-0.6b-v3-Q4_K_M.gguf（463 MB）+ LICENSE/NOTICE
+│   ├─ licenses/voxnexus-mt/       # VoxNexus 许可 + Gemma Terms + 引擎 MIT
+│   ├─ engine/                     # Termux deb / sherpa-onnx 原包 / 补丁前备份
+│   └─ README.md + SHA256SUMS
+├─ docs/
+│   ├─ FINAL_REPORT.md             # ★ 定版方案、真机实测、取舍与部署注意
+│   ├─ ARCHITECTURE.md             # 代码结构、双版本机制、Bridge API、事件协议
+│   ├─ NATIVE_LIBS.md              # 原生库清单、来源、改动与 16KB 对齐
+│   ├─ NPU_QNN.md                  # 骁龙 Hexagon NPU 接入与实测
+│   └─ CHANGELOG.md                # 版本变更记录
+└─ app/
+   ├─ build.gradle                 # 版本号与 flavor（hymt / voxnexus）
+   └─ src/
+      ├─ main/                     # 共用 Java/Kotlin/Web 资源
+      │   ├─ java/com/hytrans/app/MainActivity.java
+      │   ├─ java/com/hytrans/app/EngineCapabilities.java
+      │   ├─ java/com/hytrans/app/HexagonBackend.java
+      │   ├─ kotlin/com/hytrans/app/SenseVoiceEngine.kt
+      │   ├─ kotlin/com/hytrans/app/ParakeetEngine.kt
+      │   ├─ kotlin/com/k2fsa/sherpa/onnx/*
+      │   └─ assets/www/{index.html,app.css,app.js}
+      ├─ hymt/res/values/strings.xml       # HyTrans 品牌字符串
+      ├─ voxnexus/res/values/strings.xml   # VoxTrans 品牌字符串
+      ├─ hymt/jniLibs/arm64-v8a/           # 29 个 .so（约 86 MB）
+      └─ voxnexus/jniLibs/arm64-v8a/       # 17 个 .so（约 46 MB）
+```
+
+## 2. 开发环境
+
+| 组件 | 版本 / 说明 |
+|---|---|
+| JDK | **17**（设置 `JAVA_HOME`） |
+| Android SDK | `platforms;android-35`、`build-tools;35.0.0`、`platform-tools` |
+| Gradle | 工程自带 Wrapper 8.9（腾讯云镜像） |
+| AGP / Kotlin | 8.7.3 / 2.0.21 |
+| NDK / CMake | 构建 APK **不需要**（原生库已预编译）；仅重新编译 Parakeet JNI 时需要 NDK r29 + CMake/Ninja（见 `scripts/build-parakeet-jni.sh`） |
+| 其他 | Node（可选，`node --check` 校验 JS）；adb |
+
+## 3. 构建与安装
+
+### 3.1 一键构建两个版本（推荐）
+```bash
+# Git Bash / macOS / Linux
+JAVA_HOME=/path/to/jdk17 ANDROID_HOME=/path/to/android-sdk ./scripts/build-and-sign.sh
+
+# Windows PowerShell
+powershell -ExecutionPolicy Bypass -File .\scripts\build-and-sign.ps1
+```
+脚本依次执行：`assembleHymtDebug assembleVoxnexusDebug` → `zipalign -f -P 16 4` → `apksigner` 重签 → 对齐校验，输出：
+- `dist/HyTrans-<versionName>-debug.apk`
+- `dist/VoxTrans-<versionName>-debug.apk`
+
+**不要直接安装 Gradle 的未对齐中间包**：`.so` 不压缩打包且保留 `extractNativeLibs=true`，必须经 `zipalign -P 16` + 重签，否则 Android 16 会弹出 16 KB 对齐警告。
+
+### 3.2 手动等价命令（Git Bash）
+```bash
+./gradlew --no-daemon --console=plain assembleHymtDebug assembleVoxnexusDebug
+BT="$ANDROID_HOME/build-tools/36.0.0"
+"$BT/zipalign" -f -P 16 4 app/build/outputs/apk/hymt/debug/app-hymt-debug.apk /tmp/hy.apk
+"$BT/apksigner" sign --ks keystore/debug.keystore --ks-pass pass:android \
+  --key-pass pass:android --ks-key-alias androiddebugkey \
+  --out dist/HyTrans-1.8.3-debug.apk /tmp/hy.apk
+"$BT/zipalign" -c -P 16 4 dist/HyTrans-1.8.3-debug.apk
+# VoxTrans 同理：app/build/outputs/apk/voxnexus/debug/app-voxnexus-debug.apk -> dist/VoxTrans-1.2.3-debug.apk
+```
+
+### 3.3 安装与调试
+```bash
+adb install -r dist/HyTrans-1.8.3-debug.apk
+adb install -r dist/VoxTrans-1.2.3-debug.apk
+adb logcat -s HyTrans:* AndroidRuntime:E
+```
+- 当前为 debug 签名（`keystore/debug.keystore`，alias `androiddebugkey`，密码 `android`），不可用于正式发布。
+- 小米/红米若拦截 ADB 安装：开发者选项开启「USB 安装」。
+- WebView 调试：`adb forward tcp:19222 localabstract:webview_devtools_remote_<pid>` 后访问 `http://127.0.0.1:19222/json`。
+
+## 4. 离线模型与首次使用
+
+模型不打包进 APK，统一整理在 `resources/models/`，清单与 SHA-256 见 `resources/README.md`：
+
+| 文件 | 大小 | 用途 |
+|---|---:|---|
+| `Hy-MT3-1.8B-Q4_K_M.gguf` | 1286 MB | HyTrans 主翻译模型（78 语言，Apache-2.0） |
+| `VoxNexus-MT-0.6B-Q4_0.gguf` | 346 MB | VoxTrans 翻译模型（33 语言，VoxNexus 社区许可） |
+| `Huihui-HY-MT1.5-1.8B-abliterated.Q4_K_M.gguf` | 1081 MB | 可选无限制版模型，按需导入 |
+| `SenseVoice/{model.int8.onnx,tokens.txt}` | 228 MB | 两个 App 共用的语音识别模型（中/英/日/韩/粤） |
+| `parakeet/parakeet-tdt-0.6b-v3-Q4_K_M.gguf` | 463 MB | 可选外语语音识别模型（25 种欧洲语言，CC-BY-4.0） |
+
+**首次部署步骤**：
+1. 先安装并启动一次目标 App，让 App 创建自己的外部目录。
+2. 推送或通过 App「导入」模型：
+   ```bash
+   # HyTrans
+   adb push resources/models/Hy-MT3-1.8B-Q4_K_M.gguf /sdcard/Download/
+   adb push resources/models/SenseVoice/model.int8.onnx /sdcard/Android/data/com.hytrans.app/files/asr/
+   adb push resources/models/SenseVoice/tokens.txt /sdcard/Android/data/com.hytrans.app/files/asr/
+   # 打开 HyTrans → 设置 → 模型 → 导入 GGUF → 选 Download/Hy-MT3-1.8B-Q4_K_M.gguf
+
+   # VoxTrans
+   adb push resources/models/VoxNexus-MT-0.6B-Q4_0.gguf /sdcard/Android/data/com.hytrans.vox/files/models/
+   adb push resources/models/SenseVoice/model.int8.onnx /sdcard/Android/data/com.hytrans.vox/files/asr/
+   adb push resources/models/SenseVoice/tokens.txt /sdcard/Android/data/com.hytrans.vox/files/asr/
+   ```
+3. **模型目录注意**：不要先用 `adb shell mkdir` 创建 `Android/data/<包名>/files/models`（部分 Android 15/16 设备上会导致 App 列举不到文件）；应先启动 App 让它自己建目录，再 push，或直接用 App 导入。
+4. 打开 App → 设置 → 模型加载成功；语音模型就绪后即可使用语音输入/对讲。
+5. **启用 Parakeet 外语语音（可选）**：`设置 → 外语语音识别 → 下载外语模型`（hf-mirror）或「导入 GGUF」选择 `parakeet-tdt-0.6b-v3-Q4_K_M.gguf`；也可先启动 App 后推送：
+   ```bash
+   adb push resources/models/parakeet/parakeet-tdt-0.6b-v3-Q4_K_M.gguf /sdcard/Android/data/com.hytrans.app/files/parakeet/
+   adb push resources/models/parakeet/parakeet-tdt-0.6b-v3-Q4_K_M.gguf /sdcard/Android/data/com.hytrans.vox/files/parakeet/
+   ```
+   语音引擎默认「自动」：中文/英语/日韩粤用 SenseVoice，其他欧洲语言（法/德/西/意/葡/俄/乌/荷兰/波兰/北欧等）用 Parakeet；也可手动切换。Parakeet 不支持中文/日文/韩文；两个引擎按需懒加载并保留已加载模型，避免中欧混合对讲时反复重载。
+
+## 5. 开发规范
+
+1. **版本号**：修改 `app/build.gradle`：`defaultConfig.versionName/versionCode` 为 HyTrans（当前 1.8.3/18），`productFlavors.voxnexus` 内为 VoxTrans（当前 1.2.3/8）；同步更新 `docs/CHANGELOG.md`。
+2. **双版本分支**：原生通过 `isVoxVariant()`（`R.string.variant_mode == "voxnexus"`）区分；前端通过 `Android.getVariant()` 与 `body.variant-voxnexus` 区分。新增功能如需区分版本，必须同时检查 `hymt` 与 `voxnexus` 两条路径。
+3. **界面**：全部在 `app/src/main/assets/www/`，无框架/无 CDN；原生与 JS 通过 `window.Android.*` + `window.onNativeEvent(e)` 通信，字段变更同步更新 `docs/ARCHITECTURE.md`。
+4. **离线**：运行时仅访问 `127.0.0.1` 或子进程 stdin/stdout；唯一联网行为是用户主动点击的「下载语音模型」。
+5. **原生库**：放在 `app/src/<flavor>/jniLibs/arm64-v8a/`，不要直接替换成品库；升级流程与 16KB/去调试段/OpenCL 处理见 `docs/NATIVE_LIBS.md`；改动后必须跑 `scripts/build-and-sign.sh` 校验对齐。
+6. **加速后端**：默认 `engineBackend="auto"`（骁龙自动 Hexagon，其他 CPU；失败自动回退）；不要再加入已否决的 Vulkan/OpenCL/MediaTek NPU 路径，见 `docs/NPU_QNN.md`。
+7. **语音识别**：默认 SenseVoice-Small，可选 Parakeet TDT 0.6B v3 Q4_K_M（`third_party/parakeet_jni` + `scripts/build-parakeet-jni.sh`，需 NDK r29）；Qwen3-ASR 已评估放弃，数据见 `docs/FINAL_REPORT.md`。
+8. **权限最小化**：仅 `INTERNET`、`WAKE_LOCK`、`RECORD_AUDIO`；`AndroidManifest.xml` 保留 TTS `<queries>` 声明。
+9. **存储键**：`localStorage` 使用 `hytrans.settings.v1` / `hytrans.glossary.v1` / `hytrans.history.v1`；结构变更需兼容迁移。
+10. **提交前检查**：
+    ```bash
+    ./gradlew --no-daemon --console=plain assembleHymtDebug assembleVoxnexusDebug
+    node --check app/src/main/assets/www/app.js
+    ./scripts/build-and-sign.sh
+    ```
+    并真机自测：HyTrans 文本/文档/语音/对讲/术语表/加速后端切换；VoxTrans 品牌、33 语言、隐藏项、中英互译。
+
+## 6. 当前能力一览
+
+| 能力 | HyTrans 1.8.3 | VoxTrans 1.2.3 |
+|---|---|---|
+| 翻译模型 | Hy-MT3-1.8B Q4_K_M | VoxNexus-MT-0.6B Q4_0 |
+| 目标语言 | 78 种 | 33 种（`zh-CN→zh-Hans`、`zh-TW→zh-Hant`、`tl→fil`） |
+| 翻译风格 / 术语表 | 支持 | 不支持（界面隐藏） |
+| 加速后端 | 最优模式（骁龙 Hexagon NPU / 天玑 KleidiAI CPU，可切换/回退） | 内置 VoxNexus CPU 引擎 |
+| 生成参数 | 自动最优（只读展示） | 无（界面隐藏） |
+| 文本 / 文档翻译 | 流式输出、txt/md/docx、导出/分享 | 同左（Vox 按行/句切分调用 CLI worker） |
+| 语音输入 / 对讲 | SenseVoice-Small（5 语言）+ 可选 Parakeet v3 Q4（25 种欧洲语言，自动/手动路由）+ TTS | 同左 |
+| 历史记录 | 支持 | 支持 |
+| 语音模型路径 | `Android/data/com.hytrans.app/files/asr/` | `Android/data/com.hytrans.vox/files/asr/` |
+
+## 7. 定版实测摘要（详见 `docs/FINAL_REPORT.md`）
+
+- **HyTrans**：骁龙 Hexagon NPU prefill 1083.6 t/s / decode 36.3 t/s；App 内 36 tok/s。天玑 KleidiAI CPU 20–22 t/s。
+- **HyTrans vs VoxTrans 端到端**：同名测试句，VoxTrans 在骁龙快约 2.6–4.0×、天玑快约 3.6–4.9×。
+- **ASR**：SenseVoice-Small 比 Qwen3-ASR 0.6B 快约 10–18×（RTF 0.02–0.03 vs 0.20–0.57），故放弃 Qwen3-ASR。
+- **Parakeet v3 Q4_K_M（可选外语引擎）**：JNI 直连 transcribe.cpp（无网络/进程开销），ARMv8.2 dotprod+i8mm+fp16 优化库 + ARMv8-A 基线兜底；动态线程（骁龙 4 线程、天玑 6 线程）；长语音边录边分段识别并实时显示部分结果（SenseVoice 与 Parakeet 均已接入）。优化后骁龙 2.75–5.33s 音频识别约 0.45–0.75s（RTF ≈ 0.14–0.17），天玑约 0.43–0.77s（RTF ≈ 0.13–0.16）；较初版提速约 15–35%。
+
+## 8. 分发/备份
+- 工程含资源约 3.5 GB（模型约 3.3 GiB、原生库约 125 MB、原始引擎存档约 57 MB）；`dist/` 保留历史 APK。
+- 仅需源码/轻量工程时可不带 `resources/` 与 `dist/`，按 `resources/README.md` 单独获取模型。
+- 许可证与合规说明见 `THIRD_PARTY_NOTICES.md` 与 `resources/licenses/`。

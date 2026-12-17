@@ -1,0 +1,146 @@
+# 版本变更记录
+
+## HyTrans v1.8.3 (versionCode 18) / VoxTrans v1.2.3 (versionCode 8)
+- **模型性能小细节展示（不新增页面）**：
+  - 推理引擎卡新增 `#enginePerf`：`加载 X.XXs · 上次翻译 X.XXs · XX.X tok/s`（VoxTrans 无 tok/s 时显示输出字数）；模型切换/重新加载后自动重置并重新计时。
+  - 语音识别卡新增 `#asrPerf`：`上次识别：Parakeet/SenseVoice · 线程数 · 耗时`，整句显示 `耗时/RTF/音频时长`，流式显示 `分段实时 · 停止后等待/音频时长`；`asrResult` 新增 `streamed/threads` 字段。
+  - 语音模型徽章在首次使用后由「已就绪」变为「已加载」，反映引擎是否常驻内存。
+  - 关于卡新增 `#aboutMem`：`应用内存 X MB · 系统可用 X GB`，通过新增 Bridge `getRuntimeInfo()`（`Debug.MemoryInfo` PSS + 可用内存）在启动和进入设置页时刷新。
+- 产物：`dist/HyTrans-1.8.3-debug.apk`（SHA-256 `36bfaeeb0e3ba1af909d8e452fb851b97be7422a635ccea7d0506f5a4bc055dd`）、`dist/VoxTrans-1.2.3-debug.apk`（SHA-256 `dbaa504c64992ae8a6a9a968b7a92e8e60ddf708912fc0557c57bd95bc922f2c`），均通过 16KB 对齐校验并安装到两台验证机。
+
+## HyTrans v1.8.2 (versionCode 17) / VoxTrans v1.2.2 (versionCode 7)
+- **使用逻辑与模型生命周期审核修复**：
+  - **语言级 ASR 路由**：`resolveAsrEngine/resolveAsrRoute` 按语言支持表精确匹配，不再把法语/德语等 Parakeet 专属语言在缺少 Parakeet 模型时静默回退到不支持的 SenseVoice；不支持的语言（如阿拉伯语）明确提示「当前语言暂不支持离线语音识别」，手动选错引擎时提示改用其他引擎或切换源语言。
+  - **Parakeet 模型完整性**：`parakeetReady()` 除体积 ≥400MB 外增加 GGUF 魔数校验（读取文件头），损坏/错文件不再显示「已就绪」。
+  - **翻译模型导入校验**：导入 GGUF 后校验 GGUF 魔数且大小 ≥1MB，避免错误文件覆盖同名已有模型。
+  - **删除模型竞态**：`isServerUsing()` 同时识别 `loading/ready` 状态，加载中删除也会停止引擎；`stopServerInternal()` 清空 `activeModelPath`；删除当前模型后 UI 立即刷新引擎状态。
+  - **ASR 模型导入/下载并发保护**：录音/识别中或另一模型下载/导入中拒绝新的 ASR 导入/下载并提示；SenseVoice 导入失败清理 `.part` 文件。
+  - **语音防重入提示**：`asrBusy` 时通过 `asrError` 事件提示，不再只弹原生 toast 导致浮层停在请求状态。
+- 产物：`dist/HyTrans-1.8.2-debug.apk`（SHA-256 `e43b822658df30ee06f1aae2c9ae7acb876850707a83e9461e4582156a86d848`）、`dist/VoxTrans-1.2.2-debug.apk`（SHA-256 `1d34fb018bd3da5f0c3bf7251a904951f0705378c3be3709395163e12b328cae`），均通过 16KB 对齐校验并安装到两台验证机。
+
+## HyTrans v1.8.1 (versionCode 16) / VoxTrans v1.2.1 (versionCode 6)
+- **SenseVoice-Small 长语音流式优化**：将 Parakeet 的分段边录边识别框架推广到两个 ASR 引擎——SenseVoice 也会在录音期间按 ≥5s+0.6s 静音或最长 10s 分段识别，语音浮层/对讲面板实时显示 `asrPartial` 预览；停止后仅补算尾段。短语音（<5s）仍保持原来的单段整句识别。片段合并按字符类型智能处理：中文/日文/韩文相邻不加空格，拉丁文本加空格。
+- **细节审核修复**：录满 60s 原生主动停止录音（不依赖 WebView 计时器）；`beginRecording` 异常时取消 worker 并释放 AudioRecord；`startVoiceInputOnMain` 增加 `asrBusy` 防重入；worker 取消后不再发射 partial 事件；SenseVoice 中文/日文/韩文分片拼接更自然。
+- 产物：`dist/HyTrans-1.8.1-debug.apk`（SHA-256 `061985cefb738e51c9c689f91fee3efab9006bab716f3b904f510f619b387ecd`）、`dist/VoxTrans-1.2.1-debug.apk`（SHA-256 `3f941de9cf413c99b2f21535065c33374dc3e634690e26ca2bf158817a261726`），均通过 16KB 对齐校验并安装到两台验证机。
+
+## HyTrans v1.8.0 (versionCode 15) / VoxTrans v1.2.0 (versionCode 5)
+- **Parakeet ARMv8.2 优化重编**：用 `-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+i8mm+fp16` 重新编译 `libparakeet_jni.so`（DOTPROD/MATMUL_INT8/FP16 检测全部成功），并保留 `libparakeet_jni_base.so`（ARMv8-A 基线）；`ParakeetEngine` 读取 `/proc/cpuinfo` 的 `asimddp/i8mm/asimdhp/fphp` 自动选择优化版或基线版。真机热态：骁龙 4 线程德 448ms / 英 476ms / 西 754ms / 法约 0.62–0.75s（RTF ≈ 0.12–0.17，初版 0.16–0.22）；天玑 6 线程德 430ms / 英 513ms / 西 769ms / 法 645ms（RTF ≈ 0.13–0.16，初版 0.21–0.23），整体提速约 15–35%。
+- **动态线程**：`parakeetThreads()` 不再写死 4：≥8 核时高通平台（`Build.HARDWARE` 含 qcom 或 `SOC_MANUFACTURER` 为 QTI/Qualcomm）取 4（实测骁龙 6/8 线程反而更慢），其他 ≥8 核平台（如天玑）取 6（实测 6 线程比 4 线程快约 20–30%，8 线程无进一步收益）；6 核取 4；其余取 2–4。
+- **长语音分段流式体验**：Parakeet 录音时按“累计 ≥5s 且停顿 ≥0.6s 或最长 10s”切块，后台 worker 边录边识别（`asrPartial` 事件）；普通语音浮层新增实时转写预览 `#voicePartial`，对讲面板实时显示已识别文本；停止后仅补算尾部（≥0.1s）并合并输出，显著减少长语音停止后的等待；取消/过短录音会终止并丢弃 worker 结果。
+- 构建脚本升级：`scripts/build-parakeet-jni.sh` 同时编译优化版与基线版；APK 因新增基线库增大约 3.3 MB。
+- 产物：`dist/HyTrans-1.8.0-debug.apk`（SHA-256 `75ff4aba7096be85d98c7bfd16bbd52a775b7ba331e79ae14a59e2b78dc83413`）、`dist/VoxTrans-1.2.0-debug.apk`（SHA-256 `aa6867872cf4280c0e7155bda5659abddf6e809e6b1e95139bfbd9f69c4f6ac5`），均通过 16KB 对齐校验并安装到两台验证机。
+
+## HyTrans v1.7.2 (versionCode 14) / VoxTrans v1.1.2 (versionCode 4)
+- **双引擎生命周期优化**：识别时不再卸载另一个 ASR 引擎；两个引擎按需懒加载并保留，修复中欧混合对讲（如中↔法）时每轮反复重载 SenseVoice/Parakeet 导致的额外 0.5–2s 延迟；仅在退出或重新导入/下载模型时释放。
+- **状态提示细化**：语音识别卡片头部徽章改为显示「自动 · SenseVoice / 自动 · Parakeet」等实际生效结果；语音识别完成 toast 增加引擎名（`Parakeet · 0.8s` / `SenseVoice · 0.3s`）；无可用模型或语言不被所选引擎支持时给出明确提示。
+- **失败清理**：SenseVoice/Parakeet 下载或导入失败时清理 `.part` 临时文件，避免残留数百 MB 半成品；Parakeet `.gguf` 仍校验大小与 GGUF 魔数。
+- 产物：`dist/HyTrans-1.7.2-debug.apk`（SHA-256 `6e781d32a0bbd9374ee424bc464ffa0c839782abe135a756346c06b026db66f4`）、`dist/VoxTrans-1.1.2-debug.apk`（SHA-256 `b6262556320ea73ee421eeb971bfcb81c38158c4acff30e3af34b4aee326245d`），均通过 16KB 对齐校验并安装到两台验证机。
+
+## HyTrans v1.7.1 (versionCode 13) / VoxTrans v1.1.1 (versionCode 3)
+- **双语音识别 UI 合并优化**：原「语音识别模型」与「外语语音识别」两张卡片合并为一张「语音识别」卡片：
+  - 顶部引擎选择 chips（自动 / SenseVoice / Parakeet 欧洲）+ `#asrRouteBadge` 模式与就绪状态；下方一行精简规则提示；
+  - SenseVoice-Small 与 Parakeet TDT 0.6B v3 各自一行：模型名、就绪徽章、体积/语种元信息、下载/导入紧凑按钮；
+  - 按当前源语言解析出的生效引擎自动高亮对应模型行（如源语言法语 + 自动 → 高亮 Parakeet；中文/英语 → 高亮 SenseVoice）；
+  - 未安装的引擎 chip 禁用并给出原因；设置仍指向未安装引擎时自动回退「自动」；两个下载/导入进度区统一放进卡片。
+- 产物：`dist/HyTrans-1.7.1-debug.apk`（SHA-256 `7ea7e90dce1d24328c2c2c894638ab2db7ca62737d3fb158217f875c24402f8b`）、`dist/VoxTrans-1.1.1-debug.apk`（SHA-256 `bd2e12a0012ce1561e63aedd80fb7223ba7d5d9e5e3981a8abf8857b50d949b7`），均通过 16KB 对齐校验并安装到两台验证机。
+
+## HyTrans v1.7.0 (versionCode 12) / VoxTrans v1.1.0 (versionCode 2)
+- **新增可选外语语音识别引擎 Parakeet TDT 0.6B v3 Q4_K_M**（两个版本共用，模型 485,425,504 字节 ≈ 463 MB，CC-BY-4.0，25 种欧洲语言）：
+  - 新增 `third_party/parakeet_jni/`（JNI 包装 + CMake）与 `scripts/build-parakeet-jni.sh`，基于 transcribe.cpp v0.6.0 + NDK r29 静态编译单个 `libparakeet_jni.so`（约 3.2 MB，ELF 16KB 对齐），已放入 `hymt` 与 `voxnexus` 两个 flavor 的 `jniLibs/arm64-v8a/`。
+  - 新增 `ParakeetEngine.kt`（init/recognize/reset，串行调用）；音频直接使用现有 16kHz 单声道 float PCM，无需重采样/临时 WAV。
+  - 语音识别引擎路由：默认「自动」——中/英/日/韩/粤走 SenseVoice-Small，其他 Parakeet 支持的欧洲语言（法/德/西/意/葡/俄/乌/荷/波兰/北欧等）走 Parakeet；支持手动选择「自动 / SenseVoice / Parakeet」，Parakeet 不支持中文/日/韩会自动回退 SenseVoice；切换引擎时释放另一个 ASR 模型节省内存。
+  - 设置页新增「外语语音识别」卡片：支持下载（hf-mirror，带进度）或导入 `.gguf`（校验大小 ≥400MB 与 GGUF 魔数），模型存放于 `files/parakeet/parakeet-tdt-0.6b-v3-Q4_K_M.gguf`；未安装时 Parakeet 选项禁用。
+  - 新增 Bridge：`setAsrEngine/setAsrLang/getParakeetStatus/importParakeetModel/downloadParakeetModel`；事件：`parakeetProgress/parakeetReady/parakeetError`；`asrResult` 增加 `engine` 字段。
+  - 真机实测（CPU 4 线程）：骁龙 8 Gen 3 加载 0.16–0.33s，2.75–5.33s 德/英/西/法音频识别 0.46–0.87s（RTF ≈ 0.16–0.22），RSS ≈1.13 GB；天玑 9400+ 加载 0.26–0.67s，识别 0.64–1.12s（RTF ≈ 0.21–0.23），RSS ≈1.15 GB；德/英/法转写正确，西语样本 1 处多词（Q4 轻微退化）。
+  - 资源：`resources/models/parakeet/` 新增 Q4_K_M 模型、LICENSE、NOTICE；`resources/SHA256SUMS` 21 个文件全部校验通过。
+- **注意**：Qwen3-ASR 0.6B 仍保持放弃（不接入）。Parakeet 是可选外语/欧洲语言模型，不替代 SenseVoice 的中文/日/韩/粤能力。
+- 产物：`dist/HyTrans-1.7.0-debug.apk`（SHA-256 `e4082bf548634d891085d90ba0a4a680580286cc1217beaa63ce82dc7b168941`）、`dist/VoxTrans-1.1.0-debug.apk`（SHA-256 `2f0291b4e08a5c4fa37e1fb4a23a83c104c849d1242f7ca60b0ebf388852ce21`），均通过 16KB 对齐校验。
+
+## HyTrans v1.6.4 (versionCode 11) / VoxTrans v1.0.0 (versionCode 1)
+- **双版本打包**：新增 Gradle product flavor（`hymt` / `voxnexus`），一套代码产出两个可并存安装的 App：
+  - `HyTrans 离线翻译`（`com.hytrans.app`，v1.6.4）：原有 Hy-MT3 引擎、最优模式（骁龙 Hexagon NPU / 天玑 CPU）、术语表、翻译风格等全部功能。
+  - `VoxTrans 离线翻译`（`com.hytrans.vox`，v1.0.0）：备选版本，内置 VoxNexus-MT 0.6B（T5Gemma2 编码器-解码器，Q4_0 QAT，33 种语言）与官方 v0.1.3 arm64 引擎；独立名称/图标/包名/模型目录，可与 HyTrans 同时安装。
+- **VoxNexus 集成**：原生常驻 CLI worker 池（按语言对缓存进程，stdin/stdout 逐行协议），JS 层自动按行/句切分超长文本并通过 `Android.voxTranslate` 调用；隐藏术语表、翻译风格、加速后端与生成参数等 VoxNexus 不支持或无关的 UI；语言列表限定为 33 种（`zh-CN→zh-Hans`、`zh-TW→zh-Hant`、`tl→fil`）。
+- **构建脚本**：`build-and-sign.{sh,ps1}` 同时构建、16KB 对齐并签名两个包：`dist/HyTrans-1.6.4-debug.apk`、`dist/VoxTrans-1.0.0-debug.apk`。
+- 新增 `resources/models/VoxNexus-MT-0.6B-Q4_0.gguf` 与 `resources/licenses/voxnexus-mt/`（VoxNexus MT Community License 1.0 + Gemma Terms + 引擎 MIT）。
+
+- **定版验收与文档**：新增 `docs/FINAL_REPORT.md` 汇总定版方案与真机数据；`README.md`、`docs/ARCHITECTURE.md`、`docs/NATIVE_LIBS.md`、`docs/NPU_QNN.md`、`resources/README.md`、`THIRD_PARTY_NOTICES.md`、`resources/SHA256SUMS` 全部按双版本/最终资源更新。
+  - 翻译实测（App 内端到端）：VoxTrans 在骁龙快约 2.6–4.0×、天玑快约 3.6–4.9×；HyTrans 骁龙 Hexagon NPU 36 tok/s、天玑 KleidiAI CPU 21–22 tok/s。
+  - 语音识别评估：实测 SenseVoice-Small 比 Qwen3-ASR 0.6B（llama.cpp Q8/Q4）快约 10–18×（RTF 0.02–0.03 vs 0.20–0.57），且 Qwen3-ASR 模型 699–985 MB、无官方 Q4/第三方 Q4 不兼容 llama.cpp，**决定不接入 Qwen3-ASR**，继续使用 SenseVoice-Small。
+  - 部署修复：VoxTrans 天玑首次部署时若 `files/models` 由 adb shell 预创建会导致 App 列举不到模型；改为先启动 App 创建目录再推送后恢复，已同步写入文档注意事项。
+  - 最终 APK 校验：`HyTrans-1.6.4-debug.apk`（SHA-256 `7d0d003a…48c27`）、`VoxTrans-1.0.0-debug.apk`（SHA-256 `0ba28fe9…87c8`），均通过 16 KB 对齐校验并已安装到两台验证机。
+
+## v1.6.3 (versionCode 10)
+- **最优模式（自动）**：加速后端新增「最优模式」并设为默认（旧设置自动迁移）——骁龙自动选 Hexagon NPU，天玑/其他自动选 CPU；仍可手动切换 CPU 通用 / Hexagon NPU，失败自动回退 CPU。
+- **参数全自动**：移除 CPU 线程、上下文长度、Temperature/Top-p/Top-k/重复惩罚/最大输出 Tokens 的手动输入；由 `EngineCapabilities.tuned` 按 SoC 下发最优值（线程 4 / 上下文 2048 / 生成参数 0.7·0.6·20·1.05·2048），设置页只读展示。`streamChat` 直接使用自动参数。
+
+## v1.6.2 (versionCode 9)
+- UI 精简：移除对本翻译工具无意义的说明文字（加速后端实测长文、文档/术语页说明、语音提示与厂商目录说明、引擎/生成参数副标题等）；关于页只保留标题与版本。
+- 关于页版本号改为从原生 `versionName` 动态读取，修复长期显示 `v1.0.0` 的不一致问题；版本号统一为 **1.6.2（versionCode 9）**。
+
+## v1.6.1 (versionCode 8)
+- **修复天玑 CPU 性能回退**：官方 Snapdragon 包的通用 `libggml-cpu.so` 不含 KleidiAI/armv9.2 优化；用 b13368 源码 + NDK r29 + KleidiAI v1.32.0 编译全套 Android CPU 变体（armv8.0/8.2/8.6/9.0/9.2 共 7 个，去调试段），`libggml.so` 在运行时按 CPU 特性自动打分选择最佳变体，官方 `libggml-cpu.so` 保留兜底。
+  - 天玑 9400+（MT6991）：prefill 52 → **97 t/s**，decode 15.3 → **21.9 t/s**（旧 Termux 版 86/23.5）。
+  - 骁龙 8 Gen 3（SM8650）：自动选兼容变体，prefill **120 t/s** / decode **28.3 t/s**，无 SIGILL；Hexagon NPU 不受影响。
+
+## v1.6.0 (versionCode 7)
+- **骁龙 Hexagon NPU 硬件加速（真机验证）**：
+  - 接入 llama.cpp 官方 Snapdragon 原生包（b13368，CPU + Hexagon HTP 后端，`libggml-htp-v73/v75/v79/v81/v85.so` 覆盖骁龙 8 Gen 2 ~ 8 Elite Gen 5）；新增 `HexagonBackend` 与设置页「Hexagon NPU」开关，支持自动回退 CPU；
+  - 实测（Lenovo TB710FU / SM8650 / Hy-MT3-1.8B Q4_K_M）：NPU prefill 1083.6 t/s / decode 36.3 t/s（CPU 115.8 / 28.3）；App 内端到端译文正确，0.6s · 37 tok/s；
+  - 去除官方库调试段（约 220 MB 调试信息），并去掉未采用的 OpenCL 依赖链接；APK 约 70 MB（较 1.5.0 减少约 22 MB）；
+  - Manifest 增加 `libcdsprpc.so`/`libadsprpc.so` 的 `uses-native-library`；Hexagon 模式 `LD_LIBRARY_PATH` 追加 `/vendor/lib64`。
+- **移除无效加速方案**：删除 Vulkan GPU 开关与 `libggml-vulkan.so`（天玑实测更慢）、删除旧骁龙 NPU 占位骨架；Adreno OpenCL 因 Q4_K_M 输出乱码且 decode 更慢未采用；天玑保持调优 CPU（无更快且通用的开放 GPU/NPU 后端）。
+- 修复 Android 17（天玑）下系统 `liblog.so` 与厂商 `libc++.so` 冲突导致的引擎启动失败。
+
+## v1.5.0 (versionCode 6)
+- **加速后端调优（真机实测）**：
+  - 修复 CPU 模式仍会被分派到 Vulkan 的问题：CPU 启动参数加 `--device none`（天玑 9400+ 实测 CPU 86–89 prefill / 23–24 decode t/s；骁龙 8 Gen 3 101–162 / 30–31 t/s）；
+  - 天玑 Vulkan 模式加 `-ub 64`（Mali prefill 约 2.7 倍）；但 CPU 仍更快，Vulkan 保持实验开关；
+  - 骁龙平台停用 Vulkan 开关（当前内置 `libggml-vulkan.so` 在 Adreno 750 驱动上创建计算管线失败）；
+  - 骁龙 NPU 仍未集成：GenieX 官方 Android 仅验证 SM8750/SM8850，且需 Q4_0 GGUF / 按芯片编译的 QAIRT 包，本机（SM8650）使用 CPU 通用。
+- **界面滚动修复**：
+  - 译文/文档/对讲流式输出改为各自容器内部滚动，不再强制滚动整页；用户上滑后暂停自动跟随，回到底部自动恢复；移除 `main` 的全局平滑滚动。
+
+## v1.0.0 (versionCode 1)
+- 首个可运行版本：纯原生 Android（Java + WebView 本地页面），无 AndroidX。
+- 功能：文本翻译（Hy-MT3-1.8B Q4_K_M GGUF，llama.cpp `llama-server` 本机回环）、流式输出、78 种目标语言、6 种风格、术语表、历史记录、模型导入与管理、推理参数设置。
+- 文档翻译：txt / md / docx 提取与分段翻译、进度/停止/复制/导出/分享。
+- 系统能力：复制、分享、TTS 朗读、剪贴板、深色模式、分享文本接收（`ACTION_SEND` / `ACTION_PROCESS_TEXT`）。
+
+## v1.1.0 (versionCode 2)
+- 新增 **语音输入**：集成 sherpa-onnx 2.0.2 + SenseVoice-Small int8 ONNX（中/英/日/韩/粤，自动语种与标点），录音 60 秒上限；识别完成后填入输入框并按开关自动翻译。
+- 设置新增「语音识别模型」：支持在线下载（约 229 MB）与本地多选导入（`model.int8.onnx` + `tokens.txt`）；模型存放于 App 外部私有目录 `files/asr/`。
+- 新增「语音输入」浮层面板（麦克风按钮、计时、错误提示）。
+
+## v1.2.0 (versionCode 3)
+- **修复朗读不可用**：补齐 `AndroidManifest.xml` 的 `<queries>` TTS_SERVICE 声明（Android 11+ 必需），TTS 初始化成功并记录日志；增加错误提示、长文本分段（按句切块）、语言不支持时回退默认语音并提示、`UtteranceProgressListener` 日志、语音媒体音频属性。
+- **修复 Android 16「库未 16 KB 对齐」弹窗**：移除 `libandroid-spawn.so`（`libllama-server-impl.so` 改为依赖 `libc.so`）；`.so` 不压缩打包（`noCompress += ["so"]`）并保留 `extractNativeLibs=true`；构建后执行 `zipalign -P 16` + `apksigner` 重签。APK 约 29 MB → 63 MB。
+- 界面：「翻译风格」chips 改为单行横向滚动，避免「自定义」单独换行。
+- 实测：TTS `init status=0 ready=true`、`onStart/onDone` 正常；系统对齐弹窗消失；引擎加载、翻译、语音均正常。
+
+## v1.3.0 (versionCode 4)
+- 新增 **对讲模式（面对面翻译）**：
+  - 底部导航新增「对讲」入口；上下分屏，上半屏旋转 180° 给对方阅读，下半屏自己使用；
+  - 双方独立语言下拉（默认：我=简体中文 / 对方=英语），选择相同语言自动交换，「交换语言」按钮，自动保存；
+  - 双方各自麦克风按钮：点击开始，原生 VAD 在停顿约 1.1 秒后自动结束（RMS 阈值 450，单句最长 20 秒），也可手动结束/取消；
+  - 复用 SenseVoice 识别（自动语种），识别后流式翻译成对方语言：说话人面板显示识别原文 + 小字译文，对方面板大字显示译文 + 小字原文；
+  - 自动 TTS 朗读译文（可开关），各面板可重读；每轮记录写入历史并标记「对讲」；清空/切换页面自动中断并复位；处理期间保持屏幕常亮。
+- 原生新增 Bridge：`startIntercomInput(side)`、`stopIntercomInput()`、`cancelIntercomInput()`；ASR 事件在 `mode=intercom` 时附带 `side`；普通语音通道保持不变。
+- 工程整理：加入 Gradle Wrapper（国内镜像）、`scripts/build-and-sign.{sh,ps1}`、`docs/`、`dist/` 预构建 APK、`keystore/debug.keystore`。
+
+## v1.4.0 (versionCode 5)
+- **加速后端开关（设置 → 加速后端）**：
+  - 新增 `EngineCapabilities`：检测 SoC 厂商/型号、GPU 家族、Vulkan、骁龙 NPU 能力，并通过 Bridge `getEngineCapabilities()` 上报；
+  - 打包 `libggml-vulkan.so`（Termux `llama-cpp-backend-vulkan 1.1.1-4`，26 MB，PT_LOAD `p_align=0x4000`）；`startServer` 支持 `optionsJson={backend}`：`vulkan` 时使用 `-ngl 99 --device Vulkan0`，设置 `GGML_BACKEND_PATH=nativeLibraryDir`，`-ngl 0` 仍为 CPU；
+  - 设置页新增「加速后端」卡：CPU 通用 / Vulkan GPU / 骁龙 NPU；不可用项禁用并显示原因；
+  - 自动回退：GPU 启动失败、或运行中引擎进程退出时上报 error，前端自动切回 CPU 并重启引擎（toast 提示原因）；运行期原生新增进程退出监控；
+  - 默认 `engineBackend="cpu"`（通用回退），用户可手动切换 Vulkan 试验。
+- **骁龙 NPU 分支代码骨架**：`SnapdragonNpuEngine`（`isRuntimePackaged/isReady/unavailableReason/start/stop/statusJson`）、`startServer` 的 `qnn` 错误分支、UI 禁用态与自动回退；接入文档 `docs/NPU_QNN.md`。未打包 GenieX/QAIRT 运行时与 NPU 模型，功能尚未可用。
+- jniLibs：20 个 `.so`；APK 体积相应增加约 26 MB。
+- 文档：新增 `docs/NPU_QNN.md`；README/ARCHITECTURE/NATIVE_LIBS 同步更新。
+
+## 后续计划
+- 骁龙 NPU 真机联调（GenieX/QAIRT、Hy-MT3 NPU 模型转换、质量与性能评估）。
+- 天玑 Vulkan GPU 性能/稳定性实测与默认策略（CPU 保持回退；必要时增加 `--no-mmap`/KV 量化等参数选项）。
+- 天玑 NPU（MediaTek NeuroPilot 白名单）后续评估。
+- 对讲增强（按住说话、连续对话）与更多离线 TTS 语种（视需求）。

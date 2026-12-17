@@ -1,0 +1,24 @@
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+*.log
+dist/*.idsig
+
+# Large downloaded resources (in folder/zip, not tracked by git)
+resources/models/
+resources/engine/**/*.tgz
+resources/engine/backup/
+
+# Build APK artifacts are stored in dist/ but large binaries are not tracked
+dist/*.apk
+dist/*.apk.idsig
+
+# Third-party native source / local build directories
+third_party/transcribe.cpp/
+build-parakeet/
+*.part

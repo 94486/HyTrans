@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">HyTrans 离线翻译</string>
+    <string name="variant_mode">hymt</string>
+    <string name="brand_name">HyTrans</string>
+    <string name="brand_sub">本地离线翻译 · Hy-MT3</string>
+    <string name="about_title">关于 HyTrans</string>
+</resources>

@@ -1,0 +1,114 @@
+# 最终方案与真机验收报告（定版）
+
+> 定版日期：2026-12-16
+> 结论：主应用 **HyTrans 1.8.3**、备选 **VoxTrans 1.2.3**；语音识别默认 **SenseVoice-Small**（中/英/日/韩/粤），新增可选 **Parakeet TDT 0.6B v3 Q4_K_M** 外语引擎（25 种欧洲语言，自动路由）；Qwen3-ASR 经实测后放弃。
+
+## 1. 定版产物
+
+| 应用 | 包名 | 版本 | 模型 | APK | SHA-256 |
+|---|---|---|---|---|---|
+| **HyTrans 离线翻译** | `com.hytrans.app` | 1.8.3 (versionCode 18) | Hy-MT3-1.8B Q4_K_M（+ 可选 Parakeet Q4 ASR） | `dist/HyTrans-1.8.3-debug.apk`（约 88 MB） | `36bfaeeb0e3ba1af909d8e452fb851b97be7422a635ccea7d0506f5a4bc055dd` |
+| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.2.3 (versionCode 8) | VoxNexus-MT-0.6B Q4_0（+ 可选 Parakeet Q4 ASR） | `dist/VoxTrans-1.2.3-debug.apk`（约 48 MB） | `dbaa504c64992ae8a6a9a968b7a92e8e60ddf708912fc0557c57bd95bc922f2c` |
+
+- 两个 APK 均已通过 `zipalign -c -P 16 4` 校验，并使用同一 `keystore/debug.keystore` 调试签名，可同时安装在同一台设备。
+- 两台验证机均已安装最终版本：`com.hytrans.app` 1.8.3、`com.hytrans.vox` 1.2.3，均同步 SenseVoice + Parakeet Q4 模型；`dist/` 两个最终 APK 与模型也已推送到两台设备的 `/sdcard/Download/`。
+- 验证设备：
+  - **骁龙**：Lenovo TB710FU（SM8650Q / 骁龙 8 Gen 3 / Adreno 750 / Hexagon v75 / Android 16）
+  - **天玑**：REDMI K80 Ultra（MT6991 / 天玑 9400+ / Android 17）
+
+## 2. 最优方案
+
+### 2.1 主应用 HyTrans 1.8.3（功能完整）
+- **翻译模型**：Hy-MT3-1.8B Q4_K_M（1286 MB），78 种目标语言、翻译风格、术语表、历史记录、文档翻译、对讲模式。
+- **加速策略（默认「最优模式」自动选择，可手动切换，失败自动回退 CPU）**：
+  - 骁龙 8 Gen 3：**Hexagon NPU**（llama.cpp 官方 b13368 Snapdragon 构建，`-ngl 99 --device HTP0`）。实测 prefill 1083.6 t/s、decode 36.3 t/s（CPU 为 115.8 / 28.3）；App 内端到端 35.7–36.5 tok/s。
+  - 天玑 9400+：**CPU KleidiAI armv9.2 变体**（llama.cpp b13368 + KleidiAI v1.32.0，7 个 CPU 变体运行时自动打分选择）。实测 prefill 78–97 t/s、decode 20–22 t/s；App 内端到端 21.2–22.4 tok/s。
+  - 线程固定 4、上下文 2048、生成参数（Temperature 0.7 / Top-p 0.6 / Top-k 20 / 重复惩罚 1.05 / 最大输出 2048）由 `EngineCapabilities.tuned` 自动下发，设置页只读展示。
+  - **已移除/否决**：Vulkan（天玑更慢、骁龙驱动失败）、Adreno OpenCL（输出乱码且更慢）、MediaTek NPU（无通用 GGUF 路径）、Legacy GenieX/QAIRT 骨架。
+- **语音识别**：默认 SenseVoice-Small int8（228 MB，中/英/日/韩/粤），sherpa-onnx 2.0.2，4 线程；新增可选 Parakeet TDT 0.6B v3 Q4_K_M（463 MB，25 种欧洲语言），按源语言自动路由（中/英/日/韩/粤用 SenseVoice，其他欧洲语言用 Parakeet）；两个引擎按需懒加载并保留已加载实例，避免混合语言对讲反复重载。
+- **可选模型**：`resources/models/Huihui-HY-MT1.5-1.8B-abliterated.Q4_K_M.gguf` 作为无限制版候选，可按需导入；默认仍推荐 Hy-MT3。
+
+### 2.2 备选应用 VoxTrans 1.2.3（轻量快速）
+- **翻译模型**：VoxNexus-MT-0.6B Q4_0（346 MB，T5Gemma2，33 语言）。
+- **引擎**：VoxNexus MT v0.1.3 官方 arm64 引擎，CPU 常驻 CLI worker 池（按语言对缓存，最多 4 个）。
+- **UI 差异**：品牌/包名/模型目录独立；隐藏术语表、翻译风格、加速后端、生成参数等不支持的 UI；语言限定 33 种（`zh-CN→zh-Hans`、`zh-TW→zh-Hant`、`tl→fil`）。
+- **限制**：不支持术语表/翻译风格，仅 33 种语言；许可为 VoxNexus MT Community License 1.0 + Gemma Terms（商业化需注册并署名，年营收 > 100 万美元需企业许可，详见 `resources/licenses/voxnexus-mt/`）。
+- 与 HyTrans 功能差异：没有 Hexagon NPU 加速，但 0.6B 模型在 CPU 上已经很快。
+
+## 3. 翻译速度实测：HyTrans vs VoxTrans
+
+测试口径：同一组文本通过 WebView 内 `translateText` 调用，含引擎请求/进程 IPC/超长句切分；模型已预热，不含首次加载。时间单位为毫秒。
+
+| 设备 / 文本 | HyTrans（Hy-MT3） | VoxTrans（VoxNexus） | VoxTrans 快 |
+|---|---:|---:|---:|
+| **骁龙 8 Gen 3**（HyTrans 用 Hexagon NPU） | | | |
+| 中→英 15 字 | 330 ms | 127 ms | 2.6× |
+| 中→英 22 字 | 496 ms | 124 ms | 4.0× |
+| 中→英 67 字 | 1057 ms | 316 ms | 3.3× |
+| 英→中 55 字符 | 298 ms | 111 ms | 2.7× |
+| 英→中 186 字符 | 738 ms | 259 ms | 2.9× |
+| **天玑 9400+**（HyTrans 用 KleidiAI CPU） | | | |
+| 中→英 15 字 | 529 ms | 126 ms | 4.2× |
+| 中→英 22 字 | 801 ms | 169 ms | 4.7× |
+| 中→英 67 字 | 2050 ms | 420 ms | 4.9× |
+| 英→中 55 字符 | 561 ms | 143 ms | 3.9× |
+| 英→中 186 字符 | 1450 ms | 400 ms | 3.6× |
+
+结论：
+- VoxTrans 端到端速度约为 HyTrans 的 **3 倍（骁龙）/ 4.3 倍（天玑）**，模型体积约为 HyTrans 的 27%。
+- 两者测试句译文语义均正确；HyTrans 语言/风格/术语表覆盖更完整，VoxTrans 适合作为纯翻译轻量备选。
+- 内部分码速度：HyTrans 约 36 tok/s（骁龙 NPU）/ 22 tok/s（天玑 CPU）；VoxNexus 约 180–195 tok/s（骁龙）/ 107–111 tok/s（天玑）。
+
+## 4. 语音识别实测与最终取舍
+
+### 4.1 最终结论：保留 SenseVoice-Small，放弃 Qwen3-ASR
+- Qwen3-ASR 0.6B 的两个方案均评估过：
+  - **llama.cpp**：官方 `ggml-org/Qwen3-ASR-0.6B-GGUF` 仅提供 Q8_0/BF16 主模型 + Q8 mmproj，无官方 Q4；第三方 Q4 使用自定义 `qwen3-asr` 架构，llama.cpp 不兼容；实测 Q4 为 Q8 二次量化（484 MB + 214 MB mmproj = 699 MB）。Q4 并不比 Q8 更快（瓶颈在音频编码器）。
+  - **sherpa-onnx**：官方 `sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25` 约 985 MB（`conv_frontend` 42 MB + `encoder.int8` 174 MB + `decoder.int8` 721 MB + tokenizer），体积比 llama.cpp Q4 大、比 Q8 略小；当前 App 的 sherpa JNI/Kotlin API 已含 Qwen3 配置，但真机验证成本与模型体积/内存开销不划算。
+- 真机速度对比（同一批 16 kHz 单声道音频，CPU 4 线程，热态）：
+
+| 设备 / 音频 | SenseVoice-Small | Qwen3-ASR Q8_0 | Qwen3-ASR Q4_K_M |
+|---|---:|---:|---:|
+| 骁龙：4 s 中文 | 0.09–0.10 s | 1.07 s | 0.97 s（冷启首请求 10.27 s） |
+| 骁龙：17 s 中文 | 0.35–0.38 s | 3.79 s | 3.59 s |
+| 骁龙：22 s 中文 | 0.51–0.69 s | 4.27 s | 4.59 s |
+| 天玑：4 s 中文 | 0.119 s | 2.29 s | 2.23 s |
+| 天玑：17 s 中文 | 0.42–0.45 s | 6.63 s | 7.34 s |
+| 天玑：22 s 中文 | 0.57–0.59 s | 8.26 s | 9.11 s |
+| 天玑：10.5 s 英文 | 0.24 s | — | 4.44 s |
+
+- **速度差**：SenseVoice 比 Qwen3-ASR 快约 **10–18 倍**；RTF 上 SenseVoice ≈ 0.02–0.03，Qwen3-ASR ≈ 0.20–0.57。
+- **准确度**：干净中英文样本两者均正确；Qwen3-ASR 的优势是 30 语言 + 22 中文方言、歌词/说唱，但需要接受 699–985 MB 模型、1.4–1.8 GB 运行时 RSS 与数秒级等待；对当前翻译 App 的核心场景（语音输入/对讲）收益不足，因此**放弃接入**。
+
+### 4.2 可选外语引擎：Parakeet TDT 0.6B v3 Q4_K_M（v1.7.0 新增）
+- 接入方式：transcribe.cpp v0.6.0 + Android NDK r29 静态编译 `libparakeet_jni.so`（约 3.2 MB，CPU 后端，无 Vulkan/CUDA/Metal/OpenMP），通过 JNI 直接接收 16kHz 单声道 float PCM，无临时 WAV/HTTP/子进程开销；模型为 485,425,504 字节 CC-BY-4.0。
+- 实测（骁龙 8 Gen 3，CPU 4 线程，JNI；测试音频来自模型仓库 test_wavs）：
+  - 模型加载：0.16–0.33 秒。
+  - 德语（2.75s 音频）：601ms/460ms（RTF ≈ 0.17–0.22），文本正确；
+  - 英语（3.85s）：628ms/612ms（RTF ≈ 0.16），文本正确；
+  - 西班牙语（5.33s）：875ms/850ms（RTF ≈ 0.16），出现 1 处多词（“hacer quién por tu país”）；
+  - 法语（4.97s）：824ms/816ms（RTF ≈ 0.16），文本正确。
+  - 进程 RSS 约 1.13 GB（含 WebView 与翻译引擎）；相比 SenseVoice 仍较慢（RTF 0.16–0.22 vs 0.02–0.03），但显著快于 Qwen3-ASR（RTF 0.20–0.57，且无法覆盖欧洲多语种）。
+- 路由与 UI：设置页「外语语音识别」可下载/导入 Parakeet 模型；引擎 chips 为自动 / SenseVoice / Parakeet（欧洲语言）；自动模式下中文/英语/日韩粤走 SenseVoice，其余 Parakeet 支持的欧洲语言走 Parakeet；Parakeet 不支持的语言自动回退 SenseVoice。
+- 天玑 9400+ 实测（初版 CPU 4 线程，JNI）：加载 0.26–0.67s；德语 948/639ms、英语 824/807ms、西语 1117/1098ms、法语 1045/1031ms（热态 RTF ≈ 0.21–0.23），输出与骁龙一致（含西语同 1 处多词）；进程 RSS 约 1.15 GB。
+- **v1.8.0 优化后实测**：重新用 ARMv8.2 `dotprod+i8mm+fp16` 编译（ARMv8-A 基线库保留兜底），并按平台动态选线程（骁龙 4 / 天玑 6；实测骁龙 6/8 线程更慢，天玑 6 线程比 4 线程快约 20–30%）。
+  - 骁龙 4 线程热态：德 448ms、英 476ms、西 754ms、法约 0.62–0.75s（RTF ≈ 0.12–0.17），比初版快约 15–25%。
+  - 天玑 6 线程热态：德 430ms、英 513ms、西 769ms、法 645ms（RTF ≈ 0.13–0.16），比初版快约 30–40%。
+- **长语音体验（v1.8.0 起，v1.8.1 扩展到双引擎）**：SenseVoice-Small 与 Parakeet 均在录音期间按 5s+0.6s 静音或最长 10s 硬切分段，后台 worker 边录边识别并通过 `asrPartial` 实时在语音浮层/对讲面板显示已转写内容；停止后只补算尾段并合并（按 CJK/拉丁字符智能拼接空格）。RTF 总量不变但显著降低停止后的等待；SenseVoice 短句仍保持单次整句识别。
+- 天玑两台 App 均已同步模型并验证 UI 路由：HyTrans 与 VoxTrans 的 SenseVoice/Parakeet 状态均为「已就绪」，自动路由 zh/en/ja → SenseVoice、fr/de → Parakeet。
+
+## 5. 部署与模型目录注意事项
+
+- **模型不随 APK 打包**，需放在 App 外部私有目录 `Android/data/<包名>/files/models/` 或通过 App 设置页「导入 GGUF」。
+  - HyTrans：`/sdcard/Android/data/com.hytrans.app/files/models/`
+  - VoxTrans：`/sdcard/Android/data/com.hytrans.vox/files/models/`
+- **Android 15/16 FUSE 注意**：首次安装 App 后应先启动一次，让 App 自己创建 `files/models` 目录；若先用 adb shell 手动 `mkdir` 创建同名目录，部分设备上 App 可能列举不到其中文件（重启/重建目录后恢复）。推荐直接通过 App 导入，或先启动 App 再用 `adb push` 推入 App 创建的目录。
+- SenseVoice 模型路径：`/sdcard/Android/data/<包名>/files/asr/{model.int8.onnx,tokens.txt}`；HyTrans 与 VoxTrans 各自独立目录，需分别导入。
+- Parakeet 模型路径：`/sdcard/Android/data/<包名>/files/parakeet/parakeet-tdt-0.6b-v3-Q4_K_M.gguf`；也可在设置页点击「下载外语模型」（hf-mirror）或「导入 GGUF」。
+- 当前 APK 使用 debug 签名，仅用于内部安装测试；对外发布需另建 release keystore。
+
+## 6. 已知限制
+- VoxTrans：33 种语言、无术语表/风格、VoxNexus 许可有商业使用与再分发限制；不含 Hexagon NPU 后端。
+- HyTrans：天玑平台无可用开放 NPU/GPU 加速路径，使用 KleidiAI CPU；骁龙 8 Elite/8 Elite Gen 5 的 HTP v79/v81 库已打包但未在对应真机验收。
+- 系统 TTS 依赖设备自带引擎，当前测试机以中/英为主，其他语种可能回退默认语音。
+- 文档翻译与长文本在低内存设备上并发加载大模型时可能触发系统回收（建议一次只加载一个翻译引擎）。

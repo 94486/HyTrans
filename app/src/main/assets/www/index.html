@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
+  <title>HyTrans 离线翻译</title>
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">
+        <svg viewBox="0 0 48 48" width="28" height="28" aria-hidden="true">
+          <path fill="#ffffff" d="M9 9h20a5 5 0 0 1 5 5v9a5 5 0 0 1-5 5H18l-7 6v-6h-2a5 5 0 0 1-5-5v-9a5 5 0 0 1 5-5z"/>
+          <path fill="#0F766E" d="M14 15h11v3.2H14zM14 20.5h8V24h-8z"/>
+          <path fill="#99F6E4" d="M25 20h12a5 5 0 0 1 5 5v7a5 5 0 0 1-5 5h-2.5v5.5L28 37h-3a5 5 0 0 1-5-5v-2h1.5a5 5 0 0 0 3.5-1.5z"/>
+          <path fill="#134E4A" d="M27 25.5h10v2.6H27zM27 30h7v2.6h-7z"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1 id="brandTitle">HyTrans</h1>
+        <p id="brandSub">本地离线翻译 · Hy-MT3</p>
+      </div>
+    </div>
+    <button id="enginePill" class="engine-pill" data-state="stopped" type="button" title="查看引擎状态">
+      <span class="dot"></span>
+      <span id="enginePillText">检测引擎</span>
+    </button>
+  </header>
+
+  <main id="main">
+    <!-- ================= 翻译 ================= -->
+    <section id="tab-translate" class="tab active">
+      <div class="lang-card card">
+        <div class="lang-col">
+          <label for="sourceLang">源语言</label>
+          <select id="sourceLang"></select>
+        </div>
+        <button id="btnSwap" class="swap-btn" type="button" title="互换语言">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h11l-3-3M17 17H6l3 3"/></svg>
+        </button>
+        <div class="lang-col">
+          <label for="targetLang">目标语言</label>
+          <select id="targetLang"></select>
+        </div>
+      </div>
+
+      <div class="card input-card">
+        <div class="card-head">
+          <span class="card-title">原文</span>
+          <span id="charCount" class="muted small">0 字</span>
+        </div>
+        <textarea id="inputText" rows="5" placeholder="输入或粘贴要翻译的文字…"></textarea>
+        <div class="input-actions">
+          <button id="btnVoice" class="chip-btn primary-chip" type="button">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8" stroke-linecap="round"/></svg>
+            语音输入
+          </button>
+          <button id="btnPickText" class="chip-btn" type="button">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 16V4m0 0L8 8m4-4 4 4M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            导入 txt / docx
+          </button>
+          <button id="btnClearInput" class="chip-btn" type="button">清空</button>
+        </div>
+      </div>
+
+      <div class="options-block">
+        <div class="options-label">翻译风格</div>
+        <div class="chips" id="styleChips">
+          <button class="chip active" data-style="general" type="button">通用</button>
+          <button class="chip" data-style="legal" type="button">法律</button>
+          <button class="chip" data-style="business" type="button">商务</button>
+          <button class="chip" data-style="casual" type="button">口语</button>
+          <button class="chip" data-style="academic" type="button">学术</button>
+          <button class="chip" data-style="custom" type="button">自定义</button>
+        </div>
+        <input id="customStyle" class="custom-style" type="text" placeholder="输入自定义风格，例如：武侠小说风格、简洁新闻标题" hidden />
+      </div>
+
+      <div class="action-row">
+        <button id="btnTranslate" class="primary-btn" type="button">
+          <span>开始翻译</span>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14m0 0-6-6m6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button id="btnStop" class="danger-btn" type="button" hidden>停止生成</button>
+      </div>
+
+      <div class="card output-card" id="outputCard" hidden>
+        <div class="card-head">
+          <span class="card-title">译文</span>
+          <span id="outputMeta" class="muted small"></span>
+        </div>
+        <div id="outputText" class="output-text"></div>
+        <div class="output-actions">
+          <button class="icon-btn" data-out="copy" type="button">复制</button>
+          <button class="icon-btn" data-out="share" type="button">分享</button>
+          <button class="icon-btn" data-out="speak" type="button">朗读</button>
+          <button class="icon-btn" data-out="stopSpeak" type="button">停读</button>
+        </div>
+      </div>
+
+      <div id="glossaryHint" class="hint-line" hidden></div>
+    </section>
+
+    <!-- ================= 对讲 ================= -->
+    <section id="tab-intercom" class="tab">
+      <div class="ic-wrap">
+        <div class="ic-panel ic-top" id="icPanelB">
+          <div class="ic-head">
+            <span class="ic-who"><span class="ic-dot"></span>对方</span>
+            <select id="icLangB" class="ic-lang" aria-label="对方语言"></select>
+            <button id="icReplayB" class="ic-replay" type="button" title="重读" aria-label="重读" hidden>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
+          <div class="ic-text" id="icTextB"><span class="ic-placeholder">点击麦克风说话</span></div>
+          <div class="ic-src" id="icSrcB" hidden></div>
+          <div class="ic-foot">
+            <span class="ic-status" id="icStatusB">待机</span>
+            <button class="ic-mic" id="icMicB" type="button" aria-label="对方说话">
+              <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="ic-mid">
+          <button class="ic-tool" id="icSwap" type="button">⇅ 交换语言</button>
+          <label class="ic-tool ic-toggle"><input type="checkbox" id="icAutoSpeak" checked /><span>自动朗读</span></label>
+          <button class="ic-tool" id="icClear" type="button">清空</button>
+        </div>
+
+        <div class="ic-panel ic-bottom" id="icPanelA">
+          <div class="ic-head">
+            <span class="ic-who"><span class="ic-dot"></span>我</span>
+            <select id="icLangA" class="ic-lang" aria-label="我语言"></select>
+            <button id="icReplayA" class="ic-replay" type="button" title="重读" aria-label="重读" hidden>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
+          <div class="ic-text" id="icTextA"><span class="ic-placeholder">点击麦克风说话</span></div>
+          <div class="ic-src" id="icSrcA" hidden></div>
+          <div class="ic-foot">
+            <span class="ic-status" id="icStatusA">待机</span>
+            <button class="ic-mic" id="icMicA" type="button" aria-label="我说话">
+              <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 语音输入浮层 ================= -->
+    <div id="voiceMask" class="voice-mask" hidden>
+      <div class="voice-sheet">
+        <div class="voice-head">
+          <span class="card-title">语音识别翻译</span>
+          <button id="btnVoiceClose" class="text-btn" type="button">关闭</button>
+        </div>
+        <div class="voice-engine" id="voiceEngineLabel">SenseVoice-Small</div>
+        <button id="micBtn" class="mic-btn" type="button" aria-label="开始或停止录音">
+          <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8" stroke-linecap="round"/></svg>
+        </button>
+        <div id="voiceStatus" class="voice-status">正在准备麦克风…</div>
+        <div id="voicePartial" class="voice-partial" hidden></div>
+        <div id="voiceError" class="voice-error" hidden></div>
+      </div>
+    </div>
+
+    <!-- ================= 文档 ================= -->
+    <section id="tab-doc" class="tab">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">文档翻译</span>
+          <span class="muted small">txt / md / docx</span>
+        </div>
+        <div class="doc-pick-row">
+          <button id="btnDocPick" class="primary-btn slim" type="button">选择文档</button>
+          <span id="docFileName" class="file-name">尚未选择</span>
+        </div>
+        <div id="docInfo" class="doc-info" hidden>
+          <div class="doc-meta">
+            <span id="docCharCount"></span>
+            <span id="docChunkCount"></span>
+          </div>
+          <div id="docProgressWrap" class="progress-wrap" hidden>
+            <div class="progress-bar"><div id="docProgress" class="progress-fill"></div></div>
+            <span id="docProgressText"></span>
+          </div>
+          <div class="action-row tight">
+            <button id="btnDocTranslate" class="primary-btn slim" type="button">开始翻译文档</button>
+            <button id="btnDocStop" class="danger-btn slim" type="button" hidden>停止</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" id="docResultCard" hidden>
+        <div class="card-head">
+          <span class="card-title">译文</span>
+          <button id="btnDocClear" class="text-btn" type="button">清空</button>
+        </div>
+        <div id="docOutput" class="output-text doc-output"></div>
+        <div class="output-actions">
+          <button class="icon-btn" id="btnDocCopy" type="button">复制</button>
+          <button class="icon-btn" id="btnDocExport" type="button">导出 txt</button>
+          <button class="icon-btn" id="btnDocShare" type="button">分享</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 术语表 ================= -->
+    <section id="tab-glossary" class="tab">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">术语表</span>
+          <span id="glossaryCount" class="muted small">0 条</span>
+        </div>
+        <div class="glossary-form">
+          <input id="termSrc" type="text" placeholder="原文术语" autocomplete="off" />
+          <span class="arrow">→</span>
+          <input id="termDst" type="text" placeholder="目标译法" autocomplete="off" />
+          <button id="btnAddTerm" class="primary-btn slim" type="button">添加</button>
+        </div>
+      </div>
+      <div id="glossaryList" class="list-stack"></div>
+      <div id="glossaryEmpty" class="empty-state">
+        <div class="empty-ico">📚</div>
+        <p>还没有术语，添加一条试试</p>
+      </div>
+    </section>
+
+    <!-- ================= 历史 ================= -->
+    <section id="tab-history" class="tab">
+      <div class="search-row">
+        <input id="historySearch" type="search" placeholder="搜索历史译文…" />
+        <button id="btnClearHistory" class="text-btn danger" type="button">清空</button>
+      </div>
+      <div id="historyList" class="list-stack"></div>
+      <div id="historyEmpty" class="empty-state">
+        <div class="empty-ico">🕘</div>
+        <p>还没有翻译记录</p>
+      </div>
+    </section>
+
+    <!-- ================= 设置 ================= -->
+    <section id="tab-settings" class="tab">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">模型</span>
+          <button id="btnImportModel" class="text-btn" type="button">＋ 导入 GGUF</button>
+        </div>
+        <div id="modelList" class="model-list"></div>
+        <div id="modelEmpty" class="empty-inline">尚未导入模型</div>
+        <div id="importProgress" class="progress-wrap" hidden>
+          <div class="progress-bar"><div id="importProgressBar" class="progress-fill"></div></div>
+          <span id="importProgressText"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">语音识别</span>
+          <span id="asrRouteBadge" class="badge" data-state="stopped">自动</span>
+        </div>
+        <div class="chips" id="asrEngineChips">
+          <button class="chip" data-asr-engine="auto" type="button">自动</button>
+          <button class="chip" data-asr-engine="sensevoice" type="button">SenseVoice</button>
+          <button class="chip" data-asr-engine="parakeet" type="button">Parakeet 欧洲</button>
+        </div>
+        <div class="engine-detail" id="asrEngineDetail">自动：中/英/日韩粤 SenseVoice，其他欧洲语言 Parakeet</div>
+        <div class="asr-models">
+          <div class="asr-model-row" id="asrModelSense">
+            <div class="asr-model-info">
+              <div class="asr-model-title">SenseVoice-Small <span id="asrBadge" class="badge" data-state="stopped">未就绪</span></div>
+              <div class="asr-model-meta" id="asrDetail">int8 · 约 229 MB · 中/英/日/韩/粤</div>
+            </div>
+            <div class="asr-model-actions">
+              <button id="btnAsrDownload" class="icon-btn" type="button">下载</button>
+              <button id="btnAsrImport" class="icon-btn" type="button">导入</button>
+            </div>
+          </div>
+          <div class="asr-model-row" id="asrModelParakeet">
+            <div class="asr-model-info">
+              <div class="asr-model-title">Parakeet TDT 0.6B v3 <span id="parakeetBadge" class="badge" data-state="stopped">未就绪</span></div>
+              <div class="asr-model-meta" id="parakeetDetail">Q4_K_M · 约 463 MB · 25 种欧洲语言</div>
+            </div>
+            <div class="asr-model-actions">
+              <button id="btnParakeetDownload" class="icon-btn" type="button">下载</button>
+              <button id="btnParakeetImport" class="icon-btn" type="button">导入</button>
+            </div>
+          </div>
+        </div>
+        <div id="asrProgressWrap" class="progress-wrap" hidden>
+          <div class="progress-bar"><div id="asrProgressBar" class="progress-fill"></div></div>
+          <span id="asrProgressText"></span>
+        </div>
+        <div id="parakeetProgressWrap" class="progress-wrap" hidden>
+          <div class="progress-bar"><div id="parakeetProgressBar" class="progress-fill"></div></div>
+          <span id="parakeetProgressText"></span>
+        </div>
+        <div id="asrPerf" class="engine-detail perf-line" hidden></div>
+        <label class="switch-row">
+          <input type="checkbox" id="setAutoTranslateVoice" checked />
+          <span>识别完成后自动翻译</span>
+        </label>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">推理引擎</span>
+          <span id="engineBadge" class="badge" data-state="stopped">未启动</span>
+        </div>
+        <div class="engine-detail" id="engineDetail">等待检测…</div>
+        <div class="engine-detail" id="engineTuning"></div>
+        <div class="engine-detail perf-line" id="enginePerf" hidden></div>
+        <div class="action-row tight">
+          <button id="btnEngineStart" class="primary-btn slim" type="button">加载模型</button>
+          <button id="btnEngineStop" class="secondary-btn slim" type="button">卸载</button>
+        </div>
+      </div>
+
+      <div class="card" id="accelCard">
+        <div class="card-head">
+          <span class="card-title">加速后端</span>
+          <span id="accelBadge" class="badge" data-state="stopped">最优模式</span>
+        </div>
+        <div id="accelDetail" class="engine-detail">正在检测…</div>
+        <div class="chips accel-chips" id="backendChips">
+          <button class="chip" data-backend="auto" type="button">最优模式</button>
+          <button class="chip" data-backend="cpu" type="button">CPU 通用</button>
+          <button class="chip" data-backend="hexagon" type="button">Hexagon NPU</button>
+        </div>
+      </div>
+
+
+      <div class="card" id="genCard">
+        <div class="card-head"><span class="card-title">生成参数</span></div>
+        <div id="genParams" class="engine-detail"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><span class="card-title">外观</span></div>
+        <div class="chips" id="themeChips">
+          <button class="chip" data-theme="auto" type="button">跟随系统</button>
+          <button class="chip" data-theme="light" type="button">浅色</button>
+          <button class="chip" data-theme="dark" type="button">深色</button>
+        </div>
+      </div>
+
+      <div class="card about-card">
+        <div class="card-head"><span class="card-title" id="aboutTitle">关于 HyTrans</span><span id="aboutVersion" class="muted small">v1.8.3</span></div>
+        <div id="aboutMem" class="engine-detail perf-line" hidden></div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav" id="bottomNav">
+    <button class="nav-item active" data-tab="translate" type="button">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h9M8.5 3v2M6 5c.6 2.7 2.3 5 4.5 6.5M11 5c-.6 3.2-2.8 6.3-6.5 8.5M13 20l4.2-10h1.6L23 20M14.6 16.8h6.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>翻译</span>
+    </button>
+    <button class="nav-item" data-tab="intercom" type="button">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h11v8H8l-3 2.5V13H4zM14 9h6v7h-2v2.5L15.5 16H14" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>对讲</span>
+    </button>
+    <button class="nav-item" data-tab="doc" type="button">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5M9 13h7M9 17h5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>文档</span>
+    </button>
+    <button class="nav-item" data-tab="glossary" type="button">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3V4zM5 17a3 3 0 0 1 3-3h11M9 8h6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>术语</span>
+    </button>
+    <button class="nav-item" data-tab="history" type="button">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12a8 8 0 1 0 2.3-5.6L4 8.7M4 4v4.7h4.7M12 8v4.3l2.7 1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>历史</span>
+    </button>
+    <button class="nav-item" data-tab="settings" type="button">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.9 2.9l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.9-2.9l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.9-2.9l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.9 2.9l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.4 1z" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>设置</span>
+    </button>
+  </nav>
+</div>
+
+<div id="toast" class="toast"></div>
+<div id="lightbox" class="lightbox" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
