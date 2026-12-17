@@ -203,12 +203,17 @@ public class AsrController {
         String qnnErr = null;
         if (!parakeetQnnFailed && modelStore.parakeetQnnSupported() && modelStore.parakeetQnnReady()) {
             boolean firstRun = !modelStore.parakeetQnnContextReady();
-            try { modelStore.requestStopHyTransEngine(); } catch (Throwable ignored) {}
+            boolean peer = false;
+            try { peer = modelStore.requestStopHyTransEngine(); } catch (Throwable ignored) {}
             listener.onNotice(firstRun
-                    ? "首次加载 Parakeet QNN：正在生成 NPU 缓存，约需 30 秒；已请求停止 HyTrans Hexagon 翻译…"
+                    ? (peer
+                        ? "首次加载 Parakeet QNN：正在生成 NPU 缓存，约需 30 秒；已请求停止 HyTrans Hexagon 翻译…"
+                        : "首次加载 Parakeet QNN：正在生成 NPU 缓存，约需 30 秒…")
                     : "正在加载 Parakeet QNN…");
-            try { Thread.sleep(350); } catch (InterruptedException ignoredThread) {
-                Thread.currentThread().interrupt();
+            if (peer) {
+                try { Thread.sleep(350); } catch (InterruptedException ignoredThread) {
+                    Thread.currentThread().interrupt();
+                }
             }
             String err = ParakeetQnnEngine.INSTANCE.init(
                     modelStore.parakeetQnnDir().getAbsolutePath(), modelStore.nativeLibDir(), false);

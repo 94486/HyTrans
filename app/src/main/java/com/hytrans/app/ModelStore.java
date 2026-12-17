@@ -111,23 +111,40 @@ public class ModelStore {
         return "voxnexus".equals(activity.getString(R.string.variant_mode)) && BUNDLED_VOX_MODEL_NAME.equals(name);
     }
 
-    /** 通知同一设备上的 HyTrans 停止引擎，避免 VoxTrans QNN 与 Hexagon 翻译同时占用 HTP。 */
-    public void requestStopHyTransEngine() {
+    public boolean isPackageInstalled(String pkg) {
+        try {
+            activity.getPackageManager().getPackageInfo(pkg, 0);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** 通知同一设备上的 HyTrans 停止引擎，避免 VoxTrans QNN 与 Hexagon 翻译同时占用 HTP；仅对端已安装时发送。 */
+    public boolean requestStopHyTransEngine() {
+        if (!"voxnexus".equals(activity.getString(R.string.variant_mode))) return false;
+        if (!isPackageInstalled("com.hytrans.app")) return false;
         try {
             android.content.Intent i = new android.content.Intent("com.hytrans.app.action.STOP_ENGINE");
             i.setPackage("com.hytrans.app");
             activity.sendBroadcast(i);
+            return true;
         } catch (Throwable ignored) {
+            return false;
         }
     }
 
-    /** 通知同一设备上的 VoxTrans 释放 Parakeet QNN，避免 Hexagon 翻译与其同时占用 HTP。 */
-    public void requestReleaseVoxQnn() {
+    /** 通知同一设备上的 VoxTrans 释放 Parakeet QNN；仅对端已安装时发送。 */
+    public boolean requestReleaseVoxQnn() {
+        if (!"hymt".equals(activity.getString(R.string.variant_mode))) return false;
+        if (!isPackageInstalled("com.hytrans.vox")) return false;
         try {
             android.content.Intent i = new android.content.Intent("com.hytrans.vox.action.RELEASE_QNN");
             i.setPackage("com.hytrans.vox");
             activity.sendBroadcast(i);
+            return true;
         } catch (Throwable ignored) {
+            return false;
         }
     }
 

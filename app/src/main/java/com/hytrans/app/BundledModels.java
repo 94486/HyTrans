@@ -62,11 +62,30 @@ public final class BundledModels {
             specs.add(new Spec(ASSET_VOX_MODEL, new File(store.externalModelsDir(), ModelStore.BUNDLED_VOX_MODEL_NAME), 100_000_000L, 3));
         }
         AssetManager am = activity.getAssets();
+        List<Spec> pending = new ArrayList<>();
+        long needed = 0;
         for (Spec spec : specs) {
             try {
                 if (!assetExists(am, spec.asset)) continue;
                 if (spec.kind == 3) result.modelName = spec.dst.getName();
                 if (spec.dst.isFile() && spec.dst.length() >= spec.minSize) continue;
+                pending.add(spec);
+                needed += assetLength(am, spec.asset);
+            } catch (Throwable e) {
+                String msg = e.getMessage() == null ? e.toString() : e.getMessage();
+                if (result.error.isEmpty()) result.error = spec.dst.getName() + "：" + msg;
+            }
+        }
+        if (!pending.isEmpty()) {
+            long usable = activity.getFilesDir().getUsableSpace();
+            if (usable > 0 && usable < needed + 32_000_000L) {
+                result.error = "内部存储空间不足：释放内置模型约需 " + (needed / 1_000_000L)
+                        + " MB，当前可用 " + (usable / 1_000_000L) + " MB";
+                return result;
+            }
+        }
+        for (Spec spec : pending) {
+            try {
                 if (!copyAsset(am, spec.asset, spec.dst)) continue;
                 if (spec.kind == 1) result.asrChanged = true;
                 else if (spec.kind == 2) result.ocrChanged = true;
@@ -78,6 +97,21 @@ public final class BundledModels {
         }
         result.changed = result.asrChanged || result.ocrChanged || result.modelChanged;
         return result;
+    }
+
+    private static long assetLength(AssetManager am, String asset) {
+        try (android.content.res.AssetFileDescriptor afd = am.openFd(asset)) {
+            if (afd.getLength() > 0) return afd.getLength();
+        } catch (Throwable ignored) {
+        }
+        long total = 0;
+        try (InputStream in = am.open(asset)) {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) total += n;
+        } catch (Throwable ignored) {
+        }
+        return total;
     }
 
     private static boolean assetExists(AssetManager am, String asset) {

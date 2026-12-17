@@ -141,6 +141,7 @@ let toastTimer = null;
 let pollTimer = null;
 let asrStatus = { ready: false, loaded: false, state: 'idle', recording: false };
 let parakeetStatus = { ready: false, cpuReady: false, loaded: false, size: 0, qnnSupported: false, qnnReady: false, qnnSize: 0, qnnContextReady: false, qnnReason: '', qnnLoaded: false, backend: '' };
+let bundledSyncError = '';
 let lastAsrPerf = null;
 let lastTranslatePerf = null;
 let engineLoadStartAt = 0;
@@ -735,7 +736,8 @@ function renderModels() {
     list.innerHTML = '';
     if (empty) {
       empty.hidden = false;
-      empty.textContent = isVoxVariant()
+      if (bundledSyncError) empty.textContent = '内置模型释放失败：' + bundledSyncError + '（可清理存储后重试或手动导入）';
+      else empty.textContent = isVoxVariant()
         ? '内置 VoxNexus 模型准备中…（也可手动导入 GGUF）'
         : '尚未导入翻译模型（请点击右上角导入 Hy-MT3 GGUF）';
     }
@@ -1727,6 +1729,7 @@ window.onNativeEvent = function (e) {
       break;
     }
     case 'bundledModelsReady': {
+      bundledSyncError = e.error || '';
       if (Array.isArray(e.models)) {
         models = e.models;
         if (deviceInfo) deviceInfo.models = models;

@@ -376,6 +376,7 @@ public class MainActivity extends Activity {
             o.put("ocrChanged", r.ocrChanged);
             o.put("modelChanged", r.modelChanged);
             o.put("modelName", r.modelName == null ? "" : r.modelName);
+            o.put("error", r.error == null ? "" : r.error);
             o.put("models", modelStore.collectModels());
             o.put("asr", asrJson());
             o.put("ocr", ocrJson());
@@ -2137,6 +2138,8 @@ public class MainActivity extends Activity {
                         .append(" ocrSize=").append(oc.optLong("size")).append(nl);
             } catch (Exception ignored) {
             }
+            sb.append("bundledSynced=").append(bundledSynced)
+                    .append(" bundledError=").append(bundledResult == null || bundledResult.error == null ? "" : bundledResult.error).append(nl);
             sb.append("--- llama-server.log ---").append(nl).append(tailLogText(serverLog, 1800)).append(nl);
             sb.append("--- voxnexus.log ---").append(nl).append(tailLogText(new File(getFilesDir(), "voxnexus.log"), 1200)).append(nl);
             sb.append("--- crash.log ---").append(nl).append(AppLogger.tail(new File(getFilesDir(), "crash.log"), 1200)).append(nl);
@@ -2538,9 +2541,12 @@ public class MainActivity extends Activity {
                 Process p = null;
                 try {
                     if (useHexagon) {
-                        modelStore.requestReleaseVoxQnn();
-                        try { Thread.sleep(350); } catch (InterruptedException ie) {
-                            Thread.currentThread().interrupt();
+                        boolean peer = false;
+                        try { peer = modelStore.requestReleaseVoxQnn(); } catch (Throwable ignored) {}
+                        if (peer) {
+                            try { Thread.sleep(350); } catch (InterruptedException ie) {
+                                Thread.currentThread().interrupt();
+                            }
                         }
                     }
                     if (gen != serverGen.get()) return;
