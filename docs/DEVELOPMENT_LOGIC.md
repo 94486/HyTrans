@@ -172,7 +172,7 @@ MainActivity（Java，按 variant_mode 区分 hymt / voxnexus）
 
 ## 9. 当前限制与下一阶段待办
 
-- **天玑真机未连接**：本轮未复测天玑上的新 APK / 模型包导入（QNN 文件应被 manifest 设备约束跳过）；代码保持设备无关的 CPU 路径。
+- ~~天玑真机复测~~ **已完成**：天玑 REDMI K80 Ultra（MT6991 / Android 17）导入 VoxTrans-FullPack 成功、QNN 4 文件自动跳过（`skipped=4`）、QNN 行隐藏、CPU 翻译 0.75s；导入 HyTrans-FullPack 成功、Hexagon 不可用走 KleidiAI CPU 翻译 0.53s / 27.4 tok/s。
 - **真实首次安装**：模型包导入在骁龙验证机完成；尚未在备用机做 `pm clear` 全新安装 + 导入与异常中断压测。
 - **真实语音触发 QNN 端到端**：跨 App 广播已验证可停止 HyTrans、释放接口可调用；尚未通过真实语音在 VoxTrans 触发 QNN 加载做完整并发回归。
 - **QNN 运行期内存峰值**：目前记录模型/context 体积与系统可用内存，未测 QNN 引擎加载后的进程 RSS 峰值。

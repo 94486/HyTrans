@@ -50,6 +50,8 @@
 | T21 | 模型包导入 VoxTrans-FullPack（骁龙） | VoxTrans 1.4.5 | 系统文档选择器选中 `/sdcard/Download/HyTrans-Packs/VoxTrans-FullPack-1.0.0.zip`：`modelPackImported`、`skipped=0`；VoxNexus/Parakeet CPU SHA-256 一致；QNN 4 文件写入内部 `files/parakeet_qnn/`；模型/ASR/OCR 就绪、翻译 0.52–0.86s | 已测（本次） |
 | T22 | 模型包导入 HyTrans-FullPack（骁龙） | HyTrans 1.9.9 | 选中 `HyTrans-FullPack-1.0.0.zip`：`modelPackImported`、`skipped=0`；Hy-MT3/Parakeet CPU SHA-256 一致；模型/ASR/OCR 就绪；Hexagon 翻译 0.29s / 37.9 tok/s | 已测（本次） |
 | T23 | 轻量 APK 校验与模型包格式校验 | 两版本 | APK 不含 `assets/bundled/`（HyTrans 94,416,954 B / VoxTrans 141,307,435 B）；`resources/packs/index.json` 仅含两个 FullPack；zip `sha256sum -c` 与 `unzip -t` 通过 | 已测（本次） |
+| T24 | 天玑 VoxTrans-FullPack 导入与 QNN 跳过 | 天玑 1.4.5 | 通过文件选择器确认导入 VoxTrans-FullPack：`modelPackImported`、`skipped=4`；内部 `files/parakeet_qnn/` 为空；`qnnSupported=false`、`qnnReason=非骁龙设备，使用 CPU 兜底`、QNN 行 hidden；模型/ASR/OCR 就绪，CPU 翻译 0.75s；`vox ui\|translate` 通过 | 已测（本次天玑） |
+| T25 | 天玑 HyTrans-FullPack 导入与 CPU 翻译 | 天玑 1.9.9 | 导入 HyTrans-FullPack：`modelPackImported`、`skipped=0`；模型/ASR/OCR 就绪；Hexagon 不可用（`caps.hexagon.available=false`）回退 KleidiAI CPU，翻译 0.53s / 27.4 tok/s；`hymt ui\|translate` 通过 | 已测（本次天玑） |
 
 补充说明：
 - QNN 存储与包体：模型 595 MiB（约 596 MB）+ 首次 context 约 617 MB（encoder.bin 约 588 MB + decoder.bin 23 MB + joiner.bin 6.2 MB）≈ 1.2 GB 内部存储；v1.9.9 / 1.4.5 轻量 APK 约 90 / 135 MiB（不含模型），模型经 FullPack 导入（HyTrans 2.11 GB / VoxTrans 1.74 GB）。
@@ -62,7 +64,7 @@
 | ID | 场景/配置 | 预期行为 | 实测/代码结果 | 状态 | 规避/后续 |
 |---|---|---|---|---|---|
 | F01 | HyTrans 查看 QNN 入口 | 不显示 QNN（仅 VoxTrans 支持） | `qnnSupported=false`、`qnnReason="仅 VoxTrans 支持 QNN 加速"`、QNN 行 `hidden=true`；CPU Parakeet 正常 | 已测（本次 1.9.5） | 结构上避免 HyTrans 使用 QNN |
-| F02 | 天玑 / 非 HTP v75 设备使用 QNN | 隐藏 QNN 行，明确走 CPU；不崩溃 | 代码按 `variant_mode=voxnexus + Qualcomm + SM8650/SM8635/SM7675 + 5 个 QNN 库` 判定；天玑只会显示 CPU Parakeet | **待天玑真机复测**（本次未连接） | 复测时检查 `qnnSupported=false` 与 Parakeet CPU 路由 |
+| F02 | 天玑 / 非 HTP v75 设备使用 QNN | 隐藏 QNN 行，明确走 CPU；不崩溃 | 天玑真机实测：`qnnSupported=false`、`qnnReason="非骁龙设备，使用 CPU 兜底"`、QNN 行 hidden；导入 VoxTrans-FullPack 时 QNN 4 文件 `skipped=4` 且内部 `files/parakeet_qnn/` 为空；CPU Parakeet/SenseVoice/OCR/翻译正常 | **已测（天玑 REDMI K80 Ultra / MT6991 / Android 17）** | 后续可复测其他非骁龙平台 |
 | F03 | VoxTrans QNN 模型缺文件（如删除 tokens.txt） | `qnnReady=false`，`ready=true`（CPU 兜底），UI 未就绪并提示导入 4 文件 | 实测 `qnnReady=false`、`cpuReady=true`、`qnnBadge=未就绪`、`engDetail` 显示 CPU 可导入 QNN | 已测（本次） | 校验四文件齐全才启用 QNN |
 | F04 | QNN 已就绪但 CPU 兜底模型缺失 | 明确警告“无兜底”，不能宣称 CPU 兜底 | **修复前旧 UI 仍显示“CPU 兜底”且 QNN 徽章仅“已就绪”**；1.4.1 修复后：`qnnBadge=已就绪·无兜底`、`qnnDetail=...未装 CPU 兜底模型 · 勿与 HyTrans Hexagon 同用`、`engDetail=Parakeet（骁龙 QNN NPU，未装 CPU 兜底模型）` | 已测（本次修复前后对比） | 建议用户同时保留 Parakeet CPU GGUF；不强制阻止单独用 QNN |
 | F05 | QNN 导入时用户取消文件选择 | 状态不变，提示已取消，进度区隐藏 | 实测事件 `parakeetError {"error":"已取消选择"}`；模型状态保持不变；`parakeetProgressWrap.hidden=true` | 已测（本次） | 现有 `onActivityResult` 分支已覆盖 |
@@ -121,7 +123,7 @@
 | P0 | 内置模型首次安装（清除数据/新装）真实端到端回归 | 本次通过移走文件模拟首次启动；后续可在备用机执行 `adb shell pm clear` 后计时释放与首启 UI 体验；检查无残留 `.part` |
 | P0 | loading 阶段广播验证已通过（T19）；后续补真实语音触发 QNN 端到端并发 |
 | P0 | QNN 加载触发跨 App 自动停 HyTrans 的端到端验证 | 需真实语音/测试音频触发 `loadParakeetEngine`，确认广播 + 350 ms 等待后 QNN 启动稳定、不崩溃 |
-| P0 | 天玑真机复测（QNN 行隐藏、CPU 路由、翻译/ASR 性能） | 连接 REDMI K80 Ultra 后跑同一 smoke 与状态查询，补充本矩阵 F02/T02/T05/T07 |
+| 已完成 | 天玑真机复测（QNN 行隐藏、CPU 路由、模型包跳过、翻译/ASR 性能） | 见 T24/T25：VoxTrans 0.75s；HyTrans 0.53s / 27.4 tok/s；QNN skipped=4 |
 | P0 | QNN 模型加载后的真实进程内存峰值/RSS（当前仅记录模型文件与 context 体积） | 需要可重复触发的识别入口/测试音频注入，不改用户数据的前提下采集 `dumpsys meminfo` |
 | P1 | QNN ASR 与 Vox CPU 翻译并发吞吐 | 分段流水线实验：QNN 识别第 N 段，同时 Vox 翻译第 N-1 段，记录端到端与 CPU/内存 |
 | P1 | 低存储导入 QNN 预检阈值实测 | 在测试机填充内部存储至阈值附近，验证错误提示与无半成品 |
