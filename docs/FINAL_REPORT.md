@@ -1,24 +1,24 @@
 # 最终方案与真机验收报告（定版）
 
 > 定版日期：2026-12-17　｜　作者：**略懂的大龙猫**
-> 结论：主应用 **HyTrans 1.9.1**、备选 **VoxTrans 1.3.1**；语音识别默认 **SenseVoice-Small**（中/英/日/韩/粤），可选 **Parakeet TDT 0.6B v3 Q4_K_M** 外语引擎（25 种欧洲语言，自动路由）；新增 **OCR 图片翻译模式（PP-OCRv6 small，RapidOCRLite CPU）**，进入 OCR 仅保留翻译模型 + OCR 模型，结果可保存 TXT/MD/DOCX；Qwen3-ASR 经实测后放弃。
+> 结论：主应用 **HyTrans 1.9.2**、备选 **VoxTrans 1.3.2**；语音识别默认 **SenseVoice-Small**（中/英/日/韩/粤），可选 **Parakeet TDT 0.6B v3 Q4_K_M** 外语引擎（25 种欧洲语言，自动路由）；新增 **OCR 图片翻译模式（PP-OCRv6 small，RapidOCRLite CPU）**，进入 OCR 仅保留翻译模型 + OCR 模型，结果可保存 TXT/MD/DOCX；Qwen3-ASR 经实测后放弃。
 
 ## 1. 定版产物
 
 | 应用 | 包名 | 版本 | 模型 | APK | SHA-256 |
 |---|---|---|---|---|---|
-| **HyTrans 离线翻译** | `com.hytrans.app` | 1.9.1 (versionCode 22) | Hy-MT3-1.8B Q4_K_M + PP-OCRv6 small OCR（+ 可选 Parakeet Q4 ASR） | `dist/HyTrans-1.9.1-debug.apk`（约 90 MB） | `718d84a33da6e748bdfae3a656fc672b43a175acac304fe7c5f629ace4ba01ec` |
-| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.3.1 (versionCode 12) | VoxNexus-MT-0.6B Q4_0 + PP-OCRv6 small OCR（+ 可选 Parakeet Q4 ASR） | `dist/VoxTrans-1.3.1-debug.apk`（约 50 MB） | `e8d7035272954285d8043652a6517cc0c39e152f4604063ecd2e9de572fd6e26` |
+| **HyTrans 离线翻译** | `com.hytrans.app` | 1.9.2 (versionCode 23) | Hy-MT3-1.8B Q4_K_M + PP-OCRv6 small OCR（+ 可选 Parakeet Q4 ASR） | `dist/HyTrans-1.9.2-debug.apk`（约 90 MB） | `e57195db0c9f2d2f1e45b0bd62606274aa475173c00c5ea74b0da308c879789d` |
+| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.3.2 (versionCode 13) | VoxNexus-MT-0.6B Q4_0 + PP-OCRv6 small OCR（+ 可选 Parakeet Q4 ASR） | `dist/VoxTrans-1.3.2-debug.apk`（约 50 MB） | `7db7f2df4d834d9a11ca85b7d435d229f2d6c039f2d74abd5e85f821c9402338` |
 
 - 两个 APK 均已通过 `zipalign -c -P 16 4` 校验，并使用同一 `keystore/debug.keystore` 调试签名，可同时安装在同一台设备。
-- 骁龙验证机已安装最终版本：`com.hytrans.app` 1.9.1、`com.hytrans.vox` 1.3.1，并同步 SenseVoice + Parakeet Q4 + PP-OCRv6 small 模型；`dist/` 两个最终 APK 已推送到 `/sdcard/Download/`。天玑设备本次未连接，待连接后同步安装 `HyTrans 1.9.1` / `VoxTrans 1.3.1` 与 OCR 模型。
+- 骁龙验证机已安装最终版本：`com.hytrans.app` 1.9.2、`com.hytrans.vox` 1.3.2，并同步 SenseVoice + Parakeet Q4 + PP-OCRv6 small 模型；`dist/` 两个最终 APK 已推送到 `/sdcard/Download/`。天玑设备本次未连接，待连接后同步安装 `HyTrans 1.9.2` / `VoxTrans 1.3.2` 与 OCR 模型。
 - 验证设备：
   - **骁龙**：Lenovo TB710FU（SM8650Q / 骁龙 8 Gen 3 / Adreno 750 / Hexagon v75 / Android 16）
   - **天玑**：REDMI K80 Ultra（MT6991 / 天玑 9400+ / Android 17）
 
 ## 2. 最优方案
 
-### 2.1 主应用 HyTrans 1.9.1（功能完整）
+### 2.1 主应用 HyTrans 1.9.2（功能完整）
 - **翻译模型**：Hy-MT3-1.8B Q4_K_M（1286 MB），78 种目标语言、翻译风格、术语表、历史记录、文档翻译、对讲模式。
 - **加速策略（默认「最优模式」自动选择，可手动切换，失败自动回退 CPU）**：
   - 骁龙 8 Gen 3：**Hexagon NPU**（llama.cpp 官方 b13368 Snapdragon 构建，`-ngl 99 --device HTP0`）。实测 prefill 1083.6 t/s、decode 36.3 t/s（CPU 为 115.8 / 28.3）；App 内端到端 35.7–36.5 tok/s。
@@ -26,14 +26,14 @@
   - 线程固定 4、上下文 2048、生成参数（Temperature 0.7 / Top-p 0.6 / Top-k 20 / 重复惩罚 1.05 / 最大输出 2048）由 `EngineCapabilities.tuned` 自动下发，设置页只读展示。
   - **已移除/否决**：Vulkan（天玑更慢、骁龙驱动失败）、Adreno OpenCL（输出乱码且更慢）、MediaTek NPU（无通用 GGUF 路径）、Legacy GenieX/QAIRT 骨架。
 - **语音识别**：默认 SenseVoice-Small int8（228 MB，中/英/日/韩/粤），sherpa-onnx 2.0.2，4 线程；新增可选 Parakeet TDT 0.6B v3 Q4_K_M（463 MB，25 种欧洲语言），按源语言自动路由（中/英/日/韩/粤用 SenseVoice，其他欧洲语言用 Parakeet）；两个引擎按需懒加载并保留已加载实例，避免混合语言对讲反复重载。
-- **OCR 图片翻译（v1.9.0 新增）**：PP-OCRv6 small（det 9.9 MB + rec 21.2 MB + dict 75 KB + 可选 cls 0.6 MB，约 31 MB）通过 RapidOCRLite v5.0.0a18（纯 C++20，无 ONNX Runtime/OpenCV，Apache-2.0）运行在 CPU（2–4 线程）；新增底部「OCR」页与设置页 OCR 模型卡：选图识别→可编辑原文→自动流式翻译→可保存 TXT / MD / DOCX（有效 OOXML ZIP，含标题/原文/译文），历史记录标记 `OCR`，支持复制/TTS 朗读；进入 OCR 页不自动卸载 SenseVoice/Parakeet（保留已加载 ASR 模型），离开 OCR 页卸载 OCR 引擎，翻译模型保持加载；`releaseAsrEngines` 保留为手动释放接口。
+- **OCR 图片翻译（v1.9.0 新增）**：PP-OCRv6 small（det 9.9 MB + rec 21.2 MB + dict 75 KB + 可选 cls 0.6 MB，约 31 MB）通过 RapidOCRLite v5.0.0a18（纯 C++20，无 ONNX Runtime/OpenCV，Apache-2.0）运行在 CPU（2–4 线程）；新增底部「OCR」页与设置页 OCR 模型卡：相册选图或直接拍照识别（v1.9.2，临时照片识别后自动清理）→可编辑原文→自动流式翻译→可保存 TXT / MD / DOCX（有效 OOXML ZIP，含标题/原文/译文），历史记录标记 `OCR`，支持复制/TTS 朗读；修复未选图时预览区破图占位 bug（`.ocr-preview-wrap[hidden]`）并补充空结果提示；进入 OCR 页不自动卸载 SenseVoice/Parakeet（保留已加载 ASR 模型），离开 OCR 页卸载 OCR 引擎，翻译模型保持加载；`releaseAsrEngines` 保留为手动释放接口。
 - **可选模型**：`resources/models/Huihui-HY-MT1.5-1.8B-abliterated.Q4_K_M.gguf` 作为无限制版候选，可按需导入；默认仍推荐 Hy-MT3。
 
-### 2.2 备选应用 VoxTrans 1.3.1（轻量快速）
+### 2.2 备选应用 VoxTrans 1.3.2（轻量快速）
 - **翻译模型**：VoxNexus-MT-0.6B Q4_0（346 MB，T5Gemma2，33 语言）。
 - **引擎**：VoxNexus MT v0.1.3 官方 arm64 引擎，CPU 常驻 CLI worker 池（按语言对缓存，最多 4 个）。
 - **UI 差异**：品牌/包名/模型目录独立；隐藏术语表、翻译风格、加速后端、生成参数等不支持的 UI；语言限定 33 种（`zh-CN→zh-Hans`、`zh-TW→zh-Hant`、`tl→fil`）。
-- **OCR**：与 HyTrans 相同的 PP-OCRv6 small OCR 页（33 种语言、无自动识别源语言、同样支持 TXT/MD/DOCX 导出，OCR 页保留已加载 ASR 模型）。
+- **OCR**：与 HyTrans 相同的 PP-OCRv6 small OCR 页（33 种语言、无自动识别源语言、支持相册选图/拍照、TXT/MD/DOCX 导出，OCR 页保留已加载 ASR 模型）。
 - **限制**：不支持术语表/翻译风格，仅 33 种语言；许可为 VoxNexus MT Community License 1.0 + Gemma Terms（商业化需注册并署名，年营收 > 100 万美元需企业许可，详见 `resources/licenses/voxnexus-mt/`）。
 - 与 HyTrans 功能差异：没有 Hexagon NPU 加速，但 0.6B 模型在 CPU 上已经很快。
 
@@ -106,6 +106,7 @@
 - 模式隔离：v1.9.1 调整后进入 OCR 页不再卸载 ASR（已加载的 SenseVoice/Parakeet 保持 `loaded=true`）；离开 OCR 页后 `getOcrStatus().loaded=false`，翻译引擎保持 ready。
 - 导出：TXT（原文+译文）、MD（`# OCR 翻译` / `## 原文` / `## 译文`）、DOCX（`unzip -t` 通过，`[Content_Types].xml`、`_rels/.rels`、`word/document.xml` 可解析，原文与译文段落齐全；字数 1,325 字节）。
 - 编辑后重新翻译：将原文改为「今天天气很好，我们去公园散步吧。」后点击翻译，HyTrans 0.6s 输出正确英文，历史记录新增 OCR 条目。
+- 拍照与初始界面（v1.9.2）：修复前未选图时可见破图占位条，修复后 `#ocrPreviewWrap` 为 `display:none`、页面仅显示语言卡与选图/拍照卡；点击「拍照」成功调起系统相机（ZUI Camera），拍照确认后返回 App 完成 OCR（约 0.3s）并显示预览，临时 MediaStore 照片已删除（`content query` 无 `OCR_%` 记录、`Pictures/HyTrans` 为空）；取消拍照后 `ocrPicking=false`、进度隐藏、按钮恢复可用；空识别结果隐藏原文/译文卡并提示重试。
 
 ## 5. 部署与模型目录注意事项
 

@@ -1,3 +1,10 @@
+## HyTrans v1.9.2 (versionCode 23) / VoxTrans v1.3.2 (versionCode 13)
+- **OCR 支持直接拍照**：OCR 页新增「拍照」按钮 `#btnOcrCamera`；原生通过 MediaStore 创建临时照片（`Pictures/HyTrans/OCR_yyyyMMdd_HHmmss.jpg`）并调用 `ACTION_IMAGE_CAPTURE`，无需新增 CAMERA 权限；识别完成后自动删除临时照片，取消/启动失败同样清理并复位进度状态。
+- **修复未选图时界面异常**：`.ocr-preview-wrap` 的 `display:flex` 覆盖了 `hidden` 属性导致初始显示破图占位框，新增 `.ocr-preview-wrap[hidden]{display:none}`；选择区补充拍照按钮与提示文案，空识别结果隐藏原文/译文卡并提示重试。
+- 同步更新架构文档、README、FINAL_REPORT 与冒烟脚本（新增 `ocrCam` 检查）。
+- 真机验收（骁龙 8 Gen 3，HyTrans/VoxTrans）：初始页预览框 `display:none` 无破图；点击拍照调起 ZUI 相机、确认返回后完成 OCR（约 0.3s）并显示预览、临时照片清理无残留；取消拍照状态复位；空结果隐藏卡片；两个版本 UI 冒烟通过。天玑设备本次未连接。
+- 产物：`dist/HyTrans-1.9.2-debug.apk`（SHA-256 `e57195db0c9f2d2f1e45b0bd62606274aa475173c00c5ea74b0da308c879789d`）、`dist/VoxTrans-1.3.2-debug.apk`（SHA-256 `7db7f2df4d834d9a11ca85b7d435d229f2d6c039f2d74abd5e85f821c9402338`），均通过 16KB 对齐校验并安装到骁龙验证机。
+
 ## HyTrans v1.9.1 (versionCode 22) / VoxTrans v1.3.1 (versionCode 12)
 - **OCR 模式保留 ASR 模型**：根据实测性能反馈，切换到 OCR 页时不再自动调用 `releaseAsrEngines()` 卸载 SenseVoice/Parakeet，已加载的 ASR 引擎保留在内存中，避免来回切换页面后语音识别需要重新加载；`releaseAsrEngines()` 仍保留为手动 Bridge 接口，离开 OCR 页仍会卸载 OCR 引擎，翻译模型保持加载。
 - 同步更新文档中的模式隔离说明与版本号。

@@ -3,7 +3,9 @@ package com.hytrans.app;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.content.ContentValues;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
@@ -22,9 +24,11 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Debug;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
@@ -64,7 +68,9 @@ import java.nio.charset.Charset;
 import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -89,6 +95,7 @@ public class MainActivity extends Activity {
     private static final int REQ_IMPORT_PARAKEET = 1006;
     private static final int REQ_PICK_OCR_IMAGE = 1007;
     private static final int REQ_IMPORT_OCR = 1008;
+    private static final int REQ_CAPTURE_OCR_IMAGE = 1009;
     private static final String PARAKEET_MODEL_NAME = ModelStore.PARAKEET_MODEL_NAME;
     private static final String PARAKEET_MODEL_URL = "https://hf-mirror.com/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/main/parakeet-tdt-0.6b-v3-Q4_K_M.gguf";
     private static final long PARAKEET_MODEL_SIZE = 485_425_504L;
@@ -151,6 +158,7 @@ public class MainActivity extends Activity {
     private volatile boolean ocrLoaded = false;
     private volatile boolean ocrRunning = false;
     private volatile boolean ocrDownloading = false;
+    private Uri pendingOcrCameraUri;
 
     private TextToSpeech tts;
     private boolean ttsReady = false;
@@ -1541,6 +1549,20 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void deleteOcrCameraUri(Uri uri) {
+        if (uri == null) return;
+        try { getContentResolver().delete(uri, null, null); } catch (Throwable ignored) {
+        }
+    }
+
+    private void runOcrImageFromCamera(Uri uri) {
+        try {
+            runOcrImage(uri);
+        } finally {
+            deleteOcrCameraUri(uri);
+        }
+    }
+
     private void downloadOcrFile(String url, File dst, String displayName, long expectedSize) throws Exception {
         HttpURLConnection conn = null;
         File tmp = new File(dst.getAbsolutePath() + ".part");
@@ -1795,6 +1817,47 @@ public class MainActivity extends Activity {
                     startActivityForResult(i, REQ_PICK_OCR_IMAGE);
                 } catch (Exception e) {
                     emitOcrError("无法打开图片选择器：" + e.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void captureOcrImage() {
+            mainHandler.post(() -> {
+                if (ocrRunning || ocrDownloading) {
+                    emitOcrError("正在处理 OCR 任务，请稍候");
+                    return;
+                }
+                if (recording || asrBusy) {
+                    emitOcrError("正在处理语音，请稍候");
+                    return;
+                }
+                if (!modelStore.ocrReady()) {
+                    emitOcrError("OCR 模型未就绪，请先到设置页下载或导入 PP-OCRv6 模型");
+                    return;
+                }
+                Uri uri = null;
+                try {
+                    ContentValues v = new ContentValues();
+                    String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+                    v.put(MediaStore.Images.Media.DISPLAY_NAME, "OCR_" + stamp + ".jpg");
+                    v.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+                    v.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/HyTrans");
+                    uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                    if (uri == null) throw new IOException("无法创建照片文件");
+                    pendingOcrCameraUri = uri;
+                    Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                    i.putExtra(MediaStore.EXTRA_OUTPUT, uri);
+                    i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivityForResult(i, REQ_CAPTURE_OCR_IMAGE);
+                } catch (ActivityNotFoundException e) {
+                    pendingOcrCameraUri = null;
+                    deleteOcrCameraUri(uri);
+                    emitOcrError("未找到可用的相机应用");
+                } catch (Exception e) {
+                    pendingOcrCameraUri = null;
+                    deleteOcrCameraUri(uri);
+                    emitOcrError("无法启动相机：" + e.getMessage());
                 }
             });
         }
@@ -2421,6 +2484,17 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_CAPTURE_OCR_IMAGE) {
+            final Uri camUri = pendingOcrCameraUri;
+            pendingOcrCameraUri = null;
+            if (resultCode != RESULT_OK || camUri == null) {
+                deleteOcrCameraUri(camUri);
+                emitOcrState("idle");
+                return;
+            }
+            new Thread(() -> runOcrImageFromCamera(camUri), "hytrans-ocr").start();
+            return;
+        }
         if (resultCode != RESULT_OK || data == null) {
             if (requestCode == REQ_PICK_OCR_IMAGE || requestCode == REQ_IMPORT_OCR) emitOcrState("idle");
             return;
