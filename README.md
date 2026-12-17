@@ -32,6 +32,7 @@ HyTrans/
 ├─ scripts/build-parakeet-jni.sh   # 重新编译 Parakeet JNI（ARMv8.2 优化 + 基线兜底，transcribe.cpp + NDK r29）
 ├─ scripts/build-ppocr-jni.sh      # 重新编译 OCR JNI（RapidOCRLite 固定提交 3ee105a + 包装，NDK r29）
 ├─ scripts/fetch-parakeet-qnn-model.sh # 下载官方 sherpa-onnx QNN Parakeet 模型（4 文件，VoxTrans 骁龙 HTP v75）
+├─ scripts/build-model-packs.py      # 从 resources/models/ 生成各 App 模型包（zip+manifest+index+SHA256SUMS）
 ├─ third_party/parakeet_jni/       # Parakeet JNI 包装源码与 CMake
 ├─ third_party/ppocr_jni/          # RapidOCRLite JNI 包装源码与 CMake
 ├─ dist/
@@ -44,6 +45,7 @@ HyTrans/
 │   ├─ models/SenseVoice/{model.int8.onnx,tokens.txt}（228 MB）
 │   ├─ models/parakeet/parakeet-tdt-0.6b-v3-Q4_K_M.gguf（463 MB）+ LICENSE/NOTICE
 │   ├─ models/parakeet_qnn/        # QNN Parakeet 模型 4 文件（约 596 MiB，VoxTrans 骁龙 HTP v75 可选）
+│   ├─ packs/                      # 生成的模型压缩包 + manifests/index.json/SHA256SUMS/README.md
 │   ├─ models/ppocr/               # PP-OCRv6 small det/rec/dict + PP-OCRv4 cls（约 30 MB）
 │   ├─ licenses/voxnexus-mt/       # VoxNexus 许可 + Gemma Terms + 引擎 MIT
 │   ├─ licenses/rapidocrlite/      # RapidOCRLite / PP-OCRv6 Apache-2.0 许可与 NOTICE
@@ -248,4 +250,5 @@ adb logcat -s HyTrans:* AndroidRuntime:E
 ## 8. 分发/备份
 - 工程含资源约 4.3 GB（模型约 3.9 GiB，含 QNN 模型 596 MiB；原生库约 220 MiB；原始引擎存档约 57 MB）；`dist/` 保留历史 APK。最终 APK 因内置模型增大：`HyTrans-1.9.8-debug.apk` 约 349 MiB、`VoxTrans-1.4.4-debug.apk` 约 740 MiB。
 - 仅需源码/轻量工程时可不带 `resources/` 与 `dist/`，按 `resources/README.md` 单独获取模型。
+- 模型压缩包（按 App 一键导入用）：`resources/packs/`（`HyTrans-FullPack-1.0.0.zip`、`VoxTrans-FullPack-1.0.0.zip`、可选 Parakeet CPU/QNN/Huihui 包），清单与校验见 `resources/packs/README.md`；可由 `python scripts/build-model-packs.py` 重新生成。
 - 许可证与合规说明见 `THIRD_PARTY_NOTICES.md` 与 `resources/licenses/`。

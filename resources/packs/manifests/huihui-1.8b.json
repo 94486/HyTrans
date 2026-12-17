@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "packId": "huihui-1.8b",
+  "displayName": "Huihui HY-MT1.5 1.8B 可选翻译模型包",
+  "packVersion": "1.0.0",
+  "createdAt": "2026-12-17",
+  "appVariants": [
+    "hymt"
+  ],
+  "description": "可选：HyTrans 备用无限制版翻译模型（1.08 GB）",
+  "estimatedInstallBytes": 1133081760,
+  "files": [
+    {
+      "path": "models/Huihui-HY-MT1.5-1.8B-abliterated.Q4_K_M.gguf",
+      "kind": "translation_optional",
+      "target": "models",
+      "required": true,
+      "size": 1133081760,
+      "sha256": "30737790499a9b4e578081303f2990c1f9efdec92277df99c78b763435d23292"
+    }
+  ]
+}
