@@ -733,7 +733,12 @@ function renderModels() {
   if (!list) return;
   if (!models || !models.length) {
     list.innerHTML = '';
-    if (empty) empty.hidden = false;
+    if (empty) {
+      empty.hidden = false;
+      empty.textContent = isVoxVariant()
+        ? '内置 VoxNexus 模型准备中…（也可手动导入 GGUF）'
+        : '尚未导入翻译模型（请点击右上角导入 Hy-MT3 GGUF）';
+    }
     return;
   }
   if (empty) empty.hidden = true;
@@ -744,11 +749,11 @@ function renderModels() {
       <div class="model-radio"></div>
       <div class="model-info">
         <div class="model-name">${esc(m.name)}</div>
-        <div class="model-meta">${fmtSize(m.size)} · ${loaded ? '当前使用 · 已加载' : active ? '当前使用' : '未加载'}</div>
+        <div class="model-meta">${m.bundled ? '内置 · ' : ''}${fmtSize(m.size)} · ${loaded ? '当前使用 · 已加载' : active ? '当前使用' : '未加载'}</div>
       </div>
       <div class="model-actions">
         <button class="icon-btn" data-model-act="load" type="button">加载</button>
-        <button class="icon-btn" data-model-act="del" type="button">删除</button>
+        ${m.bundled ? '' : '<button class="icon-btn" data-model-act="del" type="button">删除</button>'}
       </div>
     </div>`;
   }).join('');
@@ -1719,6 +1724,28 @@ window.onNativeEvent = function (e) {
       setEngineUI();
       if (wasCurrent) toast(models.length ? `模型已删除，已选中 ${models[0].name}（未加载）` : '模型已删除', 3000);
       else toast('模型已删除');
+      break;
+    }
+    case 'bundledModelsReady': {
+      if (Array.isArray(e.models)) {
+        models = e.models;
+        if (deviceInfo) deviceInfo.models = models;
+      }
+      if (e.asr) { asrStatus = { ...asrStatus, ...e.asr }; renderAsrUI(); }
+      if (e.ocr) { ocrStatus = { ...ocrStatus, ...e.ocr }; renderOcrUI(); }
+      renderModels();
+      if (e.changed) {
+        if (e.modelChanged && e.modelName) toast('已释放内置模型：' + e.modelName);
+        else if (e.asrChanged || e.ocrChanged) toast('内置语音/OCR 模型已就绪');
+      }
+      if (!currentModel && models.length) {
+        const pick = models.find(m => m.bundled) || models[0];
+        currentModel = pick.path;
+        settings.model = currentModel;
+        saveSettings();
+        renderModels();
+        startEngine(currentModel);
+      }
       break;
     }
     case 'fileText':

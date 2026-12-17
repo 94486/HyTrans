@@ -10,6 +10,10 @@ def hyVersionCode = versionProps.getProperty('hymt.versionCode').toInteger()
 def voxVersionName = versionProps.getProperty('voxnexus.versionName')
 def voxVersionCode = versionProps.getProperty('voxnexus.versionCode').toInteger()
 def releaseKeystore = System.getenv('HYTRANS_KEYSTORE') ?: project.findProperty('hytrans.keystore')
+def bundledAssetsMain = layout.buildDirectory.dir("generated/bundledAssets/main").get().asFile
+def bundledAssetsVox = layout.buildDirectory.dir("generated/bundledAssets/voxnexus").get().asFile
+bundledAssetsMain.mkdirs()
+bundledAssetsVox.mkdirs()
 
 android {
     namespace 'com.hytrans.app'
@@ -47,6 +51,15 @@ android {
         jvmTarget = '17'
     }
 
+    sourceSets {
+        main {
+            assets.srcDirs += bundledAssetsMain
+        }
+        voxnexus {
+            assets.srcDirs += bundledAssetsVox
+        }
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -54,7 +67,7 @@ android {
     }
 
     androidResources {
-        noCompress += ["so"]
+        noCompress += ["so", "onnx", "gguf"]
     }
 
     signingConfigs {
@@ -83,4 +96,47 @@ android {
 
 dependencies {
     testImplementation 'junit:junit:4.13.2'
+}
+
+// Stage small baseline models into generated assets so release APKs work out of the box.
+// Sources are local resources/models (not tracked in git); CI/dev without them still builds (without bundled models).
+tasks.register("syncBundledModels") {
+    outputs.dir(bundledAssetsMain)
+    outputs.dir(bundledAssetsVox)
+    doLast {
+        bundledAssetsMain.mkdirs()
+        bundledAssetsVox.mkdirs()
+        def root = rootProject.projectDir
+        def pairs = [
+            [new File(root, "resources/models/SenseVoice/model.int8.onnx"), new File(bundledAssetsMain, "bundled/sensevoice/model.int8.onnx")],
+            [new File(root, "resources/models/SenseVoice/tokens.txt"), new File(bundledAssetsMain, "bundled/sensevoice/tokens.txt")],
+            [new File(root, "resources/models/ppocr/PP-OCRv6_det_small.onnx"), new File(bundledAssetsMain, "bundled/ocr/PP-OCRv6_det_small.onnx")],
+            [new File(root, "resources/models/ppocr/PP-OCRv6_rec_small.onnx"), new File(bundledAssetsMain, "bundled/ocr/PP-OCRv6_rec_small.onnx")],
+            [new File(root, "resources/models/ppocr/ppocrv6_dict.txt"), new File(bundledAssetsMain, "bundled/ocr/ppocrv6_dict.txt")],
+            [new File(root, "resources/models/ppocr/ch_ppocr_mobile_v2.0_cls_mobile.onnx"), new File(bundledAssetsMain, "bundled/ocr/ch_ppocr_mobile_v2.0_cls_mobile.onnx")],
+            [new File(root, "resources/models/VoxNexus-MT-0.6B-Q4_0.gguf"), new File(bundledAssetsVox, "bundled/voxnexus/VoxNexus-MT-0.6B-Q4_0.gguf")]
+        ]
+        def copied = 0
+        pairs.each { pair ->
+            File src = pair[0] as File
+            File dst = pair[1] as File
+            if (!src.isFile()) {
+                logger.warn("bundled model source missing, skipped: ${src}")
+                return
+            }
+            if (!dst.isFile() || dst.length() != src.length()) {
+                dst.parentFile.mkdirs()
+                project.copy {
+                    from src
+                    into dst.parentFile
+                    rename { dst.name }
+                }
+                copied++
+            }
+        }
+        logger.lifecycle("bundled models staged (${copied} copied)")
+    }
+}
+tasks.named("preBuild") {
+    dependsOn("syncBundledModels")
 }

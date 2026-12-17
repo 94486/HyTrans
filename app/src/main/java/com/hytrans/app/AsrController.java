@@ -203,9 +203,13 @@ public class AsrController {
         String qnnErr = null;
         if (!parakeetQnnFailed && modelStore.parakeetQnnSupported() && modelStore.parakeetQnnReady()) {
             boolean firstRun = !modelStore.parakeetQnnContextReady();
+            try { modelStore.requestStopHyTransEngine(); } catch (Throwable ignored) {}
             listener.onNotice(firstRun
-                    ? "首次加载 Parakeet QNN：正在生成 NPU 缓存，约需 30 秒；请勿同时运行 HyTrans Hexagon 翻译…"
+                    ? "首次加载 Parakeet QNN：正在生成 NPU 缓存，约需 30 秒；已请求停止 HyTrans Hexagon 翻译…"
                     : "正在加载 Parakeet QNN…");
+            try { Thread.sleep(350); } catch (InterruptedException ignoredThread) {
+                Thread.currentThread().interrupt();
+            }
             String err = ParakeetQnnEngine.INSTANCE.init(
                     modelStore.parakeetQnnDir().getAbsolutePath(), modelStore.nativeLibDir(), false);
             if (err == null || err.isEmpty()) {
@@ -293,6 +297,15 @@ public class AsrController {
         parakeetViaQnn = false;
         parakeetQnnFailed = false;
         try { ParakeetEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+        try { ParakeetQnnEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+    }
+
+    /** 仅释放 QNN 实例（保留 CPU 状态），用于 HyTrans 启动 Hexagon 翻译前的 HTP 互斥。 */
+    public synchronized void releaseParakeetQnn() {
+        if (!parakeetViaQnn) return;
+        parakeetLoaded = false;
+        parakeetViaQnn = false;
+        parakeetQnnFailed = false;
         try { ParakeetQnnEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
     }
 

@@ -1,6 +1,6 @@
 # 模型与引擎选型依据（供对比、验证与迭代）
 
-> 对应版本：HyTrans **1.9.5**（versionCode 26） / VoxTrans **1.4.1**（versionCode 16）
+> 对应版本：HyTrans **1.9.6**（versionCode 27） / VoxTrans **1.4.2**（versionCode 17）
 > 更新日期：2026-12-17
 > 相关文档：[FINAL_REPORT.md](FINAL_REPORT.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[RUNTIME_TEST_MATRIX.md](RUNTIME_TEST_MATRIX.md)、[NATIVE_LIBS.md](NATIVE_LIBS.md)、[NPU_QNN.md](NPU_QNN.md)、[experiments/PARAKET_QNN_BENCH.md](experiments/PARAKET_QNN_BENCH.md)
 
@@ -98,6 +98,11 @@
 
 ---
 
+### 3.5 模型交付方式选型：小模型内置 + 大模型手动（v1.9.6 / v1.4.2）
+- **内置**：SenseVoice-Small（约 228 MiB）与 PP-OCRv6 small（约 32 MiB）两版本共用；VoxNexus-MT-0.6B Q4_0（约 346 MiB）仅 VoxTrans。首次启动自动释放到应用目录（`BundledModels`），已有有效文件不覆盖；VoxNexus 标记内置且不可删除。目的：安装后零配置可用翻译/语音/OCR，降低普通用户因目录/Android 15/16 FUSE/多文件导入出错的门槛。
+- **手动**：HY-MT3-1.8B Q4_K_M（1286 MB）体积最大且 HyTrans 可按质量/可选 Huihui 模型替换，保留手动导入/加载；Parakeet CPU（463 MB）与 Parakeet QNN（596 MB + context）属于按设备能力/语种选择的变体模型，也不内置（VoxTrans 仅骁龙 HTP v75 可选 QNN，天玑/其他设备用 CPU）。
+- **取舍**：APK 体积增大（HyTrans 约 349 MiB、VoxTrans 约 740 MiB），首次启动额外解压约 270/634 MB；换取开箱即用与低安装错误率。CI 无 `resources/models/` 时跳过打包，但 release 校验强制要求内置 assets。
+
 ## 4. 硬件分工与多模型协同
 
 ### 4.1 平台分工矩阵
@@ -112,7 +117,7 @@
 | GPU | 不参与核心推理 | 不参与核心推理 | Adreno OpenCL Q4 异常/更慢；Mali Vulkan 慢于 KleidiAI CPU |
 
 ### 4.2 骁龙为什么仅 VoxTrans 启用 QNN
-- **HyTrans 默认 Hexagon 翻译与 QNN 都要占 HTP**：在 8 GB 的 SM8650 设备上，llama-server 以 `-ngl 99 --device HTP0` 运行时启动 QNN Parakeet 会导致应用/系统异常（首次生成 context 与已缓存 context 均复现）；2026-12-17 复测确认 HyTrans Hexagon 引擎切到后台后 `libllama_server.so` 仍存活并占用 HTP（系统可用内存约 1.9 GB），而切到 VoxTrans 前台不会自动停止它。因此 HyTrans 保持“NPU 翻译 + CPU Parakeet”，VoxTrans 在 QNN 详情与首次加载提示中明确「勿与 HyTrans Hexagon 同用」，并建议先手工停止 HyTrans 翻译引擎。
+- **HyTrans 默认 Hexagon 翻译与 QNN 都要占 HTP**：在 8 GB 的 SM8650 设备上，llama-server 以 `-ngl 99 --device HTP0` 运行时启动 QNN Parakeet 会导致应用/系统异常（首次生成 context 与已缓存 context 均复现）；2026-12-17 复测确认 HyTrans Hexagon 引擎切到后台后 `libllama_server.so` 仍存活并占用 HTP（系统可用内存约 1.9 GB），而切到 VoxTrans 前台不会自动停止它。因此 HyTrans 保持“NPU 翻译 + CPU Parakeet”；VoxTrans 在 QNN 详情保留「勿与 HyTrans Hexagon 同用」提示，并在加载 QNN 前通过广播 `com.hytrans.app.action.STOP_ENGINE` 自动请求停止 HyTrans Hexagon 引擎；HyTrans 启动 Hexagon 前也通过 `com.hytrans.vox.action.RELEASE_QNN` 请求释放 VoxTrans QNN，形成双向互斥（已实测广播可停止 HyTrans server）。
 - **VoxTrans 翻译固定 CPU**：HTP 空闲，QNN Parakeet 与翻译天然异构分工；已实测 QNN 识别、SenseVoice CPU、Vox 翻译共存正常。
 - 12/16 GB 骁龙设备是否可共存属于后续实验项（见第 5 节触发条件），未经实测前不开启。
 
@@ -177,6 +182,7 @@
 
 ### 6.3 已有记录入口
 - 运行场景/故障/冲突矩阵：`docs/RUNTIME_TEST_MATRIX.md`
+- 内置模型交付与首次启动测试：`docs/RUNTIME_TEST_MATRIX.md`、`docs/FINAL_REPORT.md` 4.7
 - Parakeet QNN vs CPU 完整数据：`docs/experiments/PARAKET_QNN_BENCH.md`
 - 版本验收与端到端速度：`docs/FINAL_REPORT.md`
 - 原生库来源/体积/对齐：`docs/NATIVE_LIBS.md`

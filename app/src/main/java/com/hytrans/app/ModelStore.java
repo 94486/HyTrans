@@ -31,6 +31,7 @@ public class ModelStore {
     public static final String PARAKEET_QNN_DECODER_NAME = "libdecoder.so";
     public static final String PARAKEET_QNN_JOINER_NAME = "libjoiner.so";
     public static final String PARAKEET_QNN_TOKENS_NAME = "tokens.txt";
+    public static final String BUNDLED_VOX_MODEL_NAME = "VoxNexus-MT-0.6B-Q4_0.gguf";
     public static final String OCR_DET_NAME = "PP-OCRv6_det_small.onnx";
     public static final String OCR_REC_NAME = "PP-OCRv6_rec_small.onnx";
     public static final String OCR_DICT_NAME = "ppocrv6_dict.txt";
@@ -102,7 +103,32 @@ public class ModelStore {
         o.put("size", f.length());
         o.put("modified", f.lastModified());
         o.put("source", f.getAbsolutePath().contains("/external/") || f.getAbsolutePath().contains("Android/data") ? "external" : "internal");
+        o.put("bundled", isBundledModelName(f.getName()));
         return o;
+    }
+
+    public boolean isBundledModelName(String name) {
+        return "voxnexus".equals(activity.getString(R.string.variant_mode)) && BUNDLED_VOX_MODEL_NAME.equals(name);
+    }
+
+    /** 通知同一设备上的 HyTrans 停止引擎，避免 VoxTrans QNN 与 Hexagon 翻译同时占用 HTP。 */
+    public void requestStopHyTransEngine() {
+        try {
+            android.content.Intent i = new android.content.Intent("com.hytrans.app.action.STOP_ENGINE");
+            i.setPackage("com.hytrans.app");
+            activity.sendBroadcast(i);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 通知同一设备上的 VoxTrans 释放 Parakeet QNN，避免 Hexagon 翻译与其同时占用 HTP。 */
+    public void requestReleaseVoxQnn() {
+        try {
+            android.content.Intent i = new android.content.Intent("com.hytrans.vox.action.RELEASE_QNN");
+            i.setPackage("com.hytrans.vox");
+            activity.sendBroadcast(i);
+        } catch (Throwable ignored) {
+        }
     }
 
     public JSONArray collectModels() {
