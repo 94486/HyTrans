@@ -107,7 +107,7 @@ function applyVariantUI() {
   const at = $('#aboutTitle');
   if (at) at.textContent = '关于 VoxTrans';
   const av = $('#aboutVersion');
-  if (av) av.textContent = 'v1.3.1';
+  if (av) av.textContent = 'v1.3.2';
   if (!VOX_SUPPORTED.has(settings.source)) settings.source = 'zh-CN';
   if (!VOX_SUPPORTED.has(settings.target)) settings.target = 'en';
   if (settings.target === settings.source) settings.target = settings.source === 'en' ? 'zh-CN' : 'en';
@@ -1667,6 +1667,8 @@ function renderOcrUI() {
   if (im) im.disabled = ocrTaskBusy;
   const pick = $('#btnOcrPick');
   if (pick) pick.disabled = ocrPicking;
+  const cam = $('#btnOcrCamera');
+  if (cam) cam.disabled = ocrPicking;
   const tr = $('#btnOcrTranslate');
   if (tr) tr.disabled = ocrTranslating;
   const stop = $('#btnOcrStop');
@@ -1717,13 +1719,23 @@ function handleOcrResult(e) {
   const ta = $('#ocrSourceText');
   if (ta) ta.value = src;
   const sc = $('#ocrSourceCard');
-  if (sc) sc.hidden = false;
+  const rc = $('#ocrResultCard');
+  const ot = $('#ocrOutputText');
+  if (rc) rc.hidden = true;
+  if (ot) ot.textContent = '';
   const sm = $('#ocrSourceMeta');
   if (sm) sm.textContent = `${e.width || 0}×${e.height || 0}`;
   ocrResult = { name: name, source: src, translation: '' };
   refreshOcrStatus();
+  if (!src.trim()) {
+    if (sc) sc.hidden = true;
+    renderOcrUI();
+    toast('未识别到文字，请靠近清晰文字重试或换一张图片', 3200);
+    return;
+  }
+  if (sc) sc.hidden = false;
   renderOcrUI();
-  if (src.trim()) doOcrTranslate();
+  doOcrTranslate();
 }
 function handleOcrError(msg) {
   ocrPicking = false;
@@ -2737,6 +2749,15 @@ function bindEvents() {
     renderOcrUI();
     setOcrPageProgress(true, '正在读取图片…');
     try { Android.pickOcrImage(); } catch (e) { ocrPicking = false; setOcrPageProgress(false, ''); renderOcrUI(); toast('无法打开图片选择器：' + e); }
+  });
+  $('#btnOcrCamera').addEventListener('click', () => {
+    if (!window.Android || typeof Android.captureOcrImage !== 'function') { toast('请在 App 中使用'); return; }
+    if (!ocrStatus.ready) { toast('请先在设置页下载或导入 PP-OCRv6 OCR 模型'); switchTab('settings'); return; }
+    if (ocrPicking) return;
+    ocrPicking = true;
+    renderOcrUI();
+    setOcrPageProgress(true, '正在打开相机…');
+    try { Android.captureOcrImage(); } catch (e) { ocrPicking = false; setOcrPageProgress(false, ''); renderOcrUI(); toast('无法打开相机：' + e); }
   });
   $('#btnOcrTranslate').addEventListener('click', doOcrTranslate);
   $('#btnOcrStop').addEventListener('click', stopOcrTranslate);
