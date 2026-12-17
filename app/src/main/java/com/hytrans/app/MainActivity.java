@@ -5,6 +5,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -79,6 +80,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.ZipEntry;
@@ -119,9 +122,23 @@ public class MainActivity extends Activity {
     private static final long OCR_REC_SIZE = 21_234_383L;
     private static final long OCR_DICT_SIZE = 74_947L;
     private static final long OCR_CLS_SIZE = 585_532L;
+    private static final String OCR_DET_SHA = "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f";
+    private static final String OCR_REC_SHA = "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884";
+    private static final String OCR_DICT_SHA = "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d";
+    private static final String OCR_CLS_SHA = "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c";
+    private static final String ASR_MODEL_SHA = "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51";
+    private static final String ASR_TOKENS_SHA = "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc";
+    private static final String PARAKEET_SHA = "b68557be1e3c40207fd7c4bd9d63f1d3316b963f15325bfb0cc16a8bb0ffd181";
 
     private WebView webView;
+
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService ioExecutor = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "hytrans-io");
+        t.setDaemon(true);
+        return t;
+    });
+    private static volatile boolean crashHandlerInstalled = false;
 
     private volatile Process serverProcess;
     private volatile String serverState = "stopped";
@@ -225,6 +242,7 @@ public class MainActivity extends Activity {
         }
 
         handleShareIntent(getIntent());
+        installCrashHandler();
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.parseColor("#0F172A"));
@@ -235,8 +253,9 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
         s.setAllowFileAccess(true);
-        s.setAllowContentAccess(true);
-        s.setAllowFileAccessFromFileURLs(true);
+        // 页面仅加载本地 assets；universal access 保留给 127.0.0.1 本地推理请求
+        s.setAllowContentAccess(false);
+        s.setAllowFileAccessFromFileURLs(false);
         s.setAllowUniversalAccessFromFileURLs(true);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(false);
@@ -267,6 +286,7 @@ public class MainActivity extends Activity {
         asrController = new AsrController(modelStore, asrListener);
         modelStore.ensureModelDir();
         initTts();
+        runIo(this::cleanupStaleOcrPhotos);
         webView.loadUrl("file:///android_asset/www/index.html");
     }
 
@@ -314,6 +334,11 @@ public class MainActivity extends Activity {
         cancelVoiceInternal(false);
         if (asrController != null) asrController.release();
         try { OcrEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+        if (pendingOcrCameraUri != null) {
+            deleteOcrCameraUri(pendingOcrCameraUri);
+            pendingOcrCameraUri = null;
+        }
+        ioExecutor.shutdownNow();
         serverGen.incrementAndGet();
         stopServerInternal();
         if (tts != null) {
@@ -332,6 +357,51 @@ public class MainActivity extends Activity {
             }
         }
         super.onDestroy();
+    }
+
+    private void runIo(Runnable task) {
+        try {
+            ioExecutor.execute(task);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void installCrashHandler() {
+        if (crashHandlerInstalled) return;
+        crashHandlerInstalled = true;
+        final Context appContext = getApplicationContext();
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
+            try {
+                AppLogger.append(new File(appContext.getFilesDir(), "crash.log"),
+                        AppLogger.formatCrash(thread, error), 512 * 1024);
+            } catch (Throwable ignored) {
+            }
+            if (previous != null) previous.uncaughtException(thread, error);
+            else {
+                android.os.Process.killProcess(android.os.Process.myPid());
+                System.exit(10);
+            }
+        });
+    }
+
+    private void cleanupStaleOcrPhotos() {
+        final long cutoffSec = System.currentTimeMillis() / 1000L - 24L * 3600L;
+        List<Uri> stale = new ArrayList<>();
+        try (Cursor c = getContentResolver().query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                new String[]{MediaStore.Images.Media._ID},
+                MediaStore.Images.Media.RELATIVE_PATH + " LIKE ? AND " + MediaStore.Images.Media.DISPLAY_NAME
+                        + " LIKE ? AND " + MediaStore.Images.Media.DATE_ADDED + " < ?",
+                new String[]{"Pictures/HyTrans%", "OCR_%", String.valueOf(cutoffSec)}, null)) {
+            if (c != null) {
+                int idCol = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID);
+                while (c.moveToNext()) {
+                    stale.add(ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, c.getLong(idCol)));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        for (Uri uri : stale) deleteOcrCameraUri(uri);
     }
 
     private void initTts() {
@@ -844,6 +914,12 @@ public class MainActivity extends Activity {
             emitAsrError("语音模型尚未就绪，请先到设置页下载或导入语音模型", ic);
             return;
         }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            String ic = intercomSide;
+            intercomSide = null;
+            emitAsrError("未获得麦克风权限", ic);
+            return;
+        }
         try {
             int minBuf = AudioRecord.getMinBufferSize(ASR_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
             int bufSize = Math.max(minBuf * 2, 3200);
@@ -988,7 +1064,7 @@ public class MainActivity extends Activity {
             return;
         }
         final byte[] audio = pcm;
-        new Thread(() -> recognizePcm(audio, durMs, icSide), "hytrans-asr").start();
+        runIo(() -> recognizePcm(audio, durMs, icSide));
     }
 
     private void recognizePcm(byte[] pcm, long durMs, String icSide) {
@@ -1082,6 +1158,11 @@ public class MainActivity extends Activity {
                         }
                     }
                 }
+                String expectedSha = ASR_MODEL_NAME.equals(targetName) ? ASR_MODEL_SHA : ASR_TOKENS_SHA;
+                if (!ModelStore.sha256Matches(tmp, expectedSha)) {
+                    try { tmp.delete(); } catch (Exception ignored) {}
+                    throw new IOException("文件校验失败（SHA-256 不匹配）：" + display);
+                }
                 if (dst.exists()) dst.delete();
                 if (!tmp.renameTo(dst)) {
                     try { tmp.delete(); } catch (Exception ignored) {}
@@ -1155,6 +1236,10 @@ public class MainActivity extends Activity {
                 emitParakeetError("模型文件无效：需要 Parakeet TDT 0.6B v3 Q4_K_M GGUF（约 463 MB）");
                 return;
             }
+            if (!ModelStore.sha256Matches(tmp, PARAKEET_SHA)) {
+                emitParakeetError("模型文件校验失败（SHA-256 不匹配）");
+                return;
+            }
             if (dst.exists()) dst.delete();
             if (!tmp.renameTo(dst)) throw new IOException("保存失败：" + PARAKEET_MODEL_NAME);
             if (asrController != null) asrController.resetParakeet();
@@ -1210,6 +1295,9 @@ public class MainActivity extends Activity {
             }
             if (tmp.length() < PARAKEET_MIN_SIZE || !modelStore.isGgufFile(tmp)) {
                 throw new IOException("下载文件无效");
+            }
+            if (!ModelStore.sha256Matches(tmp, PARAKEET_SHA)) {
+                throw new IOException("下载文件校验失败（SHA-256 不匹配）");
             }
             if (dst.exists()) dst.delete();
             if (!tmp.renameTo(dst)) throw new IOException("保存失败：" + displayName);
@@ -1283,6 +1371,8 @@ public class MainActivity extends Activity {
                     }
                 }
             }
+            String expectedSha = dst.getName().endsWith("tokens.txt") ? ASR_TOKENS_SHA : ASR_MODEL_SHA;
+            if (!ModelStore.sha256Matches(tmp, expectedSha)) throw new IOException("下载文件校验失败（SHA-256 不匹配）");
             if (dst.exists()) dst.delete();
             if (!tmp.renameTo(dst)) throw new IOException("保存失败：" + displayName);
             ok = true;
@@ -1549,6 +1639,14 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static String ocrShaFor(String name) {
+        if (OCR_DET_NAME.equals(name)) return OCR_DET_SHA;
+        if (OCR_REC_NAME.equals(name)) return OCR_REC_SHA;
+        if (OCR_DICT_NAME.equals(name)) return OCR_DICT_SHA;
+        if (OCR_CLS_NAME.equals(name)) return OCR_CLS_SHA;
+        return "";
+    }
+
     private void deleteOcrCameraUri(Uri uri) {
         if (uri == null) return;
         try { getContentResolver().delete(uri, null, null); } catch (Throwable ignored) {
@@ -1606,6 +1704,7 @@ public class MainActivity extends Activity {
                 }
             }
             if (tmp.length() < 1024) throw new IOException("下载文件无效");
+            if (!ModelStore.sha256Matches(tmp, ocrShaFor(dst.getName()))) throw new IOException("下载文件校验失败（SHA-256 不匹配）");
             if (dst.exists()) dst.delete();
             if (!tmp.renameTo(dst)) throw new IOException("保存失败：" + displayName);
             ok = true;
@@ -1690,6 +1789,7 @@ public class MainActivity extends Activity {
                 }
                 try {
                     if (!ok) throw new IOException("导入失败");
+                    if (!ModelStore.sha256Matches(tmp, ocrShaFor(targetName))) throw new IOException("文件校验失败（SHA-256 不匹配）：" + display);
                     if (dst.exists()) dst.delete();
                     if (!tmp.renameTo(dst)) throw new IOException("保存失败：" + targetName);
                 } finally {
@@ -1799,7 +1899,17 @@ public class MainActivity extends Activity {
             }
             sb.append("--- llama-server.log ---").append(nl).append(tailLogText(serverLog, 1800)).append(nl);
             sb.append("--- voxnexus.log ---").append(nl).append(tailLogText(new File(getFilesDir(), "voxnexus.log"), 1200)).append(nl);
+            sb.append("--- crash.log ---").append(nl).append(AppLogger.tail(new File(getFilesDir(), "crash.log"), 1200)).append(nl);
             return sb.toString();
+        }
+
+        @JavascriptInterface
+        public String getAsrRoutingConfig() {
+            String txt = modelStore.readAssetText("asr_routes.txt");
+            if (txt == null || txt.trim().isEmpty()) {
+                txt = "sense=" + AsrRouting.DEFAULT_SENSE + "\nparakeet=" + AsrRouting.DEFAULT_PARAKEET + "\n";
+            }
+            return txt;
         }
 
         @JavascriptInterface
@@ -1864,7 +1974,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void downloadOcrModel() {
-            new Thread(MainActivity.this::downloadOcrInternal, "ocr-download").start();
+            runIo(MainActivity.this::downloadOcrInternal);
         }
 
         @JavascriptInterface
@@ -1983,7 +2093,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void downloadParakeetModel() {
-            new Thread(MainActivity.this::downloadParakeetInternal, "parakeet-download").start();
+            runIo(MainActivity.this::downloadParakeetInternal);
         }
 
         @JavascriptInterface
@@ -2054,7 +2164,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void downloadAsrModel() {
-            new Thread(MainActivity.this::downloadAsrInternal, "asr-download").start();
+            runIo(MainActivity.this::downloadAsrInternal);
         }
 
         @JavascriptInterface
@@ -2196,7 +2306,7 @@ public class MainActivity extends Activity {
                     }
                     serverProcess = p;
                     final Process proc = p;
-                    new Thread(() -> {
+                    runIo(() -> {
                         try (InputStream is = proc.getInputStream(); FileOutputStream fos = new FileOutputStream(serverLog)) {
                             byte[] buf = new byte[8192];
                             int n;
@@ -2206,7 +2316,7 @@ public class MainActivity extends Activity {
                             }
                         } catch (Exception ignored) {
                         }
-                    }, "llama-log").start();
+                    });
 
                     boolean ready = false;
                     for (int i = 0; i < 240; i++) {
@@ -2492,7 +2602,7 @@ public class MainActivity extends Activity {
                 emitOcrState("idle");
                 return;
             }
-            new Thread(() -> runOcrImageFromCamera(camUri), "hytrans-ocr").start();
+            runIo(() -> runOcrImageFromCamera(camUri));
             return;
         }
         if (resultCode != RESULT_OK || data == null) {
@@ -2510,11 +2620,11 @@ public class MainActivity extends Activity {
                 }
             }
             if (data.getData() != null) uris.add(data.getData());
-            new Thread(() -> importAsrFiles(uris), "import-asr").start();
+            runIo(() -> importAsrFiles(uris));
             return;
         }
         if (requestCode == REQ_IMPORT_PARAKEET) {
-            if (uri != null) new Thread(() -> importParakeetUri(uri), "import-parakeet").start();
+            if (uri != null) runIo(() -> importParakeetUri(uri));
             return;
         }
         if (requestCode == REQ_IMPORT_OCR) {
@@ -2527,20 +2637,20 @@ public class MainActivity extends Activity {
                 }
             }
             if (data.getData() != null) uris.add(data.getData());
-            new Thread(() -> importOcrFiles(uris), "import-ocr").start();
+            runIo(() -> importOcrFiles(uris));
             return;
         }
         if (requestCode == REQ_PICK_OCR_IMAGE) {
-            if (uri != null) new Thread(() -> runOcrImage(uri), "hytrans-ocr").start();
+            if (uri != null) runIo(() -> runOcrImage(uri));
             return;
         }
         if (uri == null) return;
         if (requestCode == REQ_IMPORT_MODEL) {
-            new Thread(() -> importModelFromUri(uri), "import-model").start();
+            runIo(() -> importModelFromUri(uri));
         } else if (requestCode == REQ_PICK_TEXT) {
-            new Thread(() -> loadTextFromUri(uri), "read-text").start();
+            runIo(() -> loadTextFromUri(uri));
         } else if (requestCode == REQ_EXPORT_TEXT) {
-            new Thread(() -> exportToUri(uri), "export-text").start();
+            runIo(() -> exportToUri(uri));
         }
     }
 
@@ -2731,65 +2841,12 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
-    private static String xmlEscape(String value) {
-        if (value == null) return "";
-        return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-                .replace("\"", "&quot;").replace("'", "&apos;");
-    }
-
-    private static void appendDocxParagraph(StringBuilder sb, String text, boolean bold) {
-        sb.append("<w:p><w:r><w:rPr>");
-        if (bold) sb.append("<w:b/>");
-        sb.append("<w:rFonts w:eastAsia=\"Microsoft YaHei\" w:ascii=\"Arial\" w:hAnsi=\"Arial\"/>");
-        if (bold) sb.append("<w:sz w:val=\"28\"/>");
-        sb.append("</w:rPr><w:t xml:space=\"preserve\">").append(xmlEscape(text)).append("</w:t></w:r></w:p>");
-    }
-
-    private static void appendDocxLines(StringBuilder sb, String text) {
-        if (text == null || text.isEmpty()) return;
-        String[] lines = text.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
-        for (String line : lines) appendDocxParagraph(sb, line, false);
-    }
-
-    private void writeOcrDocx(OutputStream out, String source, String translation) throws IOException {
-        ZipOutputStream zos = new ZipOutputStream(out);
-        zos.putNextEntry(new ZipEntry("[Content_Types].xml"));
-        zos.write(("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
-                + "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
-                + "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
-                + "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
-                + "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>"
-                + "</Types>").getBytes(StandardCharsets.UTF_8));
-        zos.closeEntry();
-        zos.putNextEntry(new ZipEntry("_rels/.rels"));
-        zos.write(("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
-                + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
-                + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>"
-                + "</Relationships>").getBytes(StandardCharsets.UTF_8));
-        zos.closeEntry();
-        StringBuilder body = new StringBuilder();
-        body.append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>")
-                .append("<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>");
-        appendDocxParagraph(body, "OCR 翻译", true);
-        appendDocxParagraph(body, "原文", true);
-        appendDocxLines(body, source);
-        if (translation != null && !translation.isEmpty()) {
-            appendDocxParagraph(body, "译文", true);
-            appendDocxLines(body, translation);
-        }
-        body.append("<w:sectPr/></w:body></w:document>");
-        zos.putNextEntry(new ZipEntry("word/document.xml"));
-        zos.write(body.toString().getBytes(StandardCharsets.UTF_8));
-        zos.closeEntry();
-        zos.finish();
-    }
-
     private void exportToUri(Uri uri) {
         boolean docx = "docx".equals(pendingExportKind);
         try (OutputStream out = getContentResolver().openOutputStream(uri, docx ? "w" : "wt")) {
             if (out == null) throw new IOException("无法写入目标文件");
             if (docx) {
-                writeOcrDocx(out, pendingExportSource, pendingExportTranslation);
+                OcrDocxWriter.write(out, pendingExportSource, pendingExportTranslation);
             } else {
                 out.write(pendingExportContent.getBytes(StandardCharsets.UTF_8));
             }

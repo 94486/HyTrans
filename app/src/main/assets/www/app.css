@@ -36,6 +36,7 @@ html[data-theme="dark"] {
   --shadow-sm: 0 3px 10px rgba(0, 0, 0, 0.25);
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+[hidden] { display: none !important; }
 html, body {
   margin: 0; padding: 0; height: 100%;
   background: var(--bg); color: var(--text);

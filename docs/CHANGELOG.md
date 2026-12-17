@@ -1,3 +1,15 @@
+## HyTrans v1.9.3 (versionCode 24) / VoxTrans v1.3.3 (versionCode 14)
+- **软件工程与维护加固（全部落地）**：
+  - 版本单源：`version.properties`（Gradle/构建/校验脚本统一读取）；移除 HTML/JS 硬编码版本，由 `getDeviceInfo().versionName` 注入；新增 `scripts/bump-version.sh`。
+  - 测试与 CI：新增 JUnit 单测 `AsrRoutingTest`/`OcrDocxWriterTest`/`AppLoggerTest`（双 flavor 均通过）；新增 `scripts/ci.sh`、`.github/workflows/ci.yml`；新增 `scripts/smoke/run.js` 自动 adb forward + DevTools URL 冒烟。
+  - 模块拆分：`AsrRouting`、`OcrDocxWriter`、`AppLogger`；前端 OCR 迁移至 `ocr.js`；一次性后台任务统一使用 `hytrans-io` 线程池。
+  - 路由配置单一来源：`assets/asr_routes.txt` + Bridge `getAsrRoutingConfig()`，Java/JS 共用。
+  - 边界与完整性：历史记录增加单条/总量限制与配额降级；OCR/SenseVoice/Parakeet 下载/导入增加 SHA-256 校验；相机临时照片启动清理 24h 残留；全局 `[hidden]` 约束；`files/crash.log` 崩溃日志纳入诊断。
+  - 安全与发布：仅本机回环允许明文（`network_security_config.xml`），WebView 关闭 content/file-from-file；release 启用 R8 + 资源压缩 + `proguard-rules.pro`，支持环境变量注入正式签名。
+  - 构建对齐与可复现：`build-and-sign.ps1` 补齐 JS 检查/SHA-256/`VERIFY_DOCS`；`build-ppocr-jni.sh` 固定 RapidOCRLite 提交 `3ee105a`。
+- 验证：`./gradlew test assembleHymtDebug assembleVoxnexusDebug`、`assembleHymtRelease`（R8）、`node scripts/smoke/run.js hymt ui|translate`、`vox ui`、`verify-release.sh` 全部通过；骁龙真机安装并回归翻译/OCR 模型就绪/版本显示。天玑设备本次未连接。
+- 产物：`dist/HyTrans-1.9.3-debug.apk`（SHA-256 `bc5f9bb8762555365a3abe760f83a26fa748c9775250c9a03ec6b5593245a2f4`）、`dist/VoxTrans-1.3.3-debug.apk`（SHA-256 `3ffe5c9b589b05e3c5cd5e030cd535288c9b1a2990dbcc9ace6bb6a992add97d`），均通过 16KB 对齐校验并安装到骁龙验证机。
+
 ## HyTrans v1.9.2 (versionCode 23) / VoxTrans v1.3.2 (versionCode 13)
 - **OCR 支持直接拍照**：OCR 页新增「拍照」按钮 `#btnOcrCamera`；原生通过 MediaStore 创建临时照片（`Pictures/HyTrans/OCR_yyyyMMdd_HHmmss.jpg`）并调用 `ACTION_IMAGE_CAPTURE`，无需新增 CAMERA 权限；识别完成后自动删除临时照片，取消/启动失败同样清理并复位进度状态。
 - **修复未选图时界面异常**：`.ocr-preview-wrap` 的 `display:flex` 覆盖了 `hidden` 属性导致初始显示破图占位框，新增 `.ocr-preview-wrap[hidden]{display:none}`；选择区补充拍照按钮与提示文案，空识别结果隐藏原文/译文卡并提示重试。

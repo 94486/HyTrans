@@ -17,10 +17,13 @@ CMAKE="${CMAKE_BIN:-cmake}"
 NINJA="${NINJA_BIN:-ninja}"
 SRC_DIR="${RAPIDOCRLITE_SRC_DIR:-$ROOT/third_party/RapidOCRLite}"
 BUILD_ROOT="${BUILD_ROOT:-$ROOT/build-ppocr}"
+# 固定到当前 libppocr_jni.so 验证过的 RapidOCRLite 提交，避免上游 main 变动导致不可复现
+RAPIDOCRLITE_REF="${RAPIDOCRLITE_REF:-3ee105a}"
 STRIP="$(find "$NDK/toolchains/llvm/prebuilt" -name llvm-strip -type f 2>/dev/null | head -1)"
 
 if [ ! -f "$SRC_DIR/CMakeLists.txt" ]; then
-  git clone --depth 1 https://github.com/RapidAI/RapidOCRLite "$SRC_DIR"
+  git clone --filter=blob:none --no-checkout https://github.com/RapidAI/RapidOCRLite "$SRC_DIR"
+  git -C "$SRC_DIR" checkout --detach "$RAPIDOCRLITE_REF"
 fi
 
 COMMON=(
@@ -58,4 +61,4 @@ cp "$JNI_BUILD/libppocr_jni.so" "$out"
 "$STRIP" --strip-unneeded "$out"
 cp "$out" "$ROOT/app/src/hymt/jniLibs/arm64-v8a/libppocr_jni.so"
 cp "$out" "$ROOT/app/src/voxnexus/jniLibs/arm64-v8a/libppocr_jni.so"
-echo "OK: $out"
+echo "OK: $out (RapidOCRLite ref $RAPIDOCRLITE_REF)"

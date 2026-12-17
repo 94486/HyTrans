@@ -1,0 +1,103 @@
+// 真机 CDP 冒烟入口：自动启动/查找 App、adb forward、解析 WebView DevTools URL 并运行检查脚本。
+// Usage: node scripts/smoke/run.js <hymt|vox|com.hytrans.app|com.hytrans.vox> [ui|translate]
+const { spawnSync, spawn } = require('child_process');
+const fs = require('fs');
+const net = require('net');
+const path = require('path');
+
+const ROOT = path.resolve(__dirname, '../..');
+const TARGETS = {
+  hymt: { pkg: 'com.hytrans.app', activity: '.MainActivity' },
+  vox: { pkg: 'com.hytrans.vox', activity: 'com.hytrans.app.MainActivity' },
+  'com.hytrans.app': { pkg: 'com.hytrans.app', activity: '.MainActivity' },
+  'com.hytrans.vox': { pkg: 'com.hytrans.vox', activity: 'com.hytrans.app.MainActivity' },
+};
+const targetArg = process.argv[2] || 'hymt';
+const checkArg = process.argv[3] || 'ui';
+const target = TARGETS[targetArg];
+if (!target) {
+  console.error('Unknown target:', targetArg, 'expected hymt|vox|com.hytrans.app|com.hytrans.vox');
+  process.exit(2);
+}
+const CHECK_SCRIPTS = {
+  ui: 'check_ui.js',
+  translate: 'check_translate.js',
+};
+const checkFile = CHECK_SCRIPTS[checkArg];
+if (!checkFile) {
+  console.error('Unknown check:', checkArg, 'expected ui|translate');
+  process.exit(2);
+}
+
+function findAdb() {
+  const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+  if (sdk) {
+    const exe = process.platform === 'win32' ? 'adb.exe' : 'adb';
+    const cand = path.join(sdk, 'platform-tools', exe);
+    if (fs.existsSync(cand)) return cand;
+  }
+  return process.platform === 'win32' ? 'adb.exe' : 'adb';
+}
+const adb = findAdb();
+function sh(args, opts = {}) {
+  const r = spawnSync(adb, args, { encoding: 'utf8', ...opts });
+  if (r.error) throw r.error;
+  return { status: r.status, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const port = srv.address().port;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+async function fetchWsUrl(port) {
+  for (let i = 0; i < 30; i++) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/json/list`);
+      const list = await res.json();
+      const page = list.find(p => (p.url || '').includes('index.html')) || list.find(p => p.type === 'page');
+      if (page && page.webSocketDebuggerUrl) return page.webSocketDebuggerUrl;
+    } catch (e) { /* retry */ }
+    await sleep(300);
+  }
+  return null;
+}
+
+(async () => {
+  let forwardPort = null;
+  try {
+    sh(['shell', 'am', 'start', '-n', `${target.pkg}/${target.activity}`]);
+    await sleep(800);
+    let pid = '';
+    for (let i = 0; i < 20; i++) {
+      const r = sh(['shell', 'pidof', target.pkg]);
+      pid = r.out.split(/\s+/)[0];
+      if (pid) break;
+      await sleep(300);
+    }
+    if (!pid) throw new Error(`process not found: ${target.pkg}`);
+    forwardPort = await freePort();
+    const fw = sh(['forward', `tcp:${forwardPort}`, `localabstract:webview_devtools_remote_${pid}`]);
+    if (fw.status !== 0) throw new Error(`adb forward failed: ${fw.err}`);
+    const wsUrl = await fetchWsUrl(forwardPort);
+    if (!wsUrl) throw new Error('WebView DevTools URL not found');
+    console.log(`target=${target.pkg} pid=${pid} check=${checkFile}`);
+    const script = path.join(__dirname, checkFile);
+    const child = spawn(process.execPath, [script, wsUrl], { stdio: 'inherit', cwd: ROOT });
+    child.on('exit', code => {
+      try { sh(['forward', '--remove', `tcp:${forwardPort}`]); } catch (e) { /* ignore */ }
+      process.exit(code == null ? 1 : code);
+    });
+  } catch (e) {
+    console.error('SMOKE_RUN_ERROR', e.message || e);
+    if (forwardPort) {
+      try { sh(['forward', '--remove', `tcp:${forwardPort}`]); } catch (err) { /* ignore */ }
+    }
+    process.exit(1);
+  }
+})();

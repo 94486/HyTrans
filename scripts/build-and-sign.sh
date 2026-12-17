@@ -46,6 +46,7 @@ fi
 
 if command -v node >/dev/null 2>&1; then
   node --check app/src/main/assets/www/app.js
+  node --check app/src/main/assets/www/ocr.js
   echo "JS syntax OK"
 fi
 
@@ -55,8 +56,13 @@ else
   gradle --no-daemon --console=plain assembleHymtDebug assembleVoxnexusDebug
 fi
 
-HY_VER="$(grep -E 'versionName' app/build.gradle | head -1 | sed -E 's/.*"([^"]+)".*/\1/')"
-VOX_VER="$(grep -A4 'voxnexus {' app/build.gradle | grep -E 'versionName' | head -1 | sed -E 's/.*"([^"]+)".*/\1/')"
+if [ ! -f version.properties ]; then
+  echo "ERROR: version.properties missing" >&2
+  exit 1
+fi
+ver_prop() { grep -m1 "^$1=" version.properties | cut -d= -f2- | tr -d '\r'; }
+HY_VER="$(ver_prop hymt.versionName)"
+VOX_VER="$(ver_prop voxnexus.versionName)"
 OUT_DIR="dist"
 mkdir -p "$OUT_DIR"
 
