@@ -50,7 +50,8 @@ HyTrans/
 │   ├─ ARCHITECTURE.md             # 代码结构、双版本机制、Bridge API、事件协议
 │   ├─ NATIVE_LIBS.md              # 原生库清单、来源、改动与 16KB 对齐
 │   ├─ NPU_QNN.md                  # 骁龙 Hexagon NPU 接入与实测
-│   └─ CHANGELOG.md                # 版本变更记录
+│   ├─ CHANGELOG.md                # 版本变更记录
+│   └─ experiments/PARAKET_QNN_BENCH.md # Parakeet TDT QNN/NPU 对比测试报告
 └─ app/
    ├─ build.gradle                 # 版本号与 flavor（hymt / voxnexus）
    └─ src/
