@@ -76,7 +76,7 @@ cd resources && sha256sum -c SHA256SUMS
 
 ### 3.1 HyTrans（`com.hytrans.app`）
 ```bash
-adb install -r dist/HyTrans-1.9.0-debug.apk
+adb install -r dist/HyTrans-1.9.1-debug.apk
 # 启动一次 HyTrans 后：
 adb push resources/models/Hy-MT3-1.8B-Q4_K_M.gguf /sdcard/Android/data/com.hytrans.app/files/models/
 adb push resources/models/SenseVoice/model.int8.onnx /sdcard/Android/data/com.hytrans.app/files/asr/
@@ -86,7 +86,7 @@ adb push resources/models/SenseVoice/tokens.txt /sdcard/Android/data/com.hytrans
 
 ### 3.2 VoxTrans（`com.hytrans.vox`）
 ```bash
-adb install -r dist/VoxTrans-1.3.0-debug.apk
+adb install -r dist/VoxTrans-1.3.1-debug.apk
 # 启动一次 VoxTrans 后：
 adb push resources/models/VoxNexus-MT-0.6B-Q4_0.gguf /sdcard/Android/data/com.hytrans.vox/files/models/
 adb push resources/models/SenseVoice/model.int8.onnx /sdcard/Android/data/com.hytrans.vox/files/asr/

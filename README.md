@@ -5,9 +5,9 @@
 面向 Android 的**完全离线翻译应用**：文本翻译、文档翻译、语音输入翻译、面对面「对讲」、系统 TTS 朗读、术语表与历史记录；全部在本机完成推理。
 
 **当前定版（2026-12-17）**：
-- **HyTrans 离线翻译**：`com.hytrans.app`，版本 **1.9.0**（versionCode 21），Hy-MT3-1.8B Q4_K_M，完整功能。
-- **VoxTrans 离线翻译（备选）**：`com.hytrans.vox`，版本 **1.3.0**（versionCode 11），VoxNexus-MT-0.6B Q4_0，轻量快速，可与 HyTrans 并存安装。
-- **OCR 图片翻译（v1.9.0 新增）**：两个版本均内置 **PP-OCRv6 small**（RapidOCRLite CPU，约 30 MB：det/rec/dict + 可选 cls），图片识别后自动翻译，结果可保存为 **TXT / MD / DOCX**；切到 OCR 页自动卸载 ASR 引擎，仅保留翻译模型 + OCR 模型。
+- **HyTrans 离线翻译**：`com.hytrans.app`，版本 **1.9.1**（versionCode 22），Hy-MT3-1.8B Q4_K_M，完整功能。
+- **VoxTrans 离线翻译（备选）**：`com.hytrans.vox`，版本 **1.3.1**（versionCode 12），VoxNexus-MT-0.6B Q4_0，轻量快速，可与 HyTrans 并存安装。
+- **OCR 图片翻译（v1.9.0 新增）**：两个版本均内置 **PP-OCRv6 small**（RapidOCRLite CPU，约 30 MB：det/rec/dict + 可选 cls），图片识别后自动翻译，结果可保存为 **TXT / MD / DOCX**；切到 OCR 页保留已加载的 ASR 模型（不自动卸载，性能够用），翻译模型 + OCR 模型协同工作。
 - 语音识别：默认 **SenseVoice-Small**（中/英/日/韩/粤）；新增可选 **Parakeet TDT 0.6B v3 Q4_K_M（483MB，25 种欧洲语言）** 外语语音引擎，按源语言自动路由；Qwen3-ASR 经真机验证后放弃（详见 `docs/FINAL_REPORT.md`）。
 - 支持 ABI：`arm64-v8a`；最低 Android 10（API 29）；targetSdk 34；compileSdk 35。
 - 验证设备：Lenovo TB710FU（骁龙 8 Gen 3 / SM8650Q / Android 16）；REDMI K80 Ultra（天玑 9400+ / MT6991 / Android 17）。
@@ -28,8 +28,8 @@ HyTrans/
 ├─ third_party/parakeet_jni/       # Parakeet JNI 包装源码与 CMake
 ├─ third_party/ppocr_jni/          # RapidOCRLite JNI 包装源码与 CMake
 ├─ dist/
-│   ├─ HyTrans-1.9.0-debug.apk     # 主应用预构建包（约 90 MB）
-│   └─ VoxTrans-1.3.0-debug.apk    # 备选应用预构建包（约 50 MB）
+│   ├─ HyTrans-1.9.1-debug.apk     # 主应用预构建包（约 90 MB）
+│   └─ VoxTrans-1.3.1-debug.apk    # 备选应用预构建包（约 50 MB）
 ├─ resources/                      # 离线模型 + 原始引擎资源 + 许可证（约 3.5 GB）
 │   ├─ models/Hy-MT3-1.8B-Q4_K_M.gguf（1286 MB）
 │   ├─ models/VoxNexus-MT-0.6B-Q4_0.gguf（346 MB）
@@ -99,15 +99,15 @@ BT="$ANDROID_HOME/build-tools/36.0.0"
 "$BT/zipalign" -f -P 16 4 app/build/outputs/apk/hymt/debug/app-hymt-debug.apk /tmp/hy.apk
 "$BT/apksigner" sign --ks keystore/debug.keystore --ks-pass pass:android \
   --key-pass pass:android --ks-key-alias androiddebugkey \
-  --out dist/HyTrans-1.9.0-debug.apk /tmp/hy.apk
-"$BT/zipalign" -c -P 16 4 dist/HyTrans-1.9.0-debug.apk
-# VoxTrans 同理：app/build/outputs/apk/voxnexus/debug/app-voxnexus-debug.apk -> dist/VoxTrans-1.3.0-debug.apk
+  --out dist/HyTrans-1.9.1-debug.apk /tmp/hy.apk
+"$BT/zipalign" -c -P 16 4 dist/HyTrans-1.9.1-debug.apk
+# VoxTrans 同理：app/build/outputs/apk/voxnexus/debug/app-voxnexus-debug.apk -> dist/VoxTrans-1.3.1-debug.apk
 ```
 
 ### 3.3 安装与调试
 ```bash
-adb install -r dist/HyTrans-1.9.0-debug.apk
-adb install -r dist/VoxTrans-1.3.0-debug.apk
+adb install -r dist/HyTrans-1.9.1-debug.apk
+adb install -r dist/VoxTrans-1.3.1-debug.apk
 adb logcat -s HyTrans:* AndroidRuntime:E
 ```
 - 当前为 debug 签名（`keystore/debug.keystore`，alias `androiddebugkey`，密码 `android`），不可用于正式发布。
@@ -163,16 +163,16 @@ adb logcat -s HyTrans:* AndroidRuntime:E
   done
   ```
 - 使用：底部导航「OCR」→ 选择图片（可先选源/目标语言）→ 自动识别并翻译；识别文本可编辑后重新翻译；译文可复制、朗读、保存 TXT / MD / DOCX。
-- 模式隔离：进入 OCR 页会停止录音并卸载 SenseVoice/Parakeet；离开 OCR 页会卸载 OCR 引擎；翻译模型保持加载。
+- 模式隔离：进入 OCR 页保留已加载的 SenseVoice/Parakeet（不自动卸载）；离开 OCR 页会卸载 OCR 引擎；翻译模型保持加载。
 
 ## 5. 开发规范
 
-1. **版本号**：修改 `app/build.gradle`：`defaultConfig.versionName/versionCode` 为 HyTrans（当前 1.9.0/21），`productFlavors.voxnexus` 内为 VoxTrans（当前 1.3.0/11）；同步更新 `docs/CHANGELOG.md`。
+1. **版本号**：修改 `app/build.gradle`：`defaultConfig.versionName/versionCode` 为 HyTrans（当前 1.9.1/22），`productFlavors.voxnexus` 内为 VoxTrans（当前 1.3.1/12）；同步更新 `docs/CHANGELOG.md`。
 2. **双版本分支**：原生通过 `isVoxVariant()`（`R.string.variant_mode == "voxnexus"`）区分；前端通过 `Android.getVariant()` 与 `body.variant-voxnexus` 区分。新增功能如需区分版本，必须同时检查 `hymt` 与 `voxnexus` 两条路径。
 3. **界面**：全部在 `app/src/main/assets/www/`，无框架/无 CDN；原生与 JS 通过 `window.Android.*` + `window.onNativeEvent(e)` 通信，字段变更同步更新 `docs/ARCHITECTURE.md`。
 4. **离线**：运行时仅访问 `127.0.0.1` 或子进程 stdin/stdout；唯一联网行为是用户主动点击的「下载语音模型」。
 5. **原生库**：放在 `app/src/<flavor>/jniLibs/arm64-v8a/`，不要直接替换成品库；升级流程与 16KB/去调试段/OpenCL 处理见 `docs/NATIVE_LIBS.md`；改动后必须跑 `scripts/build-and-sign.sh` 校验对齐。
-6. **OCR 图片翻译**：PP-OCRv6 small（RapidOCRLite，`third_party/ppocr_jni` + `scripts/build-ppocr-jni.sh`）；模型放 `Android/data/<包名>/files/ocr/`，可在设置页下载/导入。进入 OCR 页会卸载 SenseVoice/Parakeet ASR 引擎，离开 OCR 页卸载 OCR 引擎；翻译引擎保留。
+6. **OCR 图片翻译**：PP-OCRv6 small（RapidOCRLite，`third_party/ppocr_jni` + `scripts/build-ppocr-jni.sh`）；模型放 `Android/data/<包名>/files/ocr/`，可在设置页下载/导入。进入 OCR 页不卸载 SenseVoice/Parakeet（保留已加载模型），离开 OCR 页卸载 OCR 引擎；翻译引擎保留。
 7. **加速后端**：默认 `engineBackend="auto"`（骁龙自动 Hexagon，其他 CPU；失败自动回退）；不要再加入已否决的 Vulkan/OpenCL/MediaTek NPU 路径，见 `docs/NPU_QNN.md`。
 8. **语音识别**：默认 SenseVoice-Small，可选 Parakeet TDT 0.6B v3 Q4_K_M（`third_party/parakeet_jni` + `scripts/build-parakeet-jni.sh`，需 NDK r29）；Qwen3-ASR 已评估放弃，数据见 `docs/FINAL_REPORT.md`。
 9. **权限最小化**：仅 `INTERNET`、`WAKE_LOCK`、`RECORD_AUDIO`；`AndroidManifest.xml` 保留 TTS `<queries>` 声明。
@@ -188,7 +188,7 @@ adb logcat -s HyTrans:* AndroidRuntime:E
 
 ## 6. 当前能力一览
 
-| 能力 | HyTrans 1.9.0 | VoxTrans 1.3.0 |
+| 能力 | HyTrans 1.9.1 | VoxTrans 1.3.1 |
 |---|---|---|
 | 翻译模型 | Hy-MT3-1.8B Q4_K_M | VoxNexus-MT-0.6B Q4_0 |
 | 目标语言 | 78 种 | 33 种（`zh-CN→zh-Hans`、`zh-TW→zh-Hant`、`tl→fil`） |

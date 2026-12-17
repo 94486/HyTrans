@@ -1,3 +1,8 @@
+## HyTrans v1.9.1 (versionCode 22) / VoxTrans v1.3.1 (versionCode 12)
+- **OCR 模式保留 ASR 模型**：根据实测性能反馈，切换到 OCR 页时不再自动调用 `releaseAsrEngines()` 卸载 SenseVoice/Parakeet，已加载的 ASR 引擎保留在内存中，避免来回切换页面后语音识别需要重新加载；`releaseAsrEngines()` 仍保留为手动 Bridge 接口，离开 OCR 页仍会卸载 OCR 引擎，翻译模型保持加载。
+- 同步更新文档中的模式隔离说明与版本号。
+- 产物：`dist/HyTrans-1.9.1-debug.apk`（SHA-256 `718d84a33da6e748bdfae3a656fc672b43a175acac304fe7c5f629ace4ba01ec`）、`dist/VoxTrans-1.3.1-debug.apk`（SHA-256 `e8d7035272954285d8043652a6517cc0c39e152f4604063ecd2e9de572fd6e26`），均通过 16KB 对齐校验并安装到骁龙验证机。
+
 ## HyTrans v1.9.0 (versionCode 21) / VoxTrans v1.3.0 (versionCode 11)
 - **新增 OCR 图片翻译模式（PP-OCRv6 small）**：底部导航新增「OCR」页（源/目标语言、选择图片、预览、可编辑识别文本、自动流式翻译、复制/朗读、保存 **TXT / MD / DOCX**）；历史记录新增 `OCR · 文件名` 标签；输出区接入「回到底部」。
 - **OCR 引擎与模型**：接入 RapidOCRLite v5.0.0a18（纯 C++20，Apache-2.0，`libppocr_jni.so` 约 1.7 MB，源码 `third_party/ppocr_jni/`、重编脚本 `scripts/build-ppocr-jni.sh`）；支持 PP-OCRv6 small det/rec/dict（约 31 MB）与可选 PP-OCRv4 mobile cls；图片自动按 EXIF 旋转并缩放至最长边 1600，CPU 2–4 线程。设置页新增「OCR 模型」卡：`下载 OCR 模型`（ModelScope，约 30 MB）与 `导入模型文件`（多选），带进度/速度/ETA 与错误提示。
