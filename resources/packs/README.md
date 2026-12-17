@@ -1,6 +1,6 @@
 # 模型压缩包（每 App 一个离线完整包）
 
-本目录由 `scripts/build-model-packs.py` 自动生成，采用“**每个 App 一个离线完整模型包，导入一次即可**”的策略：
+本目录由 `scripts/build-model-packs.py` 自动生成，采用“**每个 App 一个离线完整模型包，导入一次即可**”的策略；App **HyTrans 1.9.9+ / VoxTrans 1.4.5+** 已支持在「设置 → 模型 → 导入模型包」选择对应 zip 一次安装：
 
 - **HyTrans**：`HyTrans-FullPack-1.0.0.zip` = Hy-MT3-1.8B + SenseVoice + PP-OCRv6 small + Parakeet CPU
 - **VoxTrans**：`VoxTrans-FullPack-1.0.0.zip` = VoxNexus-MT-0.6B + SenseVoice + PP-OCRv6 small + Parakeet CPU + Parakeet QNN（v75 条件文件）

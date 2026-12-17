@@ -141,7 +141,6 @@ let toastTimer = null;
 let pollTimer = null;
 let asrStatus = { ready: false, loaded: false, state: 'idle', recording: false };
 let parakeetStatus = { ready: false, cpuReady: false, loaded: false, size: 0, qnnSupported: false, qnnReady: false, qnnSize: 0, qnnContextReady: false, qnnReason: '', qnnLoaded: false, backend: '' };
-let bundledSyncError = '';
 let lastAsrPerf = null;
 let lastTranslatePerf = null;
 let engineLoadStartAt = 0;
@@ -385,7 +384,7 @@ function setEngineUI() {
     } else if (st === 'error') {
       detail.textContent = '启动失败：' + (engineStatus.error || '未知错误');
     } else {
-      detail.textContent = currentModel ? '模型尚未加载。点击“加载模型”启动本地推理引擎。' : '尚未选择模型，请先导入 GGUF 模型文件。';
+      detail.textContent = currentModel ? '模型尚未加载。点击“加载模型”启动本地推理引擎。' : '尚未选择模型，请先导入模型包或 GGUF 模型文件。';
     }
   }
   const btnStart = $('#btnEngineStart');
@@ -648,7 +647,7 @@ function maybeFallbackEngine() {
 
 function startEngine(modelPath, backend) {
   if (!window.Android) { toast('请在 Android App 中使用本地引擎'); return; }
-  if (!modelPath) { toast(isVoxVariant() ? '请先导入 VoxNexus-MT GGUF 模型文件' : '请先导入 GGUF 模型文件'); return; }
+  if (!modelPath) { toast(isVoxVariant() ? '请先导入 VoxTrans-FullPack 模型包（或 VoxNexus GGUF）' : '请先导入 HyTrans-FullPack 模型包（或 Hy-MT3 GGUF）'); return; }
   engineLoadStartAt = performance.now();
   lastEngineLoadMs = null;
   lastTranslatePerf = null;
@@ -706,7 +705,7 @@ async function ensureEngineReady() {
   if (engineStatus.status === 'ready' && engineStatus.port) return engineStatus.port;
   if (!currentModel) {
     switchTab('settings');
-    throw new Error(isVoxVariant() ? '请先在「设置」中导入 VoxNexus-MT GGUF 模型' : '请先在「设置」中导入 Hy-MT3 GGUF 模型');
+    throw new Error(isVoxVariant() ? '请先在「设置」中导入 VoxTrans-FullPack 模型包（或 VoxNexus GGUF）' : '请先在「设置」中导入 HyTrans-FullPack 模型包（或 Hy-MT3 GGUF）');
   }
   if (engineStatus.status !== 'loading') {
     startEngine(currentModel);
@@ -736,10 +735,9 @@ function renderModels() {
     list.innerHTML = '';
     if (empty) {
       empty.hidden = false;
-      if (bundledSyncError) empty.textContent = '内置模型释放失败：' + bundledSyncError + '（可清理存储后重试或手动导入）';
-      else empty.textContent = isVoxVariant()
-        ? '内置 VoxNexus 模型准备中…（也可手动导入 GGUF）'
-        : '尚未导入翻译模型（请点击右上角导入 Hy-MT3 GGUF）';
+      empty.textContent = isVoxVariant()
+        ? '尚未导入模型（请点击「导入模型包」选择 VoxTrans-FullPack）'
+        : '尚未导入模型（请点击「导入模型包」选择 HyTrans-FullPack）';
     }
     return;
   }
@@ -751,11 +749,11 @@ function renderModels() {
       <div class="model-radio"></div>
       <div class="model-info">
         <div class="model-name">${esc(m.name)}</div>
-        <div class="model-meta">${m.bundled ? '内置 · ' : ''}${fmtSize(m.size)} · ${loaded ? '当前使用 · 已加载' : active ? '当前使用' : '未加载'}</div>
+        <div class="model-meta">${fmtSize(m.size)} · ${loaded ? '当前使用 · 已加载' : active ? '当前使用' : '未加载'}</div>
       </div>
       <div class="model-actions">
         <button class="icon-btn" data-model-act="load" type="button">加载</button>
-        ${m.bundled ? '' : '<button class="icon-btn" data-model-act="del" type="button">删除</button>'}
+        <button class="icon-btn" data-model-act="del" type="button">删除</button>
       </div>
     </div>`;
   }).join('');
@@ -1713,6 +1711,35 @@ window.onNativeEvent = function (e) {
       hideImportProgress();
       toast('导入失败：' + (e.error || '未知错误'), 3500);
       break;
+    case 'modelPackImported': {
+      hideImportProgress();
+      if (Array.isArray(e.models)) {
+        models = e.models;
+        if (deviceInfo) deviceInfo.models = models;
+      }
+      if (e.asr) { asrStatus = { ...asrStatus, ...e.asr }; renderAsrUI(); }
+      if (e.ocr) { ocrStatus = { ...ocrStatus, ...e.ocr }; renderOcrUI(); }
+      if (e.parakeet) { parakeetStatus = { ...parakeetStatus, ...e.parakeet }; renderParakeetUI(); }
+      renderModels();
+      let packMsg = '模型包已导入：' + (e.displayName || e.packId || '');
+      if (e.skipped) packMsg += `（跳过 ${e.skipped} 个不适用当前设备的文件）`;
+      toast(packMsg, 3500);
+      const tp = e.translationPath || '';
+      if (tp) {
+        currentModel = tp;
+        settings.model = tp;
+        saveSettings();
+        renderModels();
+        startEngine(tp);
+      }
+      refreshParakeetStatus();
+      refreshRuntimeInfo();
+      break;
+    }
+    case 'modelPackError':
+      hideImportProgress();
+      toast('导入模型包失败：' + (e.error || '未知错误'), 4500);
+      break;
     case 'modelDeleted': {
       const wasCurrent = currentModel === e.path;
       models = e.models || [];
@@ -1726,29 +1753,6 @@ window.onNativeEvent = function (e) {
       setEngineUI();
       if (wasCurrent) toast(models.length ? `模型已删除，已选中 ${models[0].name}（未加载）` : '模型已删除', 3000);
       else toast('模型已删除');
-      break;
-    }
-    case 'bundledModelsReady': {
-      bundledSyncError = e.error || '';
-      if (Array.isArray(e.models)) {
-        models = e.models;
-        if (deviceInfo) deviceInfo.models = models;
-      }
-      if (e.asr) { asrStatus = { ...asrStatus, ...e.asr }; renderAsrUI(); }
-      if (e.ocr) { ocrStatus = { ...ocrStatus, ...e.ocr }; renderOcrUI(); }
-      renderModels();
-      if (e.changed) {
-        if (e.modelChanged && e.modelName) toast('已释放内置模型：' + e.modelName);
-        else if (e.asrChanged || e.ocrChanged) toast('内置语音/OCR 模型已就绪');
-      }
-      if (!currentModel && models.length) {
-        const pick = models.find(m => m.bundled) || models[0];
-        currentModel = pick.path;
-        settings.model = currentModel;
-        saveSettings();
-        renderModels();
-        startEngine(currentModel);
-      }
       break;
     }
     case 'fileText':
@@ -2489,6 +2493,16 @@ function bindEvents() {
     if (bar) bar.style.width = '0%';
     if (window.Android) Android.importModel(); else toast('请在 App 中使用');
   });
+  $('#btnImportModelPack').addEventListener('click', () => {
+    if (!window.Android || typeof Android.importModelPack !== 'function') { toast('请在 App 中使用'); return; }
+    const ta = $('#importProgress');
+    if (ta) ta.hidden = false;
+    const txt = $('#importProgressText');
+    if (txt) txt.textContent = '请选择对应 App 的离线模型包 zip（HyTrans-FullPack / VoxTrans-FullPack）…';
+    const bar = $('#importProgressBar');
+    if (bar) bar.style.width = '0%';
+    try { Android.importModelPack(); } catch (e) { toast('无法打开文件选择器：' + e); }
+  });
   $('#modelList').addEventListener('click', ev => {
     const item = ev.target.closest('.model-item');
     if (!item) return;
@@ -2612,7 +2626,7 @@ function bindEvents() {
   });
 
   $('#btnEngineStart').addEventListener('click', () => {
-    if (!currentModel) { toast('请先导入 GGUF 模型文件'); return; }
+    if (!currentModel) { toast('请先导入模型包或 GGUF 模型文件'); return; }
     startEngine(currentModel);
   });
   $('#btnEngineStop').addEventListener('click', () => {

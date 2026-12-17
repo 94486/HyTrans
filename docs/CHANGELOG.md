@@ -1,3 +1,12 @@
+## HyTrans v1.9.9 (versionCode 30) / VoxTrans v1.4.5 (versionCode 20)
+- **离线完整模型包方案落地**：
+  - APK 移除内置模型恢复轻量：HyTrans 约 90 MiB、VoxTrans 约 135 MiB；每个 App 只保留一个离线完整模型包（`HyTrans-FullPack-1.0.0.zip` 2.11 GB / `VoxTrans-FullPack-1.0.0.zip` 1.74 GB），一次导入全部模型。
+  - 设置页模型卡新增「导入模型包」按钮与说明；新增 `Android.importModelPack()`（SAF 选 zip）及流式安装器：校验 `manifest.json`（首条目）、schema/App 变体/设备约束/路径安全/空间（含 QNN context 余量）、逐文件 size+SHA-256，`.packpart` 临时文件 + 原子替换，失败清理不覆盖旧模型；QNN 文件按设备约束安装/跳过并清理旧 context；完成后重置 ASR/OCR/引擎状态、刷新模型列表并自动启动翻译模型。
+  - 事件新增 `modelPackImported` / `modelPackError`；进度复用 `modelImportProgress`；保留单文件 GGUF/ASR/OCR/QNN 导入下载作为高级备用；移除 `BundledModels` 与 `bundledModelsReady` 逻辑。
+- **模型包**：`resources/packs/` 仅保留两个 FullPack + `index.json`/`manifests`/`SHA256SUMS`/`README.md`；`build-model-packs.py` 同步精简；`verify-release.sh` 改为检查 APK 不含 `assets/bundled/` 且索引仅含两个 FullPack。
+- **真机验收（骁龙 8 Gen 3，Android 16）**：通过系统文件选择器分别导入 VoxTrans-FullPack 与 HyTrans-FullPack：均触发 `modelPackImported`、逐文件 SHA-256 与源一致（VoxNexus/Parakeet CPU/Hy-MT3），VoxTrans 安装 QNN 4 文件（`skipped=0`）到内部目录；翻译冒烟通过（HyTrans 0.29s / 37.9 tok/s，VoxTrans 0.52–0.86s）；`hymt/vox ui|translate`、`ci.sh`、`verify-release.sh` 通过；天玑未连接。
+- 产物：`dist/HyTrans-1.9.9-debug.apk`（SHA-256 `9cb00b6102ef6bbf52e52d26a20b61186b15559e606e93809eeef87e72fe0001`，94,416,954 字节 ≈ 90 MiB）、`dist/VoxTrans-1.4.5-debug.apk`（SHA-256 `6c328045f7f20ae7e40e120589b1f46fe673fcfb8a0d7ec3ea5f0761c5d082b4`，141,307,435 字节 ≈ 135 MiB），安装到骁龙验证机并推送 `/sdcard/Download/`。
+
 ## HyTrans v1.9.8 (versionCode 29) / VoxTrans v1.4.4 (versionCode 19)
 - **单 App 稳定优先收敛**：
   - 跨 App HTP 互斥广播前先检查对端 App 是否安装；未安装时不发广播、不等待 350 ms，单 App 用户不承担跨 App 延迟。

@@ -1,6 +1,6 @@
 # 模型与引擎选型依据（供对比、验证与迭代）
 
-> 对应版本：HyTrans **1.9.8**（versionCode 29） / VoxTrans **1.4.4**（versionCode 19）
+> 对应版本：HyTrans **1.9.9**（versionCode 30） / VoxTrans **1.4.5**（versionCode 20）
 > 更新日期：2026-12-17
 > 相关文档：[DEVELOPMENT_LOGIC.md](DEVELOPMENT_LOGIC.md)、[FINAL_REPORT.md](FINAL_REPORT.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[RUNTIME_TEST_MATRIX.md](RUNTIME_TEST_MATRIX.md)、[NATIVE_LIBS.md](NATIVE_LIBS.md)、[NPU_QNN.md](NPU_QNN.md)、[experiments/PARAKET_QNN_BENCH.md](experiments/PARAKET_QNN_BENCH.md)
 
@@ -98,11 +98,11 @@
 
 ---
 
-### 3.5 模型交付方式选型：小模型内置 + 大模型手动（v1.9.6 / v1.4.2）
-- **单 App 独立运行优先**：用户通常二选一，两个 App 都可单独安装使用；对端未安装时跨 App 广播与等待直接跳过（不增加启动/识别延迟）。
-- **内置**：SenseVoice-Small（约 228 MiB）与 PP-OCRv6 small（约 32 MiB）两版本共用；VoxNexus-MT-0.6B Q4_0（约 346 MiB）仅 VoxTrans。首次启动自动释放到应用目录（`BundledModels`），已有有效文件不覆盖；VoxNexus 标记内置且不可删除。目的：安装后零配置可用翻译/语音/OCR，降低普通用户因目录/Android 15/16 FUSE/多文件导入出错的门槛。
-- **手动**：HY-MT3-1.8B Q4_K_M（1286 MB）体积最大且 HyTrans 可按质量/可选 Huihui 模型替换，保留手动导入/加载；Parakeet CPU（463 MB）与 Parakeet QNN（596 MB + context）属于按设备能力/语种选择的变体模型，也不内置（VoxTrans 仅骁龙 HTP v75 可选 QNN，天玑/其他设备用 CPU）。
-- **取舍**：APK 体积增大（HyTrans 约 349 MiB、VoxTrans 约 740 MiB），首次启动额外解压约 270/634 MB；换取开箱即用与低安装错误率。CI 无 `resources/models/` 时跳过打包，但 release 校验强制要求内置 assets。
+### 3.5 模型交付方式：每 App 一个离线完整模型包（v1.9.9 / v1.4.5 最终方案）
+- **APK 轻量**：不内置任何模型（HyTrans 约 90 MiB / VoxTrans 约 135 MiB），避免 349/740 MiB 大包与首次启动后台解压等待。
+- **模型包只保留两个 App 版本**：`HyTrans-FullPack-1.0.0.zip`（Hy-MT3 + SenseVoice + PP-OCRv6 small + Parakeet CPU，2.11 GB）与 `VoxTrans-FullPack-1.0.0.zip`（VoxNexus + SenseVoice + PP-OCRv6 small + Parakeet CPU + Parakeet QNN 4 文件，1.74 GB）；不再单独打包 Huihui/Parakeet 单包。
+- **一次导入**：设置 → 模型 →「导入模型包」，流式校验 manifest/App 变体/设备约束/空间/路径安全/逐文件 SHA-256，原子替换；QNN 文件带设备约束（Qualcomm + SM8650/SM8635/SM7675 + HTP v75），不支持设备自动跳过。
+- **取舍**：首次使用多一步导入对应 FullPack，但 APK 小、安装体验与模型管理统一，后续在线下载可直接复用安装器与 `index.json` 校验流程；较之前“内置模型”方案更适合分发和版本演进。
 
 ## 4. 硬件分工与多模型协同
 
@@ -183,7 +183,7 @@
 
 ### 6.3 已有记录入口
 - 运行场景/故障/冲突矩阵：`docs/RUNTIME_TEST_MATRIX.md`
-- 内置模型交付与首次启动测试：`docs/RUNTIME_TEST_MATRIX.md`、`docs/FINAL_REPORT.md` 4.7
+- 模型包导入与交付测试：`docs/RUNTIME_TEST_MATRIX.md`、`docs/FINAL_REPORT.md` 4.10、`resources/packs/README.md`
 - Parakeet QNN vs CPU 完整数据：`docs/experiments/PARAKET_QNN_BENCH.md`
 - 版本验收与端到端速度：`docs/FINAL_REPORT.md`
 - 原生库来源/体积/对齐：`docs/NATIVE_LIBS.md`
