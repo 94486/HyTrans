@@ -1,5 +1,7 @@
 # HyTrans / VoxTrans 架构与接口说明（定版）
 
+> 模型、推理引擎与硬件后端（NPU/CPU/GPU）的选型依据、否决方案、实测数据与重评估条件见 [ENGINE_SELECTION.md](ENGINE_SELECTION.md)。
+
 ## 1. 总体结构
 
 一套代码通过 Gradle product flavor 产出两个可并存安装的 App：

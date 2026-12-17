@@ -51,6 +51,7 @@ HyTrans/
 │   └─ README.md + SHA256SUMS
 ├─ docs/
 │   ├─ FINAL_REPORT.md             # ★ 定版方案、真机实测、取舍与部署注意
+│   ├─ ENGINE_SELECTION.md         # ★ 模型/引擎/硬件分工选型依据与验证方法
 │   ├─ ARCHITECTURE.md             # 代码结构、双版本机制、Bridge API、事件协议
 │   ├─ NATIVE_LIBS.md              # 原生库清单、来源、改动与 16KB 对齐
 │   ├─ NPU_QNN.md                  # 骁龙 Hexagon NPU 接入与实测
@@ -190,7 +191,7 @@ adb logcat -s HyTrans:* AndroidRuntime:E
 
 1. **版本号**：只修改根目录 `version.properties`（或运行 `scripts/bump-version.sh <hyVer> <hyCode> <voxVer> <voxCode>`）；Gradle、`build-and-sign.sh|ps1`、`verify-release.sh` 与关于页版本号（`getDeviceInfo().versionName` 注入）全部读取同一份版本源，不再手改 HTML/JS/脚本；随后同步更新 `docs/CHANGELOG.md`。
 2. **双版本分支**：原生通过 `isVoxVariant()`（`R.string.variant_mode == "voxnexus"`）区分；前端通过 `Android.getVariant()` 与 `body.variant-voxnexus` 区分。新增功能如需区分版本，必须同时检查 `hymt` 与 `voxnexus` 两条路径。
-3. **界面**：全部在 `app/src/main/assets/www/`，无框架/无 CDN；原生与 JS 通过 `window.Android.*` + `window.onNativeEvent(e)` 通信，字段变更同步更新 `docs/ARCHITECTURE.md`。
+3. **界面**：全部在 `app/src/main/assets/www/`，无框架/无 CDN；原生与 JS 通过 `window.Android.*` + `window.onNativeEvent(e)` 通信，字段变更同步更新 `docs/ARCHITECTURE.md`；模型、引擎或硬件后端选型变更必须同步更新 `docs/ENGINE_SELECTION.md`（取舍理由、实测数据与重评估条件）。
 4. **离线**：运行时仅访问 `127.0.0.1` 或子进程 stdin/stdout；唯一联网行为是用户主动点击的「下载语音模型」。
 5. **原生库**：放在 `app/src/<flavor>/jniLibs/arm64-v8a/`，不要直接替换成品库；升级流程与 16KB/去调试段/OpenCL 处理见 `docs/NATIVE_LIBS.md`；改动后必须跑 `scripts/build-and-sign.sh` 校验对齐。
 6. **OCR 图片翻译**：PP-OCRv6 small（RapidOCRLite，`third_party/ppocr_jni` + `scripts/build-ppocr-jni.sh`）；模型放 `Android/data/<包名>/files/ocr/`，可在设置页下载/导入。进入 OCR 页不卸载 SenseVoice/Parakeet（保留已加载模型），离开 OCR 页卸载 OCR 引擎；翻译引擎保留。
@@ -234,6 +235,7 @@ adb logcat -s HyTrans:* AndroidRuntime:E
 ## 7.1 工程与发布
 - Git 仓库已初始化，按版本打定版标签（最新 `v1.9.4`，提交作者：略懂的大龙猫）；模型与 APK 二进制不入库。
 - 核心逻辑拆分：`ModelStore`（模型目录/收集/GGUF 与 QNN 校验）、`AsrController`（双 ASR 路由/QNN 与 CPU 兜底/线程/分段流式）、`ParakeetQnnEngine`（VoxTrans QNN 后端）。
+- 选型依据：为什么选择/否决各模型与引擎、骁龙/天玑硬件分工、验证方法与后续提升路线见 `docs/ENGINE_SELECTION.md`。
 
 ## 8. 分发/备份
 - 工程含资源约 4.3 GB（模型约 3.9 GiB，含 QNN 模型 596 MiB；原生库约 220 MiB；原始引擎存档约 57 MB）；`dist/` 保留历史 APK。
