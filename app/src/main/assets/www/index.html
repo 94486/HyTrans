@@ -314,10 +314,14 @@
       <div class="card">
         <div class="card-head">
           <span class="card-title">模型</span>
-          <button id="btnImportModel" class="text-btn" type="button">＋ 导入 GGUF</button>
+          <div class="model-head-actions">
+            <button id="btnImportModelPack" class="text-btn" type="button">导入模型包</button>
+            <button id="btnImportModel" class="text-btn" type="button">＋ 导入 GGUF</button>
+          </div>
         </div>
+        <div id="modelPackHint" class="engine-detail">首次使用请导入对应 App 的完整模型包（一次安装全部模型；单文件导入仅作备用）</div>
         <div id="modelList" class="model-list"></div>
-        <div id="modelEmpty" class="empty-inline">尚未导入翻译模型</div>
+        <div id="modelEmpty" class="empty-inline">尚未导入模型</div>
         <div id="importProgress" class="progress-wrap" hidden>
           <div class="progress-bar"><div id="importProgressBar" class="progress-fill"></div></div>
           <span id="importProgressText"></span>

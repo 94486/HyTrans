@@ -211,7 +211,7 @@ def main():
 
     lines = []
     lines.append("# 模型压缩包（每 App 一个离线完整包）\n\n")
-    lines.append("本目录由 `scripts/build-model-packs.py` 自动生成，采用“**每个 App 一个离线完整模型包，导入一次即可**”的策略：\n\n")
+    lines.append("本目录由 `scripts/build-model-packs.py` 自动生成，采用“**每个 App 一个离线完整模型包，导入一次即可**”的策略（App HyTrans 1.9.9+ / VoxTrans 1.4.5+ 已支持设置页「导入模型包」）：\n\n")
     lines.append("- **HyTrans**：`HyTrans-FullPack-1.0.0.zip` = Hy-MT3-1.8B + SenseVoice + PP-OCRv6 small + Parakeet CPU\n")
     lines.append("- **VoxTrans**：`VoxTrans-FullPack-1.0.0.zip` = VoxNexus-MT-0.6B + SenseVoice + PP-OCRv6 small + Parakeet CPU + Parakeet QNN（v75 条件文件）\n\n")
     lines.append("> 说明：模型文件（GGUF/ONNX/QNN .so）本身已是高熵数据，zip 使用 `ZIP_STORED`（不压缩）仅作为统一容器与完整性单元，包体积不会明显小于原始模型；优势是一个包一次导入、清单统一、逐文件 SHA-256 校验、未来在线下载可复用同一安装器。\n\n")

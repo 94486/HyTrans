@@ -1,17 +1,17 @@
 # 最终方案与真机验收报告（定版）
 
 > 定版日期：2026-12-17　｜　作者：**略懂的大龙猫**
-> 结论：主应用 **HyTrans 1.9.8**、备选 **VoxTrans 1.4.4**；语音识别默认 **SenseVoice-Small**（中/英/日/韩/粤），可选 **Parakeet TDT 0.6B v3 Q4_K_M** 外语引擎（25 种欧洲语言，自动路由）；**基础模型已内置 APK（SenseVoice + PP-OCRv6 small 两版本，VoxNexus 仅 VoxTrans，首次启动自动释放；HY-MT3 仍手动导入）**；**VoxTrans 1.4.x 新增可选 Parakeet QNN（骁龙 HTP v75，CPU 自动兜底），HyTrans 保持原方案不启用 QNN**；**OCR 图片翻译模式（PP-OCRv6 small，RapidOCRLite CPU）** 结果可保存 TXT/MD/DOCX；Qwen3-ASR 经实测后放弃；SenseVoice QNN、RapidOCRLite Vulkan 暂不落地。
+> 结论：主应用 **HyTrans 1.9.9**、备选 **VoxTrans 1.4.5**；语音识别默认 **SenseVoice-Small**（中/英/日/韩/粤），可选 **Parakeet TDT 0.6B v3 Q4_K_M** 外语引擎（25 种欧洲语言，自动路由）；**离线模型包策略（APK 轻量不含模型，每个 App 导入一个 FullPack 一次安装全部模型；HyTrans-FullPack / VoxTrans-FullPack）**；**VoxTrans 1.4.x 新增可选 Parakeet QNN（骁龙 HTP v75，CPU 自动兜底），HyTrans 保持原方案不启用 QNN**；**OCR 图片翻译模式（PP-OCRv6 small，RapidOCRLite CPU）** 结果可保存 TXT/MD/DOCX；Qwen3-ASR 经实测后放弃；SenseVoice QNN、RapidOCRLite Vulkan 暂不落地。
 
 ## 1. 定版产物
 
 | 应用 | 包名 | 版本 | 模型 | APK | SHA-256 |
 |---|---|---|---|---|---|
-| **HyTrans 离线翻译** | `com.hytrans.app` | 1.9.8 (versionCode 29) | 内置 SenseVoice + PP-OCRv6 small OCR；Hy-MT3-1.8B Q4_K_M 手动导入（+ 可选 Parakeet Q4 CPU ASR） | `dist/HyTrans-1.9.8-debug.apk`（约 349 MiB） | `0572f8f4e0d1154b9762dc07b2eee827a5d8db8d1bafa436e2306b8c33c4383c` |
-| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.4.4 (versionCode 19) | 内置 VoxNexus-MT-0.6B Q4_0 + SenseVoice + PP-OCRv6 small OCR（+ 可选 Parakeet Q4 CPU / 骁龙 HTP v75 QNN） | `dist/VoxTrans-1.4.4-debug.apk`（约 740 MiB） | `30935c7cde286f7bcda1e21c4bdf6fa25b0e5233973076094c616686d6aaa828` |
+| **HyTrans 离线翻译** | `com.hytrans.app` | 1.9.9 (versionCode 30) | 轻量 APK（无模型）；导入 `HyTrans-FullPack-1.0.0.zip`（Hy-MT3 + SenseVoice + OCR + Parakeet CPU） | `dist/HyTrans-1.9.9-debug.apk`（约 90 MiB） | `9cb00b6102ef6bbf52e52d26a20b61186b15559e606e93809eeef87e72fe0001` |
+| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.4.5 (versionCode 20) | 轻量 APK（含 QNN 运行库，无模型）；导入 `VoxTrans-FullPack-1.0.0.zip`（VoxNexus + SenseVoice + OCR + Parakeet CPU + Parakeet QNN 条件文件） | `dist/VoxTrans-1.4.5-debug.apk`（约 135 MiB） | `6c328045f7f20ae7e40e120589b1f46fe673fcfb8a0d7ec3ea5f0761c5d082b4` |
 
 - 两个 APK 均已通过 `zipalign -c -P 16 4` 校验，并使用同一 `keystore/debug.keystore` 调试签名，可同时安装在同一台设备。
-- 骁龙验证机已安装最终版本：`com.hytrans.app` 1.9.8、`com.hytrans.vox` 1.4.4；首次启动已实测从 APK 自动释放 SenseVoice + OCR（HyTrans）与 VoxNexus + SenseVoice + OCR（VoxTrans），释放后 SHA-256 与 `resources/models/` 一致；HyTrans 保留手动 HY-MT3 模型，VoxTrans 已通过 SAF 导入 QNN 模型 4 文件到内部存储。`dist/` 两个最终 APK 已推送到 `/sdcard/Download/`。天玑设备本次未连接，待连接后同步安装 `HyTrans 1.9.8` / `VoxTrans 1.4.4`。
+- 骁龙验证机已安装最终版本：`com.hytrans.app` 1.9.9、`com.hytrans.vox` 1.4.5；两个 App 均已通过「导入模型包」分别导入对应 FullPack（HyTrans 2.11 GB / VoxTrans 1.74 GB）：逐文件 SHA-256 校验通过，导入后模型/ASR/OCR/引擎就绪并完成翻译冒烟（VoxTrans 0.52–0.86s；HyTrans 0.29s / 37.9 tok/s）；完整模型包已放在设备 `/sdcard/Download/HyTrans-Packs/`。`dist/` 两个最终 APK 已推送到 `/sdcard/Download/`。天玑设备本次未连接，待连接后同步安装 `HyTrans 1.9.9` / `VoxTrans 1.4.5`。
 - 验证设备：
   - **骁龙**：Lenovo TB710FU（SM8650Q / 骁龙 8 Gen 3 / Adreno 750 / Hexagon v75 / Android 16）
   - **天玑**：REDMI K80 Ultra（MT6991 / 天玑 9400+ / Android 17）
@@ -20,7 +20,7 @@
 
 > 阶段开发逻辑与核心数据总览见 [DEVELOPMENT_LOGIC.md](DEVELOPMENT_LOGIC.md)；各模型/引擎的选型理由、落选对比、硬件分工、验证规范与后续提升路线见 [ENGINE_SELECTION.md](ENGINE_SELECTION.md)。
 
-### 2.1 主应用 HyTrans 1.9.8（功能完整，保持原方案）
+### 2.1 主应用 HyTrans 1.9.9（功能完整，保持原方案）
 - **翻译模型**：Hy-MT3-1.8B Q4_K_M（1286 MB），78 种目标语言、翻译风格、术语表、历史记录、文档翻译、对讲模式。
 - **加速策略（默认「最优模式」自动选择，可手动切换，失败自动回退 CPU）**：
   - 骁龙 8 Gen 3：**Hexagon NPU**（llama.cpp 官方 b13368 Snapdragon 构建，`-ngl 99 --device HTP0`）。实测 prefill 1083.6 t/s、decode 36.3 t/s（CPU 为 115.8 / 28.3）；App 内端到端 35.7–36.5 tok/s。
@@ -30,16 +30,16 @@
 - **语音识别**：默认 SenseVoice-Small int8（228 MB，中/英/日/韩/粤），sherpa-onnx 2.0.2，4 线程；新增可选 Parakeet TDT 0.6B v3 Q4_K_M（463 MB，25 种欧洲语言），按源语言自动路由（中/英/日/韩/粤用 SenseVoice，其他欧洲语言用 Parakeet）；两个引擎按需懒加载并保留已加载实例，避免混合语言对讲反复重载。
 - **OCR 图片翻译（v1.9.0 新增）**：PP-OCRv6 small（det 9.9 MB + rec 21.2 MB + dict 75 KB + 可选 cls 0.6 MB，约 31 MB）通过 RapidOCRLite v5.0.0a18（纯 C++20，无 ONNX Runtime/OpenCV，Apache-2.0）运行在 CPU（2–4 线程）；新增底部「OCR」页与设置页 OCR 模型卡：相册选图或直接拍照识别（v1.9.2，临时照片识别后自动清理）→可编辑原文→自动流式翻译→可保存 TXT / MD / DOCX（有效 OOXML ZIP，含标题/原文/译文），历史记录标记 `OCR`，支持复制/TTS 朗读；修复未选图时预览区破图占位 bug（`.ocr-preview-wrap[hidden]`）并补充空结果提示；进入 OCR 页不自动卸载 SenseVoice/Parakeet（保留已加载 ASR 模型），离开 OCR 页卸载 OCR 引擎，翻译模型保持加载；`releaseAsrEngines` 保留为手动释放接口。
 - **可选模型**：`resources/models/Huihui-HY-MT1.5-1.8B-abliterated.Q4_K_M.gguf` 作为无限制版候选，可按需导入；默认仍推荐 Hy-MT3。
-- **内置模型**：APK 内置 SenseVoice-Small 与 PP-OCRv6 small（首次启动自动释放），翻译模型 HY-MT3 仍手动导入/加载；可选 Parakeet/QNN 不内置。
+- **模型包**：APK 不内置模型；导入 `HyTrans-FullPack-1.0.0.zip` 一次安装 Hy-MT3+SenseVoice+OCR+Parakeet CPU；单文件导入/下载仍保留作备用。
 - **QNN 策略**：HyTrans 不启用 QNN：设置页 QNN 行保持隐藏（`parakeetQnnSupported=false`，原因「仅 VoxTrans 支持 QNN 加速」），Parakeet 继续使用 CPU transcribe.cpp，翻译继续使用 Hexagon NPU / KleidiAI CPU 原方案。
 
-### 2.2 备选应用 VoxTrans 1.4.4（轻量快速 + 内置模型 + 可选 QNN ASR）
+### 2.2 备选应用 VoxTrans 1.4.5（轻量快速 + 模型包 + 可选 QNN ASR）
 - **翻译模型**：VoxNexus-MT-0.6B Q4_0（346 MB，T5Gemma2，33 语言）。
 - **引擎**：VoxNexus MT v0.1.3 官方 arm64 引擎，CPU 常驻 CLI worker 池（按语言对缓存，最多 4 个）。
 - **UI 差异**：品牌/包名/模型目录独立；隐藏术语表、翻译风格、加速后端、生成参数等不支持的 UI；语言限定 33 种（`zh-CN→zh-Hans`、`zh-TW→zh-Hant`、`tl→fil`）。
 - **OCR**：与 HyTrans 相同的 PP-OCRv6 small OCR 页（33 种语言、无自动识别源语言、支持相册选图/拍照、TXT/MD/DOCX 导出，OCR 页保留已加载 ASR 模型）。
-- **内置模型**：APK 内置 VoxNexus-MT-0.6B Q4_0、SenseVoice-Small、PP-OCRv6 small，安装后首次启动自动释放，无需手动导入基础模型；内置 VoxNexus 在模型列表标记「内置」且不可删除。
-- **Parakeet QNN（v1.4.x 新增，可选）**：在骁龙 SM8650/SM8635/SM7675（HTP v75）上可导入 sherpa-onnx QNN 模型（`libencoder.so`/`libdecoder.so`/`libjoiner.so`/`tokens.txt`，导入到内部 `files/parakeet_qnn/`），通过 sherpa-onnx 2.0.2 `provider="qnn"` + `htpPerfMode=true` 在 Hexagon NPU 上运行 Parakeet；加载/识别失败或非 HTP v75 平台自动使用 CPU GGUF。VoxTrans 翻译固定 CPU，不与 QNN 争用 HTP。QNN 运行库增加约 86 MiB；叠加内置基础模型后最终 APK 约 740 MiB（见 4.7）。
+- **模型包**：APK 不内置模型；导入 `VoxTrans-FullPack-1.0.0.zip` 一次安装 VoxNexus+SenseVoice+OCR+Parakeet CPU+Parakeet QNN（QNN 按设备约束条件安装，不支持设备自动跳过）。
+- **Parakeet QNN（v1.4.x 新增，可选）**：在骁龙 SM8650/SM8635/SM7675（HTP v75）上可导入 sherpa-onnx QNN 模型（`libencoder.so`/`libdecoder.so`/`libjoiner.so`/`tokens.txt`，导入到内部 `files/parakeet_qnn/`），通过 sherpa-onnx 2.0.2 `provider="qnn"` + `htpPerfMode=true` 在 Hexagon NPU 上运行 Parakeet；加载/识别失败或非 HTP v75 平台自动使用 CPU GGUF。VoxTrans 翻译固定 CPU，不与 QNN 争用 HTP。QNN 运行库增加约 86 MiB；轻量 APK（不含模型）约 135 MiB。
 - **限制**：不支持术语表/翻译风格，仅 33 种语言；许可为 VoxNexus MT Community License 1.0 + Gemma Terms（商业化需注册并署名，年营收 > 100 万美元需企业许可，详见 `resources/licenses/voxnexus-mt/`）；QNN 运行库受 Qualcomm 许可约束（见 `resources/licenses/qnn/`），模型 + context 约 1.2 GB 内部存储。
 - 与 HyTrans 功能差异：翻译引擎没有 Hexagon NPU 加速，但 0.6B 模型在 CPU 上已经很快；ASR 在骁龙 HTP v75 上可选 QNN 加速（HyTrans 不启用）。
 
@@ -140,7 +140,7 @@
 - 防误设置/防冲突加固：QNN 详情固定提示「勿与 HyTrans Hexagon 同用」；无 CPU 兜底时徽章显示「已就绪·无兜底」并在详情/引擎说明中警告；首次 QNN 加载提示停止 HyTrans Hexagon；QNN 导入前预检内部存储空间（模型体积 + 650 MB 首次缓存余量，已有 context 时 16 MB 余量）；`getDiagnostics()` 补充 QNN/OCR 状态字段。
 - 真机回归（骁龙 8 Gen 3，1.9.5/1.4.1）：HyTrans QNN 行保持隐藏、Hexagon 翻译 0.34s / 34.4 tok/s；VoxTrans 翻译 0.82s、QNN 就绪状态与提示正确、无 CPU 兜底警告验证通过（测试后已恢复模型文件）；`hymt/vox ui` 与 `translate` 冒烟通过；`ci.sh`、`verify-release.sh` 通过。
 
-### 4.7 基础模型内置与跨 App HTP 互斥（v1.9.6 / v1.4.2）
+### 4.7 基础模型内置与跨 App HTP 互斥（v1.9.6 / v1.4.2，历史方案；v1.9.9 起改为模型包）
 - **内置范围**：Gradle `syncBundledModels` 在构建时从 `resources/models/` 生成 APK assets：两版本共享 `assets/bundled/sensevoice/{model.int8.onnx,tokens.txt}` 与 `assets/bundled/ocr/{det,rec,dict,cls}`；仅 voxnexus flavor 追加 `assets/bundled/voxnexus/VoxNexus-MT-0.6B-Q4_0.gguf`。构建 APK：HyTrans 365,576,777 B（约 349 MiB）、VoxTrans 775,319,706 B（约 740 MiB），模型以不压缩方式打包。
 - **首次启动释放**：`BundledModels.syncAll()` 在后台复制缺失或无效文件（临时 `.part` 原子改名），已有有效文件不覆盖，避免覆盖用户手动导入的模型；复制完成后通过 `bundledModelsReady` 事件刷新模型列表并自动选中/启动内置 VoxNexus；`getDeviceInfo().models[*].bundled=true` 标记内置模型，UI 隐藏删除按钮，`deleteModel()` 拒绝删除内置模型。
 - **实测验证（骁龙 8 Gen 3）**：
@@ -161,6 +161,17 @@
 - **内置模型释放存储预检**：`BundledModels.syncAll()` 释放前按缺失内置资产总大小检查内部可用空间（预留 32 MB 余量）；不足时跳过复制并返回明确错误，`bundledModelsReady.error` 驱动模型空列表显示「内置模型释放失败：…（可清理存储后重试或手动导入）」，避免写满存储或留下半成品；`getDiagnostics()` 增加 `bundledSynced/bundledError`。
 - **回归（骁龙 8 Gen 3）**：`hymt/vox ui|translate` 冒烟通过（HyTrans 0.45s / 34.2 tok/s，VoxTrans 1.05s）；内置模型/SenseVoice/OCR 状态正常；`ci.sh`、`verify-release.sh` 通过。
 
+### 4.10 离线完整模型包方案最终落地（v1.9.9 / v1.4.5）
+- **交付形态**：APK 不再内置模型（HyTrans 94,416,954 B ≈ 90 MiB；VoxTrans 141,307,435 B ≈ 135 MiB）；离线模型包仅保留两个 App 各自一个完整包：
+  - `resources/packs/HyTrans-FullPack-1.0.0.zip`（2,105,234,151 B）：Hy-MT3 + SenseVoice + PP-OCRv6 small + Parakeet CPU。
+  - `resources/packs/VoxTrans-FullPack-1.0.0.zip`（1,743,962,645 B）：VoxNexus + SenseVoice + PP-OCRv6 small + Parakeet CPU + Parakeet QNN 4 文件（QNN 文件在 manifest 带 `deviceConstraints`：Qualcomm + SM8650/SM8635/SM7675 + HTP v75；不匹配设备跳过且不占内部存储）。
+- **App 导入实现**：设置 → 模型 →「导入模型包」(`Android.importModelPack()`) → SAF 选择 zip；流式读取 `manifest.json`（首条目），校验 schema/App 变体/设备约束/路径安全（防 Zip Slip）/可用空间（安装体积 + QNN context 余量 + 32 MB），逐个条目边解压边计算 size/SHA-256，写入目标目录 `.packpart`；全部通过后原子替换，清理旧 QNN context，重置 ASR/OCR 引擎并刷新模型/ASR/OCR/引擎状态；失败清理临时文件且不覆盖旧模型。支持取消/错误提示与进度显示（复用 `modelImportProgress`）。
+- **真机验收（骁龙 8 Gen 3，Android 16）**：
+  - VoxTrans 通过系统文档选择器选择 `/sdcard/Download/HyTrans-Packs/VoxTrans-FullPack-1.0.0.zip` 导入成功：`modelPackImported`，`skipped=0`（QNN 4 文件装入内部 `files/parakeet_qnn/`），模型/ASR/OCR 就绪；VoxNexus/Parakeet CPU 文件 SHA-256 与 `resources/packs` 一致；翻译冒烟通过（0.52–0.86s）。
+  - HyTrans 同法导入 `HyTrans-FullPack-1.0.0.zip` 成功：Hy-MT3/Parakeet CPU SHA-256 一致，模型列表/ASR/OCR 就绪；Hexagon 翻译冒烟通过（0.29s / 37.9 tok/s）。
+  - `hymt/vox ui|translate` 冒烟通过；`ci.sh`、`verify-release.sh`（检查 APK 不含 `assets/bundled/`、index 仅两个 FullPack）通过；天玑未连接（QNN 跳过逻辑为代码/设备约束路径，待天玑复测）。
+- 模型包与构建：`scripts/build-model-packs.py` 可重复生成两个 FullPack、`index.json`、`manifests/*.json`、`SHA256SUMS`；`resources/packs/README.md` 记录格式、目录映射与后续在线下载复用方式。
+
 ## 5. 部署与模型目录注意事项
 
 - **模型不随 APK 打包**，需放在 App 外部私有目录 `Android/data/<包名>/files/models/` 或通过 App 设置页「导入 GGUF」。
@@ -180,4 +191,4 @@
 - 文档翻译与长文本在低内存设备上并发加载大模型时可能触发系统回收（建议一次只加载一个翻译引擎）。
 - OCR 为 CPU 推理且按检测框顺序拼接文本，不提供版面分析/表格还原；超长或低清图片先缩放到最长边 ≤1600 再识别，必要时可识别后手动编辑原文再翻译。
 - VoxTrans Parakeet QNN：仅骁龙 SM8650/SM8635/SM7675（HTP v75）+ 已打包 QNN v75 运行库，其他平台（含天玑及 HTP v79/v81 等）继续 CPU 兜底；首次加载需约 12–28 秒生成 NPU 缓存且占用约 1.2 GB 内部存储；QNN 固定 10 秒输入窗口，长语音依赖现有 10 秒分块流式；QNN 库再分发需遵守 Qualcomm 许可；SenseVoice QNN、RapidOCRLite Vulkan 暂未实现，HyTrans 不启用 QNN。
-- 内置模型：APK 体积明显增大（HyTrans 约 349 MiB、VoxTrans 约 740 MiB），首次启动会在应用目录额外解压约 270 MB（HyTrans）/634 MB（VoxTrans）；Parakeet CPU/QNN 仍是可选手动模型。
+- 模型包：APK 不再内置模型（约 90/135 MiB），首次使用需导入对应 FullPack（约 2.11 GB / 1.74 GB）；QNN 首次加载仍需 12–28 秒生成约 617 MB 缓存（仅首次）；模型包后续可扩展在线下载复用同一安装器。

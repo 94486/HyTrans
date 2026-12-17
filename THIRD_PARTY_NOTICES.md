@@ -21,16 +21,16 @@ HyTrans / VoxTrans 包含或依赖以下第三方组件。分发本应用或其�
 
 注：v1.6.0 起 `libllama_server.so` 为官方 `bin/llama-server` 改名，OpenCL 后端未参与链接/未随包分发；各 arm64 库的 `.debug*` 调试段已移除。`libssl.so`/`libcrypto.so` 由 Termux `libssl.so.4`/`libcrypto.so.4` 改名并修正依赖字符串。
 
-## Models（自 v1.9.6 / v1.4.2 起部分内置进 APK：SenseVoice-Small、PP-OCRv6 small 两版本；VoxNexus-MT-0.6B 仅 VoxTrans；其余模型不打包，存放于 `resources/models/` 供按需导入）
+## Models（v1.9.9 / v1.4.5 起 APK 不内置模型，模型通过 `resources/packs/` 的两个 FullPack 分发并由 App 导入；`resources/models/` 保留原始模型便于打包与手动导入）
 | 模型 | 来源 | 许可证 / 说明 |
 |---|---|---|
 | Hy-MT3-1.8B-GGUF (`Hy-MT3-1.8B-Q4_K_M.gguf`) | Tencent Hunyuan，https://modelscope.cn/models/Tencent-Hunyuan/Hy-MT3-1.8B-GGUF | Apache License 2.0（据官方仓库说明） |
-| SenseVoice-Small (`model.int8.onnx`, `tokens.txt`) | FunAudioLLM / sherpa-onnx ONNX 导出；https://modelscope.cn/models/pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue；**两版本 APK 内置** | 以模型原始仓库许可证为准（FunAudioLLM/SenseVoice）；对外分发内置该模型的 APK 前请随附上游许可/署名 |
-| VoxNexus-MT-0.6B-Q4_0 (`VoxNexus-MT-0.6B-Q4_0.gguf`) | VoxNexus MT 0.6B（T5Gemma2，33 语言）；https://huggingface.co/VoxNexus/VoxNexus-MT-0.6B-GGUF；**VoxTrans APK 内置** | VoxNexus MT Community License 1.0 + Gemma Terms of Use：非商业及评估免费；商业化需注册且年营收 ≤ 100 万美元并署名 “Powered by VoxNexus”，超过需企业许可；再分发与衍生模型受限（详见 `resources/licenses/voxnexus-mt/`）；对外分发内置该模型的 APK 前请核对并随附许可文本 |
+| SenseVoice-Small (`model.int8.onnx`, `tokens.txt`) | FunAudioLLM / sherpa-onnx ONNX 导出；https://modelscope.cn/models/pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue；**随 FullPack 模型包分发** | 以模型原始仓库许可证为准（FunAudioLLM/SenseVoice）；对外分发含该模型的模型包/APK 前请随附上游许可/署名 |
+| VoxNexus-MT-0.6B-Q4_0 (`VoxNexus-MT-0.6B-Q4_0.gguf`) | VoxNexus MT 0.6B（T5Gemma2，33 语言）；https://huggingface.co/VoxNexus/VoxNexus-MT-0.6B-GGUF；**随 VoxTrans-FullPack 模型包分发** | VoxNexus MT Community License 1.0 + Gemma Terms of Use：非商业及评估免费；商业化需注册且年营收 ≤ 100 万美元并署名 “Powered by VoxNexus”，超过需企业许可；再分发与衍生模型受限（详见 `resources/licenses/voxnexus-mt/`）；对外分发含该模型的模型包/APK 前请核对并随附许可文本 |
 | Huihui-HY-MT1.5-1.8B-abliterated (`Huihui-HY-MT1.5-1.8B-abliterated.Q4_K_M.gguf`) | huihui-ai / mradermacher GGUF；仅作为可选本地模型资源 | 以模型上游仓库许可证为准（基于 Hunyuan HY-MT1.5，请自行核对模型卡条款） |
 | Parakeet TDT 0.6B v3 Q4_K_M (`parakeet/parakeet-tdt-0.6b-v3-Q4_K_M.gguf`) | NVIDIA `nvidia/parakeet-tdt-0.6b-v3`（25 种欧洲语言）；GGUF 量化来自 `handy-computer/parakeet-tdt-0.6b-v3-gguf` | **CC-BY-4.0**（允许商用与再分发，需署名；完整许可与 NOTICE 见 `resources/models/parakeet/`） |
 | Parakeet TDT 0.6B v3 QNN (`parakeet_qnn/libencoder.so`, `libdecoder.so`, `libjoiner.so`, `tokens.txt`) | sherpa-onnx Release `asr-models-qnn-2`：`sherpa-onnx-qnn-parakeet-tdt-0.6b-v3-10s-android-aarch64`（源自 NVIDIA Parakeet TDT 0.6B v3）；仅 VoxTrans 骁龙 HTP v75 可选 | **CC-BY-4.0**（需署名；NVIDIA 模型许可与 NOTICE 见 `resources/models/parakeet/`） |
-| PP-OCRv6 small 检测/识别/字典 (`ppocr/PP-OCRv6_det_small.onnx`, `PP-OCRv6_rec_small.onnx`, `ppocrv6_dict.txt`) 与 PP-OCRv4 mobile cls (`ch_ppocr_mobile_v2.0_cls_mobile.onnx`) | RapidAI/RapidOCR ModelScope v3.10.0 / v3.9.2（上游 PaddleOCR）；**两版本 APK 内置** | Apache License 2.0（见 `resources/licenses/rapidocrlite/`） |
+| PP-OCRv6 small 检测/识别/字典 (`ppocr/PP-OCRv6_det_small.onnx`, `PP-OCRv6_rec_small.onnx`, `ppocrv6_dict.txt`) 与 PP-OCRv4 mobile cls (`ch_ppocr_mobile_v2.0_cls_mobile.onnx`) | RapidAI/RapidOCR ModelScope v3.10.0 / v3.9.2（上游 PaddleOCR）；**随 FullPack 模型包分发** | Apache License 2.0（见 `resources/licenses/rapidocrlite/`） |
 
 ## Fonts / UI
 - 界面未内置第三方字体或图标库；图标为自制内联 SVG / Android 矢量图。

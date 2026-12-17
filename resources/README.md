@@ -1,6 +1,6 @@
 # HyTrans / VoxTrans 本地资源包（模型 + 许可证 + 原始引擎文件）
 
-本目录随开发工程一起整理，包含两个版本 App 的离线模型、许可证文本，以及构建/复现原生引擎的原始存档。拷贝整个 `HyTrans` 目录后无需重新下载；自 v1.9.6 / v1.4.2 起，构建时会把 SenseVoice、PP-OCRv6 small 以及 VoxNexus（仅 VoxTrans）从本目录复制为 APK 内置 assets，其余大模型与可选模型仍不打进 APK。
+本目录随开发工程一起整理，包含两个版本 App 的离线模型、许可证文本，以及构建/复现原生引擎的原始存档。拷贝整个 `HyTrans` 目录后无需重新下载；v1.9.9 / v1.4.5 起 APK 不再内置模型；本目录的 `packs/` 提供每个 App 一个离线完整模型包（`HyTrans-FullPack-1.0.0.zip`、`VoxTrans-FullPack-1.0.0.zip`），App 通过「导入模型包」一次安装全部模型。
 
 ## 1. 目录清单
 
@@ -89,11 +89,18 @@ cd resources && sha256sum -c SHA256SUMS
 
 > **重要**：先安装并启动一次目标 App，让它自己创建 `Android/data/<包名>/files/{models,asr,ocr}` 目录，再 push 文件；先用 `adb shell mkdir` 预创建目录在部分 Android 15/16 设备上会导致 App 列举不到模型。也可以直接在 App 内用「导入」按钮选择 Download 文件。
 
-> **内置模型说明**：SenseVoice + PP-OCRv6 small 已内置两版本 APK，VoxNexus 内置 VoxTrans，首次启动自动释放；下面关于 SenseVoice/OCR/VoxNexus 的手动 push 仅用于覆盖/修复模型或测试新版模型。**HyTrans 只需手动导入 HY-MT3-1.8B**；Parakeet CPU/QNN 仍需按需手动导入。
+> **模型包说明（当前主流程）**：安装轻量 APK 后，在 App 设置 → 模型 →「导入模型包」选择 `packs/HyTrans-FullPack-1.0.0.zip`（HyTrans）或 `packs/VoxTrans-FullPack-1.0.0.zip`（VoxTrans）一次导入全部模型。下面按单模型手动 push 的说明仅作为高级/修复备用。
+
+### 3.0 导入完整模型包（推荐）
+```bash
+adb install -r dist/HyTrans-1.9.9-debug.apk   # 或 VoxTrans-1.4.5
+adb push resources/packs/HyTrans-FullPack-1.0.0.zip /sdcard/Download/   # VoxTrans 选 VoxTrans-FullPack
+# 打开 App → 设置 → 模型 → 导入模型包 → 选择对应 zip；完成后再手动导入/下载其余内容（本包已含全部必需模型）
+```
 
 ### 3.1 HyTrans（`com.hytrans.app`）
 ```bash
-adb install -r dist/HyTrans-1.9.8-debug.apk
+adb install -r dist/HyTrans-1.9.9-debug.apk
 # 启动一次 HyTrans 后：
 adb push resources/models/Hy-MT3-1.8B-Q4_K_M.gguf /sdcard/Android/data/com.hytrans.app/files/models/
 adb push resources/models/SenseVoice/model.int8.onnx /sdcard/Android/data/com.hytrans.app/files/asr/
@@ -103,7 +110,7 @@ adb push resources/models/SenseVoice/tokens.txt /sdcard/Android/data/com.hytrans
 
 ### 3.2 VoxTrans（`com.hytrans.vox`）
 ```bash
-adb install -r dist/VoxTrans-1.4.4-debug.apk
+adb install -r dist/VoxTrans-1.4.5-debug.apk
 # 启动一次 VoxTrans 后：
 adb push resources/models/VoxNexus-MT-0.6B-Q4_0.gguf /sdcard/Android/data/com.hytrans.vox/files/models/
 adb push resources/models/SenseVoice/model.int8.onnx /sdcard/Android/data/com.hytrans.vox/files/asr/
@@ -168,4 +175,4 @@ clsmobile 方向分类模型为可选；至少需要检测模型、识别模型�
 ## 6. 体积说明
 - `models/` ≈ **3.94 GiB**（4.23 GB）：Hy-MT3 1286 MB + VoxNexus 346 MB + Huihui 1081 MB + SenseVoice 228 MB + Parakeet Q4 463 MB + Parakeet QNN 596 MB + PP-OCRv6 small 31.8 MB。
 - `engine/` ≈ 57 MB；`licenses/` ≈ 0.33 MB；整个 `resources/` ≈ **4.3 GB**。
-- 整个工程另含 `app/src/*/jniLibs`（约 220 MB：hymt 87 MiB + voxnexus 132 MiB）与 `dist/` 预构建 APK（`HyTrans-1.9.8-debug.apk` 约 349 MiB（内置 SenseVoice + OCR）、`VoxTrans-1.4.4-debug.apk` 约 740 MiB（内置 VoxNexus + SenseVoice + OCR + QNN 运行库））。
+- 整个工程另含 `app/src/*/jniLibs`（约 220 MB：hymt 87 MiB + voxnexus 132 MiB）与 `dist/` 预构建 APK（`HyTrans-1.9.9-debug.apk` 约 90 MiB、`VoxTrans-1.4.5-debug.apk` 约 135 MiB（APK 不含模型）；模型包见 `packs/`：`HyTrans-FullPack-1.0.0.zip`（2.11 GB）、`VoxTrans-FullPack-1.0.0.zip`（1.74 GB））。

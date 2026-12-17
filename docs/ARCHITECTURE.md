@@ -39,9 +39,8 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 
 | 文件 | 职责 |
 |---|---|
-| `MainActivity.java` | Activity/WebView 初始化、Bridge、HyTrans llama-server 管理（CPU/Hexagon）、VoxTrans worker 池管理、ASR 录音与识别调度、Parakeet QNN 模型导入/删除（v1.4.0）、对讲事件、TTS、文件 IO、权限（v1.9.3 起使用统一 `hytrans-io` 线程池并接入崩溃日志） |
+| `MainActivity.java` | Activity/WebView 初始化、Bridge、HyTrans llama-server 管理（CPU/Hexagon）、VoxTrans worker 池管理、ASR 录音与识别调度、模型包导入（v1.9.9）、Parakeet QNN 模型导入/删除、对讲事件、TTS、文件 IO、权限（v1.9.3 起统一 `hytrans-io` 线程池并接入崩溃日志） |
 | `ModelStore.java` | 模型目录/收集/复制、GGUF/ELF 校验、SHA-256 校验支持；Parakeet QNN 内部目录与能力探测（`parakeetQnnSupported/parakeetQnnReady/parakeetQnnContextReady/parakeetAvailable`）；模型 `bundled` 标记与跨 App HTP 广播请求 |
-| `BundledModels.java` | 释放 APK 内置基础模型（SenseVoice、PP-OCRv6 small，VoxTrans 另含 VoxNexus-MT 0.6B）：缺失/无效时 `.part` 原子复制，已有有效文件不覆盖 |
 | `AsrController.java` | 双 ASR 路由、懒加载/保留、长语音分段流式、Parakeet QNN 优先与 CPU 一次性回退（`loadParakeetEngine/recognizeParakeet`） |
 | `AsrRouting.java` | ASR 语言能力/路由纯逻辑（从 `assets/asr_routes.txt` 读取配置），供 `AsrController` 与 JVM 单测使用 |
 | `OcrDocxWriter.java` | OCR 译文 DOCX（OOXML ZIP）生成，纯 Java、可单测 |
@@ -165,7 +164,7 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 | 方法 | 说明 |
 |---|---|
 | `getVariant()` | 返回 `hymt` / `voxnexus` |
-| `getDeviceInfo()` | JSON：SDK/设备/ABI/nativeDir/modelsDir/engineBinary/variant/appName/models（含 `bundled` 标记）/status/版本号/内存 |
+| `getDeviceInfo()` | JSON：SDK/设备/ABI/nativeDir/modelsDir/engineBinary/variant/appName/models/status/版本号/内存 |
 | `getRuntimeInfo()` | JSON：当前 App 进程 PSS 内存 `pssMb`、系统可用内存 `availMemMb`、Java 堆上限 `maxHeapMb`（v1.8.3 新增加载性能展示） |
 | `getSharedText()` | 接收 `ACTION_SEND` / `ACTION_PROCESS_TEXT` 文本 |
 | `startServer(modelPath, threads, ctx, optionsJson)` / `stopServer()` / `getServerStatus()` | 引擎生命周期；`optionsJson` 对 hymt 指定 backend，对 vox 忽略 backend（固定 voxnexus）；状态含 `backend/port/threads/ctx/model/error/alive` |
@@ -177,7 +176,8 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 | `getAsrRoutingConfig()` | 返回 `assets/asr_routes.txt` 文本，保证 JS 路由表与原生一致 |
 | `releaseAsrEngines()` / `releaseOcrEngine()` | 手动释放 SenseVoice+Parakeet（当前 UI 不自动调用）/ 释放 OCR 引擎（OCR 识别中跳过） |
 | `getEngineCapabilities()` | SoC/Hexagon 能力、后端可用性与 `tuned` 参数（JSON，`hytrans.engine.v2`） |
-| `listModels()` / `importModel()` / `deleteModel(path)` | GGUF 模型管理（导入按流复制并上报进度；内置模型不可删除） |
+| `listModels()` / `importModel()` / `deleteModel(path)` | GGUF 模型管理（单文件导入按流复制并上报进度；删除应用模型目录内文件） |
+| `importModelPack()` | 打开 SAF 选择对应 App 的 FullPack zip，后台校验 manifest/设备约束/SHA-256 后一次安装全部模型（v1.9.9） |
 | `pickTextFile()` / `exportText(filename, content)` / `exportOcrDocx(filename, source, translation)` | 文档导入与 SAF 导出（.md 用 `text/markdown`；OCR DOCX 生成 OOXML） |
 | `getAsrStatus()` / `startVoiceInput()` / `stopVoiceInput()` / `cancelVoiceInput()` | 普通语音输入 |
 | `startIntercomInput(side)` / `stopIntercomInput()` / `cancelIntercomInput()` | 对讲录音（带 VAD） |
@@ -200,7 +200,8 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 |---|---|---|
 | `serverStatus` | `status/port/threads/ctx/model/error/alive/backend` | 引擎状态变化（两版本共用） |
 | `modelImportProgress` / `modelImportError` / `modelImported` / `modelDeleted` | 进度、模型列表 | 模型管理 |
-| `bundledModelsReady` | `changed/asrChanged/ocrChanged/modelChanged/modelName/models/asr/ocr` | 首次启动内置模型释放完成，刷新模型/ASR/OCR 状态；若当前无模型则自动选中并启动内置模型 |
+| `modelPackImported` | `packId/displayName/packVersion/skipped/translationPath/models/asr/ocr/parakeet` | 模型包导入完成，刷新模型/ASR/OCR 状态并自动加载翻译模型 |
+| `modelPackError` | `error` | 模型包取消/格式/校验/空间/写入失败提示 |
 | `fileText` / `fileTextError` | `name/text` 或 `error` | 文档读取 |
 | `exported` / `exportError` | `name` 或 `error` | SAF 导出 |
 | `sharedText` | `text` | 分享进入 |
@@ -226,11 +227,17 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 - **UI 细节（v1.8.5）**：推理引擎/加速后端/生成参数合并为单卡（`#accelSection`/`#genSection`，VoxTrans 隐藏后两者）；ASR 下载/导入按钮处理中禁用并显示 `处理中…`，进度带平均速度与剩余时间估算；对讲页 `#icEngineA/B` 显示每侧识别引擎，不支持当前语言时麦克风禁用并带原因；输出/文档新增「回到底部」按钮（`#btnOutputBottom/#btnDocBottom`）；关于卡新增「第三方许可」弹窗与「复制诊断信息」（Bridge `getDiagnostics()` 含版本/设备/后端/模型/ASR/日志尾部）；`voxnexus.log` 超过 2MB 自动轮转；`prefers-reduced-motion` 关闭过渡动画。
 - **OCR 模式（v1.9.0，v1.9.1 保留 ASR，v1.9.2 拍照与初始界面）**：底部导航新增「OCR」页 `#tab-ocr` 与设置页「OCR 模型」卡；页面含语言卡、`#btnOcrPick/#btnOcrCamera/#ocrFileName/#ocrMeta/#ocrProgressWrap/#ocrPreviewWrap`、可编辑 `#ocrSourceText`、`#ocrResultCard/#ocrOutputText/#btnOcrBottom`、复制/朗读/保存 TXT·MD·DOCX；输出滚动接入 `jumpButtonFor`。进入 OCR 页保留 ASR 已加载状态；未选图时预览区不显示，空识别结果隐藏原文/译文卡并提示。
 
-### 9.1 内置模型释放与跨 App HTP 互斥（v1.9.6 / v1.4.2）
-- **构建阶段**：`app/build.gradle` 的 `syncBundledModels`（依赖 `preBuild`，`outputs.upToDateWhen { false }` 每次检查，避免无模型 CI 后补模型被误判 UP-TO-DATE）把 `resources/models/` 中 SenseVoice（`model.int8.onnx`、`tokens.txt`）与 PP-OCRv6 small（det/rec/dict/cls）复制到 `app/build/generated/bundledAssets/main/bundled/...`，把 `VoxNexus-MT-0.6B-Q4_0.gguf` 复制到 `bundledAssets/voxnexus/bundled/voxnexus/`；`sourceSets.main.assets` 与 `sourceSets.voxnexus.assets` 分别引用，HyTrans 不打包 VoxNexus；`androidResources.noCompress += ["so","onnx","gguf"]`。缺少 `resources/models/` 时任务跳过（CI 可构建无内置模型包），但 `verify-release.sh` 检查正式 APK 必须包含对应 assets。
-- **运行阶段**：`MainActivity.onCreate` 通过 `runIo(syncBundledModelsOnce)` 启动 `BundledModels.syncAll()`；文件缺失或小于最低有效体积阈值时用 `.part` 原子复制到 `asr/`、`ocr/`、`models/`，已有有效文件不覆盖。`WebViewClient.onPageFinished` 与后台完成回调共同触发一次 `bundledModelsReady` 事件（避免事件早于页面加载丢失）；前端更新 `models/asrStatus/ocrStatus`，若 `currentModel` 为空则自动选中 `bundled:true` 的模型并调用 `startEngine()`（VoxTrans 开箱即用；HyTrans 仍无内置翻译模型，需手动导入 HY-MT3）。`ModelStore.modelJson()` 输出 `bundled` 字段；`deleteModel()` 拒绝删除内置 VoxNexus，模型列表对其隐藏删除按钮并显示「内置」。
-- **单 App 独立性**：`ModelStore.requestStopHyTransEngine()/requestReleaseVoxQnn()` 先通过 PackageManager 检查对端包是否安装，未安装直接返回 false（不广播、不 sleep 350 ms）；`BundledModels.syncAll()` 释放前检查内部可用空间（缺失资产大小 + 32 MB），不足时设置 Result.error 并在前端模型空列表显示；`getDiagnostics()` 追加 `bundledSynced/bundledError`。
-- **跨 App HTP 互斥**：`MainActivity` 动态注册导出广播接收器（Android 13+ 使用 `RECEIVER_EXPORTED`）：HyTrans 收到 `com.hytrans.app.action.STOP_ENGINE` 且当前为 Hexagon 时调用 `stopServerInternal()`；VoxTrans 收到 `com.hytrans.vox.action.RELEASE_QNN` 时调用 `AsrController.releaseParakeetQnn()`。VoxTrans `AsrController.loadParakeetEngine()` 在 QNN 初始化前调用 `ModelStore.requestStopHyTransEngine()` 并等待 350 ms；HyTrans `startServerInternal()` 的 `serverStarter` 在 Hexagon 启动前调用 `ModelStore.requestReleaseVoxQnn()` 并等待 350 ms。HyTrans 收到 `STOP_ENGINE` 时先 `serverGen.incrementAndGet()` 再 `stopServerInternal()` + `emitStatus()`，启动线程在创建进程前检查 `gen != serverGen.get()` 直接退出（v1.9.7 修复 loading 竞态）。提示仍保留作为说明/兜底。
+### 9.1 离线模型包导入与跨 App HTP 互斥（v1.9.9 / v1.4.5）
+- **模型交付**：APK 不再内置模型；`resources/packs/` 只保留 `HyTrans-FullPack-1.0.0.zip`（Hy-MT3 + SenseVoice + PP-OCRv6 small + Parakeet CPU）与 `VoxTrans-FullPack-1.0.0.zip`（VoxNexus + SenseVoice + PP-OCRv6 small + Parakeet CPU + Parakeet QNN 4 文件）。每个 zip 根目录首条目为 `manifest.json`（schema、packId、packVersion、appVariants、files[path/kind/target/required/size/sha256，QNN 文件带 deviceConstraints/extraRequiredBytes]），其余为模型文件；`resources/packs/index.json`/`manifests/`/`SHA256SUMS` 由 `scripts/build-model-packs.py` 生成。
+- **导入流程**：`Bridge.importModelPack()` → SAF 选择 zip → `importModelPackFromUri(uri)`（后台线程）：
+  1. 流式打开 `ZipInputStream`，首条目必须为 `manifest.json`（≤2 MB）；校验 `schema=1`、`appVariants` 包含当前 `variant_mode`。
+  2. 逐文件校验路径安全（拒绝绝对路径/`..`/反斜杠）、目标目录合法（models/asr/ocr/parakeet/parakeet_qnn_internal）；`deviceConstraints` 不匹配的文件标记 skip（VoxTrans QNN 在非骁龙 HTP v75 设备跳过，不占内部存储）。
+  3. 空间预检：安装文件总大小 + 条件文件 `extraRequiredBytes`（QNN context 650 MB）+ 32 MB 余量。
+  4. 解压到目标目录 `.packpart` 临时文件，边写边算 SHA-256 并严格校验 size；跳过条目也校验 size；未知/重复条目报错。全部条目校验通过后删除旧目标并 `renameTo` 原子替换；失败清理 `.packpart`，不破坏旧模型。
+  5. 提交后：清理 QNN context（如有 QNN 文件）；重置 AsrController/OcrEngine；停止旧翻译引擎（`serverGen` 递增）并发出 `modelPackImported`（含 `translationPath`、模型/ASR/OCR/Parakeet 状态、skipped 数）。前端刷新状态，设置 `currentModel=translationPath` 并 `startEngine()`。
+  6. 进度通过 `modelImportProgress`（name/copied/total/progress）显示；错误走 `modelPackError`；取消发「已取消选择」。
+- **兼容与备用**：仍保留单文件 GGUF「＋ 导入 GGUF」及语音/OCR/QNN 单独导入/下载按钮（高级/修复用）；旧 `BundledModels`/`bundledModelsReady` 已移除；`verify-release.sh` 校验 APK 不含 `assets/bundled/` 且模型包索引仅含两个 FullPack。
+- **跨 App HTP 互斥**：`MainActivity` 动态注册导出广播接收器（Android 13+ 使用 `RECEIVER_EXPORTED`）：HyTrans 收到 `com.hytrans.app.action.STOP_ENGINE` 且当前 Hexagon 时先 `serverGen.incrementAndGet()` 再 `stopServerInternal()` + `emitStatus()`；VoxTrans 收到 `com.hytrans.vox.action.RELEASE_QNN` 时调用 `AsrController.releaseParakeetQnn()`。VoxTrans QNN 初始化前请求停止 HyTrans Hexagon（仅对端已安装才发广播并等 350 ms）；HyTrans 启动 Hexagon 前请求释放 VoxTrans QNN（仅对端已安装才等待）。HyTrans 启动线程在创建进程前检查 `gen != serverGen.get()` 退出（v1.9.7 修复 loading 竞态）。
 
 ## 10. 权限
 - `INTERNET`：WebView 访问本机回环（仅此用途）。
@@ -241,12 +248,12 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 
 ## 11. 测试要点（改动后自测）
 1. HyTrans：中↔英文本、长文本流式、停止；文档 txt/md/docx 翻译/导出；语音输入/对讲/朗读；术语表/风格/历史；加速后端 auto/cpu/hexagon 切换与自动回退。
-2. VoxTrans：品牌/标题/关于版本（`VoxTrans` / `v1.4.3`）、语言下拉 33 项且无“自动识别”、术语/风格/加速/生成参数 UI 隐藏、中英互译、超长句切分、对讲与文档路径。
+2. VoxTrans：品牌/标题/关于版本（`VoxTrans` / `v1.4.5`）、语言下拉 33 项且无“自动识别”、术语/风格/加速/生成参数 UI 隐藏、中英互译、超长句切分、对讲与文档路径。
 3. 两版本首次启动无模型时提示正常；导入模型后加载成功；`Android/data/<包名>/files/models` 目录由 App 创建（避免 shell 预创建导致不可见）。
 4. Parakeet：安装 Q4 模型后设置页显示「已就绪」；源语言德语/法语自动路由 Parakeet，中文/英语自动走 SenseVoice；`asrResult.engine` 与 `voiceEngineLabel` 一致；英文/法/德/西转写正确；未安装时 parakeet chip 禁用。
 5. 长语音：Parakeet 说 15s 以上时 `asrPartial` 在录音期间更新预览；停止后很快返回合并结果；取消后无残留 worker 输出。
 6. OCR：设置页 OCR 模型显示「已就绪/已加载」；初始 OCR 页不显示破图预览占位；进入 OCR 页不自动卸载 ASR（已加载状态保持）；相册选图与拍照均可识别→自动翻译→保存 TXT/MD/DOCX（DOCX 可被 unzip/Word 打开）；拍照取消/完成均清理临时照片；无文字结果隐藏原文/译文卡并提示；离开 OCR 页后 `getOcrStatus().loaded=false`。
 7. 工程检查：`scripts/ci.sh` 或 `./gradlew test` 通过；`node scripts/smoke/run.js hymt ui|translate`、`node scripts/smoke/run.js vox ui` 自动冒烟通过；`scripts/build-ppocr-jni.sh` 固定提交 3ee105a；版本变更只需改 `version.properties`。
 8. 构建产物通过 `zipalign -c -P 16 4` 校验，Android 16 无 16KB 对齐弹窗。
-9. 内置模型（两版本）：首次启动自动释放 SenseVoice + OCR（VoxTrans 另含 VoxNexus）；已有有效模型不被覆盖；VoxTrans 模型列表显示「内置」且不可删除；HyTrans 手动导入 HY-MT3 后正常翻译；跨 App 广播能停止 HyTrans Hexagon / 释放 Vox QNN。
+9. 模型包（两版本）：设置页出现「导入模型包」按钮；选择对应 FullPack 后校验/导入成功，模型列表、ASR、OCR、QNN 状态刷新并自动启动翻译模型；错误 App/损坏包/取消/空间不足给出明确错误且不破坏旧模型；VoxTrans 在非骁龙 HTP v75 设备跳过 QNN 文件；替换模型后旧 QNN context 清理；跨 App 广播能停止 HyTrans Hexagon / 释放 Vox QNN。
 10. Parakeet QNN（仅 VoxTrans 骁龙 SM8650/SM8635/SM7675）：设置页出现「Parakeet QNN」行，多选导入 4 个文件后显示「已就绪」、删除按钮出现；首次识别提示生成 NPU 缓存约 30 秒并以 `backend:"qnn"` 返回；删除 QNN 模型后 `qnnReady=false` 且 CPU 兜底仍可用；HyTrans 上该行保持隐藏且 `qnnSupported=false`；天玑/其他骁龙显示原因并走 CPU；未装 CPU 兜底时显示「已就绪·无兜底」警告；QNN 详情提示勿与 HyTrans Hexagon 同用；导入前检查内部存储空间。

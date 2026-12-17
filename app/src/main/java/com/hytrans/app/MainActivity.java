@@ -52,6 +52,7 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -71,6 +72,7 @@ import java.nio.charset.Charset;
 import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -102,6 +104,7 @@ public class MainActivity extends Activity {
     private static final int REQ_IMPORT_OCR = 1008;
     private static final int REQ_CAPTURE_OCR_IMAGE = 1009;
     private static final int REQ_IMPORT_PARAKEET_QNN = 1010;
+    private static final int REQ_IMPORT_MODEL_PACK = 1011;
     private static final String PARAKEET_MODEL_NAME = ModelStore.PARAKEET_MODEL_NAME;
     private static final String PARAKEET_MODEL_URL = "https://hf-mirror.com/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/main/parakeet-tdt-0.6b-v3-Q4_K_M.gguf";
     private static final long PARAKEET_MODEL_SIZE = 485_425_504L;
@@ -165,6 +168,19 @@ public class MainActivity extends Activity {
         volatile String lastError = "";
     }
 
+    private static class ModelPackFile {
+        String path;
+        String kind;
+        String target;
+        String destName;
+        String sha256;
+        long size;
+        boolean skipped;
+        boolean verified;
+        File tmp;
+        File dst;
+    }
+
     private boolean isVoxVariant() {
         return "voxnexus".equals(getString(R.string.variant_mode));
     }
@@ -195,14 +211,11 @@ public class MainActivity extends Activity {
     private volatile boolean asrBusy = false;
     private volatile boolean parakeetDownloading = false;
     private volatile boolean parakeetQnnImporting = false;
+    private volatile boolean modelPackImporting = false;
     private volatile String asrStateStr = "idle";
     private volatile String intercomSide = null;
     private ModelStore modelStore;
     private AsrController asrController;
-    private volatile boolean bundledSynced = false;
-    private volatile boolean bundledPageLoaded = false;
-    private boolean bundledAnnounced = false;
-    private BundledModels.Result bundledResult;
     private BroadcastReceiver htpPeerReceiver;
 
     private final AsrController.Listener asrListener = new AsrController.Listener() {
@@ -286,14 +299,7 @@ public class MainActivity extends Activity {
             WebView.setWebContentsDebuggingEnabled(true);
         }
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        webView.setWebViewClient(new WebViewClient() {
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                super.onPageFinished(view, url);
-                bundledPageLoaded = true;
-                announceBundledModelsIfNeeded();
-            }
-        });
+        webView.setWebViewClient(new WebViewClient());
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onConsoleMessage(android.webkit.ConsoleMessage msg) {
@@ -312,7 +318,6 @@ public class MainActivity extends Activity {
         initTts();
         registerHtpPeerReceiver();
         runIo(this::cleanupStaleOcrPhotos);
-        runIo(this::syncBundledModelsOnce);
         webView.loadUrl("file:///android_asset/www/index.html");
     }
 
@@ -342,46 +347,6 @@ public class MainActivity extends Activity {
             else registerReceiver(htpPeerReceiver, filter);
         } catch (Throwable ignored) {
             htpPeerReceiver = null;
-        }
-    }
-
-    private void syncBundledModelsOnce() {
-        BundledModels.Result r;
-        try {
-            r = BundledModels.syncAll(this, modelStore);
-        } catch (Throwable t) {
-            r = new BundledModels.Result();
-            r.error = t.getMessage() == null ? t.toString() : t.getMessage();
-        }
-        synchronized (this) {
-            bundledResult = r;
-            bundledSynced = true;
-        }
-        mainHandler.post(this::announceBundledModelsIfNeeded);
-    }
-
-    private void announceBundledModelsIfNeeded() {
-        BundledModels.Result r;
-        synchronized (this) {
-            if (!bundledPageLoaded || !bundledSynced || bundledAnnounced || bundledResult == null) return;
-            bundledAnnounced = true;
-            r = bundledResult;
-        }
-        if (r.error != null && !r.error.isEmpty()) toast("内置模型解压失败：" + r.error);
-        try {
-            JSONObject o = new JSONObject();
-            o.put("type", "bundledModelsReady");
-            o.put("changed", r.changed);
-            o.put("asrChanged", r.asrChanged);
-            o.put("ocrChanged", r.ocrChanged);
-            o.put("modelChanged", r.modelChanged);
-            o.put("modelName", r.modelName == null ? "" : r.modelName);
-            o.put("error", r.error == null ? "" : r.error);
-            o.put("models", modelStore.collectModels());
-            o.put("asr", asrJson());
-            o.put("ocr", ocrJson());
-            emit(o);
-        } catch (Exception ignored) {
         }
     }
 
@@ -2138,8 +2103,6 @@ public class MainActivity extends Activity {
                         .append(" ocrSize=").append(oc.optLong("size")).append(nl);
             } catch (Exception ignored) {
             }
-            sb.append("bundledSynced=").append(bundledSynced)
-                    .append(" bundledError=").append(bundledResult == null || bundledResult.error == null ? "" : bundledResult.error).append(nl);
             sb.append("--- llama-server.log ---").append(nl).append(tailLogText(serverLog, 1800)).append(nl);
             sb.append("--- voxnexus.log ---").append(nl).append(tailLogText(new File(getFilesDir(), "voxnexus.log"), 1200)).append(nl);
             sb.append("--- crash.log ---").append(nl).append(AppLogger.tail(new File(getFilesDir(), "crash.log"), 1200)).append(nl);
@@ -2676,6 +2639,25 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void importModelPack() {
+            mainHandler.post(() -> {
+                if (recording || asrBusy || parakeetDownloading || parakeetQnnImporting || modelPackImporting || ocrRunning) {
+                    emitModelPackError("正在处理语音或模型，请稍候");
+                    return;
+                }
+                try {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("*/*");
+                    i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"*/*"});
+                    startActivityForResult(i, REQ_IMPORT_MODEL_PACK);
+                } catch (Exception e) {
+                    emitModelPackError("无法打开文件选择器：" + e.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void deleteModel(String path) {
             try {
                 File f = new File(path).getCanonicalFile();
@@ -2685,10 +2667,6 @@ public class MainActivity extends Activity {
                 }
                 if (!allowed) {
                     toast("只能删除应用模型目录内的文件");
-                    return;
-                }
-                if (modelStore.isBundledModelName(f.getName())) {
-                    toast("内置模型不可删除");
                     return;
                 }
                 if (isServerUsing(path)) {
@@ -2898,10 +2876,16 @@ public class MainActivity extends Activity {
         }
         if (resultCode != RESULT_OK || data == null) {
             if (requestCode == REQ_IMPORT_PARAKEET_QNN) emitParakeetError("已取消选择");
+            if (requestCode == REQ_IMPORT_MODEL_PACK) emitModelPackError("已取消选择");
             if (requestCode == REQ_PICK_OCR_IMAGE || requestCode == REQ_IMPORT_OCR) emitOcrState("idle");
             return;
         }
         final Uri uri = data.getData();
+        if (requestCode == REQ_IMPORT_MODEL_PACK) {
+            if (uri == null) emitModelPackError("未选择模型包文件");
+            else runIo(() -> importModelPackFromUri(uri));
+            return;
+        }
         if (requestCode == REQ_IMPORT_ASR) {
             List<Uri> uris = new ArrayList<>();
             ClipData clip = data.getClipData();
@@ -2956,6 +2940,311 @@ public class MainActivity extends Activity {
             runIo(() -> loadTextFromUri(uri));
         } else if (requestCode == REQ_EXPORT_TEXT) {
             runIo(() -> exportToUri(uri));
+        }
+    }
+
+    private void emitModelPackError(String msg) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("type", "modelPackError");
+            o.put("error", msg == null || msg.isEmpty() ? "模型包导入失败" : msg);
+            emit(o);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void emitModelPackProgress(String name, long copied, long total) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("type", "modelImportProgress");
+            o.put("name", name);
+            o.put("copied", copied);
+            o.put("total", total);
+            int pct = total > 0 ? (int) Math.min(100, copied * 100 / total) : 0;
+            o.put("progress", pct);
+            emit(o);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static boolean isSafePackPath(String p) {
+        if (p == null || p.isEmpty() || p.startsWith("/") || p.contains("\\") || p.contains("..")) return false;
+        for (String seg : p.split("/")) {
+            if (seg.isEmpty() || ".".equals(seg) || "..".equals(seg)) return false;
+        }
+        return true;
+    }
+
+    private static String sha256Hex(MessageDigest md) {
+        byte[] d = md.digest();
+        StringBuilder sb = new StringBuilder(d.length * 2);
+        for (byte b : d) sb.append(String.format(Locale.ROOT, "%02x", b & 0xFF));
+        return sb.toString();
+    }
+
+    private boolean deviceMatchesPackConstraints(JSONObject c) {
+        if (c == null) return true;
+        String hw = Build.HARDWARE == null ? "" : Build.HARDWARE.toLowerCase(Locale.ROOT);
+        String soc = "";
+        try {
+            if (Build.VERSION.SDK_INT >= 31 && Build.SOC_MODEL != null) soc = Build.SOC_MODEL;
+        } catch (Throwable ignored) {
+        }
+        if (soc == null || soc.isEmpty()) soc = Build.BOARD == null ? "" : Build.BOARD;
+        String socU = soc.toUpperCase(Locale.ROOT);
+        if (c.optBoolean("qualcomm", false)) {
+            boolean q = hw.contains("qcom") || hw.contains("qualcomm") || socU.contains("SM8") || socU.contains("SM7");
+            if (!q) return false;
+        }
+        JSONArray sos = c.optJSONArray("socModels");
+        if (sos != null && sos.length() > 0) {
+            boolean matched = false;
+            for (int i = 0; i < sos.length(); i++) {
+                String m = sos.optString(i, "").toUpperCase(Locale.ROOT);
+                if (!m.isEmpty() && socU.contains(m)) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) return false;
+        }
+        return true;
+    }
+
+    private File packTargetFile(String target, String destName) throws IOException {
+        if (destName == null || destName.isEmpty() || destName.contains("/") || destName.contains("\\") || destName.contains("..")) {
+            throw new IOException("非法的模型文件名：" + destName);
+        }
+        switch (target) {
+            case "models":
+                return new File(modelStore.externalModelsDir(), destName);
+            case "asr":
+                return new File(modelStore.asrDir(), destName);
+            case "ocr":
+                return new File(modelStore.ocrDir(), destName);
+            case "parakeet":
+                return new File(modelStore.parakeetDir(), destName);
+            case "parakeet_qnn_internal":
+                return new File(modelStore.parakeetQnnDir(), destName);
+            default:
+                throw new IOException("模型包包含未知目标目录：" + target);
+        }
+    }
+
+    private String readZipText(ZipInputStream zis, int maxBytes) throws IOException {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        int n;
+        while ((n = zis.read(buf)) > 0) {
+            if (bos.size() + n > maxBytes) throw new IOException("manifest.json 过大");
+            bos.write(buf, 0, n);
+        }
+        return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private void importModelPackFromUri(Uri uri) {
+        if (recording || asrBusy || parakeetDownloading || parakeetQnnImporting || modelPackImporting || ocrRunning) {
+            emitModelPackError("正在处理语音或模型，请稍候");
+            return;
+        }
+        modelPackImporting = true;
+        Map<String, ModelPackFile> all = new LinkedHashMap<>();
+        List<ModelPackFile> active = new ArrayList<>();
+        boolean commitStarted = false;
+        try {
+            String variant = getString(R.string.variant_mode);
+            String uriName = queryDisplayName(uri);
+            InputStream raw = getContentResolver().openInputStream(uri);
+            if (raw == null) throw new IOException("无法读取模型包文件");
+            long installBytes = 0;
+            long extraBytes = 0;
+            String packId = "";
+            String packName = uriName;
+            String packVersion = "";
+            int skipped = 0;
+            String translationPath = "";
+            try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(raw))) {
+                ZipEntry first = zis.getNextEntry();
+                if (first == null || !"manifest.json".equals(first.getName().replace('\\', '/'))) {
+                    throw new IOException("模型包格式不正确：根目录缺少 manifest.json（请使用对应 App 的 FullPack）");
+                }
+                String manifestJson = readZipText(zis, 2 * 1024 * 1024);
+                zis.closeEntry();
+                JSONObject manifest = new JSONObject(manifestJson);
+                if (manifest.optInt("schema", 0) != 1) {
+                    throw new IOException("不支持的模型包版本 schema=" + manifest.optInt("schema"));
+                }
+                packId = manifest.optString("packId", "");
+                packName = manifest.optString("displayName", packId.isEmpty() ? uriName : packId);
+                packVersion = manifest.optString("packVersion", "");
+                JSONArray variants = manifest.optJSONArray("appVariants");
+                boolean variantOk = false;
+                if (variants != null) {
+                    for (int i = 0; i < variants.length(); i++) {
+                        if (variant.equals(variants.optString(i))) {
+                            variantOk = true;
+                            break;
+                        }
+                    }
+                }
+                if (!variantOk) {
+                    throw new IOException("模型包不适用于当前 App（需要 " + (variants == null ? "?" : variants.toString()) + "，当前 " + variant + "）");
+                }
+                JSONArray filesArr = manifest.optJSONArray("files");
+                if (filesArr == null || filesArr.length() == 0) throw new IOException("manifest 缺少 files");
+                for (int i = 0; i < filesArr.length(); i++) {
+                    JSONObject f = filesArr.optJSONObject(i);
+                    if (f == null) continue;
+                    String path = f.optString("path", "").replace('\\', '/');
+                    if (!isSafePackPath(path)) throw new IOException("manifest 文件路径非法：" + path);
+                    if (all.containsKey(path)) throw new IOException("manifest 文件路径重复：" + path);
+                    String target = f.optString("target", "");
+                    String kind = f.optString("kind", "");
+                    String destName = path.substring(path.lastIndexOf('/') + 1);
+                    long size = f.optLong("size", -1);
+                    String sha = f.optString("sha256", "").toLowerCase(Locale.ROOT);
+                    if (size <= 0 || sha.length() != 64) throw new IOException("manifest 文件校验信息无效：" + path);
+                    ModelPackFile pf = new ModelPackFile();
+                    pf.path = path;
+                    pf.kind = kind;
+                    pf.target = target;
+                    pf.destName = destName;
+                    pf.sha256 = sha;
+                    pf.size = size;
+                    pf.skipped = !deviceMatchesPackConstraints(f.optJSONObject("deviceConstraints"));
+                    if (pf.skipped) {
+                        skipped++;
+                    } else {
+                        pf.dst = packTargetFile(target, destName);
+                        pf.tmp = new File(pf.dst.getParentFile(), destName + ".packpart");
+                        active.add(pf);
+                        installBytes += size;
+                        extraBytes += Math.max(0, f.optLong("extraRequiredBytes", 0));
+                    }
+                    all.put(path, pf);
+                }
+                if (active.isEmpty()) throw new IOException("模型包没有适用于当前设备的模型文件");
+                long required = installBytes + extraBytes + 32_000_000L;
+                long usable = getFilesDir().getUsableSpace();
+                if (usable > 0 && usable < required) {
+                    throw new IOException("内部存储空间不足：导入模型包约需 " + (required / 1_000_000L)
+                            + " MB，当前可用 " + (usable / 1_000_000L) + " MB，请先清理空间");
+                }
+                emitModelPackProgress(packName, 0, installBytes);
+                long copied = 0;
+                long lastEmit = 0;
+                int lastPct = -1;
+                byte[] buf = new byte[1024 * 1024];
+                ZipEntry entry;
+                while ((entry = zis.getNextEntry()) != null) {
+                    String name = entry.getName().replace('\\', '/');
+                    if ("manifest.json".equals(name)) {
+                        zis.closeEntry();
+                        continue;
+                    }
+                    ModelPackFile pf = all.get(name);
+                    if (pf == null) throw new IOException("模型包包含未声明文件：" + name);
+                    if (pf.skipped) {
+                        long count = 0;
+                        int n;
+                        while ((n = zis.read(buf)) > 0) {
+                            count += n;
+                            if (count > pf.size + 1) throw new IOException("模型包条目大小异常：" + name);
+                        }
+                        if (count != pf.size) throw new IOException("模型包条目大小不符：" + name);
+                        zis.closeEntry();
+                        continue;
+                    }
+                    if (pf.verified) throw new IOException("模型包条目重复：" + name);
+                    File parent = pf.dst.getParentFile();
+                    if (parent != null && !parent.exists()) parent.mkdirs();
+                    MessageDigest md = MessageDigest.getInstance("SHA-256");
+                    long count = 0;
+                    try (OutputStream out = new FileOutputStream(pf.tmp)) {
+                        int n;
+                        while ((n = zis.read(buf)) > 0) {
+                            count += n;
+                            if (count > pf.size) throw new IOException("文件超出声明大小：" + name);
+                            out.write(buf, 0, n);
+                            md.update(buf, 0, n);
+                            copied += n;
+                            long now = System.currentTimeMillis();
+                            if (now - lastEmit > 180) {
+                                lastEmit = now;
+                                int pct = installBytes > 0 ? (int) Math.min(100, copied * 100 / installBytes) : 0;
+                                if (pct != lastPct) {
+                                    lastPct = pct;
+                                    emitModelPackProgress(packName, copied, installBytes);
+                                }
+                            }
+                        }
+                    }
+                    if (count != pf.size) throw new IOException("文件大小校验失败：" + name);
+                    if (!sha256Hex(md).equalsIgnoreCase(pf.sha256)) throw new IOException("SHA-256 校验失败：" + name);
+                    pf.verified = true;
+                    zis.closeEntry();
+                }
+            }
+            for (ModelPackFile pf : active) {
+                if (!pf.verified) throw new IOException("模型包缺少文件：" + pf.path);
+            }
+            boolean asrChanged = false, ocrChanged = false, parakeetChanged = false, qnnChanged = false, modelsChanged = false;
+            for (ModelPackFile pf : active) {
+                if (pf.dst.exists() && !pf.dst.delete()) throw new IOException("无法替换已有文件：" + pf.dst.getName());
+                if (!pf.tmp.renameTo(pf.dst)) throw new IOException("保存文件失败：" + pf.dst.getAbsolutePath());
+                commitStarted = true;
+                if ("models".equals(pf.target)) {
+                    modelsChanged = true;
+                    if ("translation".equals(pf.kind)) translationPath = pf.dst.getAbsolutePath();
+                } else if ("asr".equals(pf.target)) {
+                    asrChanged = true;
+                } else if ("ocr".equals(pf.target)) {
+                    ocrChanged = true;
+                } else if ("parakeet".equals(pf.target)) {
+                    parakeetChanged = true;
+                } else if ("parakeet_qnn_internal".equals(pf.target)) {
+                    qnnChanged = true;
+                }
+            }
+            if (qnnChanged) deleteParakeetQnnContext(modelStore.parakeetQnnDir());
+            if (asrChanged) {
+                if (asrController != null) asrController.release();
+            } else if (parakeetChanged || qnnChanged) {
+                if (asrController != null) asrController.resetParakeet();
+            }
+            if (ocrChanged) {
+                try { OcrEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+                ocrLoaded = false;
+            }
+            if (modelsChanged) {
+                serverGen.incrementAndGet();
+                stopServerInternal();
+            }
+            emitModelPackProgress(packName, installBytes, installBytes);
+            JSONObject o = new JSONObject();
+            o.put("type", "modelPackImported");
+            o.put("packId", packId);
+            o.put("displayName", packName);
+            o.put("packVersion", packVersion);
+            o.put("skipped", skipped);
+            o.put("translationPath", translationPath == null ? "" : translationPath);
+            o.put("models", modelStore.collectModels());
+            o.put("asr", asrJson());
+            o.put("ocr", ocrJson());
+            o.put("parakeet", parakeetJson());
+            emit(o);
+        } catch (Exception e) {
+            if (!commitStarted) {
+                for (ModelPackFile pf : active) {
+                    if (pf.tmp != null && pf.tmp.exists()) {
+                        try { pf.tmp.delete(); } catch (Throwable ignored) {}
+                    }
+                }
+            }
+            String msg = e.getMessage() == null ? e.toString() : e.getMessage();
+            emitModelPackError(msg);
+        } finally {
+            modelPackImporting = false;
         }
     }
 
