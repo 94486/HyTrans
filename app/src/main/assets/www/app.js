@@ -140,7 +140,7 @@ let docState = { name: '', text: '', chunks: [], results: [], index: 0, running:
 let toastTimer = null;
 let pollTimer = null;
 let asrStatus = { ready: false, loaded: false, state: 'idle', recording: false };
-let parakeetStatus = { ready: false, loaded: false, size: 0 };
+let parakeetStatus = { ready: false, cpuReady: false, loaded: false, size: 0, qnnSupported: false, qnnReady: false, qnnSize: 0, qnnContextReady: false, qnnReason: '', qnnLoaded: false, backend: '' };
 let lastAsrPerf = null;
 let lastTranslatePerf = null;
 let engineLoadStartAt = 0;
@@ -448,7 +448,7 @@ function renderAsrPerf() {
   if (!el) return;
   if (!lastAsrPerf) { el.hidden = true; el.textContent = ''; return; }
   const p = lastAsrPerf;
-  const eng = p.engine === 'parakeet' ? 'Parakeet' : 'SenseVoice';
+  const eng = p.engine === 'parakeet' ? (p.backend === 'qnn' ? 'Parakeet QNN' : 'Parakeet') : 'SenseVoice';
   let line = `上次识别：${eng}`;
   if (p.threads) line += ` · ${p.threads} 线程`;
   if (p.streamed) {
@@ -486,9 +486,13 @@ function updateAsrTaskButtons() {
   if (ai) ai.disabled = asrTaskBusy;
   if (pd) {
     pd.disabled = parakeetTaskBusy;
-    pd.textContent = parakeetTaskBusy ? '处理中…' : (parakeetReady() ? '重新下载' : '下载');
+    const cpuReady = parakeetStatus.cpuReady !== undefined ? !!parakeetStatus.cpuReady : !!parakeetStatus.ready;
+    pd.textContent = parakeetTaskBusy ? '处理中…' : (cpuReady ? '重新下载' : '下载');
   }
   if (pi) pi.disabled = parakeetTaskBusy;
+  const qi = $('#btnParakeetQnnImport'), qd = $('#btnParakeetQnnDelete');
+  if (qi) { qi.disabled = parakeetTaskBusy; qi.textContent = parakeetTaskBusy ? '处理中…' : (parakeetStatus.qnnReady ? '重新导入' : '导入 QNN'); }
+  if (qd) qd.disabled = parakeetTaskBusy;
 }
 function transferProgressText(e, key, label) {
   const now = Date.now();
@@ -519,7 +523,7 @@ function icUpdateEngineLabels() {
     const route = resolveAsrRoute(lang);
     const label = $('#icEngine' + side);
     if (label) {
-      label.textContent = route === 'none' ? '不可用' : route === 'parakeet' ? 'Parakeet' : 'SenseVoice';
+      label.textContent = route === 'none' ? '不可用' : route === 'parakeet' ? (parakeetQnnPreferred() ? 'Parakeet QNN' : 'Parakeet') : 'SenseVoice';
       label.dataset.state = route === 'none' ? 'error' : 'ready';
       label.title = route === 'none' ? asrRouteMissingReason(lang) : label.textContent;
     }
@@ -1864,7 +1868,13 @@ function applyAsrRoutingConfig() {
     }
   } catch (e) { /* keep defaults */ }
 }
-function parakeetReady() { return !!(parakeetStatus && parakeetStatus.ready); }
+function parakeetReady() {
+  return !!(parakeetStatus && (parakeetStatus.ready || parakeetStatus.cpuReady || (parakeetStatus.qnnSupported && parakeetStatus.qnnReady)));
+}
+function parakeetQnnPreferred() {
+  if (!(parakeetStatus && parakeetStatus.qnnSupported && parakeetStatus.qnnReady)) return false;
+  return !(parakeetStatus.loaded && parakeetStatus.backend === 'cpu');
+}
 function resolveAsrRoute(lang) {
   const p = parakeetReady();
   const sVoice = !!asrStatus.ready;
@@ -1923,12 +1933,37 @@ function renderParakeetUI() {
   const badge = $('#parakeetBadge');
   const detail = $('#parakeetDetail');
   const ready = parakeetReady();
+  const cpuReady = parakeetStatus.cpuReady !== undefined ? !!parakeetStatus.cpuReady : !!parakeetStatus.ready;
   if (badge) {
-    badge.dataset.state = ready ? 'ready' : 'stopped';
-    badge.textContent = ready ? (parakeetStatus.loaded ? '已加载' : '已就绪') : '未就绪';
+    badge.dataset.state = cpuReady ? 'ready' : 'stopped';
+    badge.textContent = cpuReady ? (parakeetStatus.loaded && parakeetStatus.backend !== 'qnn' ? '已加载' : '已就绪') : '未就绪';
   }
   if (detail) {
-    detail.textContent = `Q4_K_M · ${ready ? fmtSize(parakeetStatus.size) : '约 463 MB'} · 25 种欧洲语言`;
+    detail.textContent = `Q4_K_M · ${cpuReady ? fmtSize(parakeetStatus.size) : '约 463 MB'} · 25 种欧洲语言`;
+  }
+  const qnnRow = $('#asrModelParakeetQnn');
+  const qnnSupported = !!parakeetStatus.qnnSupported;
+  if (qnnRow) qnnRow.hidden = !qnnSupported;
+  if (qnnSupported) {
+    const qReady = !!parakeetStatus.qnnReady;
+    const qBadge = $('#parakeetQnnBadge');
+    const qDetail = $('#parakeetQnnDetail');
+    if (qBadge) {
+      qBadge.dataset.state = qReady ? 'ready' : 'stopped';
+      qBadge.textContent = qReady ? (parakeetStatus.qnnLoaded ? '已加载' : '已就绪') : '未就绪';
+    }
+    if (qDetail) {
+      qDetail.textContent = qReady
+        ? `QNN · ${fmtSize(parakeetStatus.qnnSize)} · ${parakeetStatus.qnnContextReady ? 'NPU 缓存已生成' : '首次加载约 30 秒'}`
+        : `QNN · 约 596 MB · ${parakeetStatus.qnnReason || '导入 libencoder.so 等 4 个文件'}`;
+    }
+    const qi = $('#btnParakeetQnnImport'), qd = $('#btnParakeetQnnDelete');
+    if (qi) { qi.disabled = parakeetTaskBusy; qi.textContent = parakeetTaskBusy ? '处理中…' : (qReady ? '重新导入' : '导入 QNN'); }
+    if (qd) {
+      qd.hidden = !qReady;
+      qd.disabled = parakeetTaskBusy;
+      if (qd.dataset.confirm !== '1') qd.textContent = '删除';
+    }
   }
   const senseOk = !!asrStatus.ready;
   if (!senseOk && settings.asrEngine === 'sensevoice') {
@@ -1960,26 +1995,30 @@ function renderParakeetUI() {
   const routeBadge = $('#asrRouteBadge');
   if (routeBadge) {
     let label;
+    const paraLabel = parakeetQnnPreferred() ? 'Parakeet QNN' : 'Parakeet';
     if (cur === 'auto') {
-      label = route === 'sensevoice' ? '自动 · SenseVoice' : route === 'parakeet' ? '自动 · Parakeet' : '自动';
+      label = route === 'sensevoice' ? '自动 · SenseVoice' : route === 'parakeet' ? '自动 · ' + paraLabel : '自动';
     } else {
-      label = cur === 'parakeet' ? 'Parakeet' : 'SenseVoice';
+      label = cur === 'parakeet' ? paraLabel : 'SenseVoice';
     }
     routeBadge.textContent = label;
     routeBadge.dataset.state = route === 'none' ? 'stopped' : 'ready';
   }
   const engDetail = $('#asrEngineDetail');
   if (engDetail) {
+    const paraText = parakeetQnnPreferred() ? 'Parakeet（骁龙 QNN NPU 优先，CPU 兜底）' : (qnnSupported ? 'Parakeet（CPU，可导入 QNN 模型启用 NPU）' : 'Parakeet（CPU）');
     engDetail.textContent = cur === 'auto'
-      ? '自动：中/英/日韩粤 SenseVoice，其他欧洲语言 Parakeet'
+      ? '自动：中/英/日韩粤 SenseVoice，其他欧洲语言 ' + paraText
       : cur === 'parakeet'
-        ? 'Parakeet：25 种欧洲语言（不支持中/日/韩）'
+        ? paraText + '：25 种欧洲语言（不支持中/日/韩）'
         : 'SenseVoice：中/英/日/韩/粤';
   }
   const rowSense = $('#asrModelSense');
   const rowPara = $('#asrModelParakeet');
+  const rowQnn = $('#asrModelParakeetQnn');
   if (rowSense) rowSense.classList.toggle('active', route === 'sensevoice');
-  if (rowPara) rowPara.classList.toggle('active', route === 'parakeet');
+  if (rowPara) rowPara.classList.toggle('active', route === 'parakeet' && !parakeetQnnPreferred());
+  if (rowQnn) rowQnn.classList.toggle('active', route === 'parakeet' && parakeetQnnPreferred());
   updateAsrTaskButtons();
   if (typeof icUpdateEngineLabels === 'function') icUpdateEngineLabels();
 }
@@ -2112,7 +2151,7 @@ function openVoicePanel() {
     return;
   }
   const engLabel = $('#voiceEngineLabel');
-  if (engLabel) engLabel.textContent = route === 'parakeet' ? 'Parakeet TDT 0.6B v3' : 'SenseVoice-Small';
+  if (engLabel) engLabel.textContent = route === 'parakeet' ? (parakeetQnnPreferred() ? 'Parakeet TDT 0.6B v3 · QNN NPU' : 'Parakeet TDT 0.6B v3 · CPU') : 'SenseVoice-Small';
   voicePanelOpen = true;
   voiceIgnoreResult = false;
   voiceUiState = 'starting';
@@ -2209,8 +2248,8 @@ function handleAsrResult(e) {
   updateCharCount();
   switchTab('translate');
   const sec = ((e.elapsedMs || 0) / 1000).toFixed(1);
-  const engName = e.engine === 'parakeet' ? 'Parakeet' : 'SenseVoice';
-  lastAsrPerf = { engine: e.engine || 'sensevoice', elapsedMs: e.elapsedMs || 0, audioMs: e.audioMs || 0, streamed: !!e.streamed, threads: e.threads || 0 };
+  const engName = e.engine === 'parakeet' ? (e.backend === 'qnn' ? 'Parakeet QNN' : 'Parakeet') : 'SenseVoice';
+  lastAsrPerf = { engine: e.engine || 'sensevoice', backend: e.backend || '', elapsedMs: e.elapsedMs || 0, audioMs: e.audioMs || 0, streamed: !!e.streamed, threads: e.threads || 0 };
   renderAsrPerf();
   refreshAsrStatus();
   refreshParakeetStatus();
@@ -2498,6 +2537,29 @@ function bindEvents() {
     const txt = $('#parakeetProgressText');
     if (txt) txt.textContent = '请选择 Parakeet GGUF 模型文件（约 463 MB）…';
     try { Android.importParakeetModel(); } catch (e) { toast('无法打开文件选择器：' + e); }
+  });
+  $('#btnParakeetQnnImport').addEventListener('click', () => {
+    if (!window.Android || typeof Android.importParakeetQnnModel !== 'function') { toast('请在 App 中使用'); return; }
+    const wrap = $('#parakeetProgressWrap');
+    if (wrap) wrap.hidden = false;
+    const bar = $('#parakeetProgressBar');
+    if (bar) bar.style.width = '0%';
+    const txt = $('#parakeetProgressText');
+    if (txt) txt.textContent = '请选择 QNN 模型文件：libencoder.so、libdecoder.so、libjoiner.so、tokens.txt（可多选）…';
+    try { Android.importParakeetQnnModel(); } catch (e) { toast('无法打开文件选择器：' + e); }
+  });
+  $('#btnParakeetQnnDelete').addEventListener('click', () => {
+    if (!window.Android || typeof Android.deleteParakeetQnnModel !== 'function') { toast('请在 App 中使用'); return; }
+    const btn = $('#btnParakeetQnnDelete');
+    if (btn.dataset.confirm !== '1') {
+      btn.dataset.confirm = '1';
+      btn.textContent = '再点一次';
+      setTimeout(() => { if (btn && btn.dataset.confirm === '1') { btn.dataset.confirm = '0'; btn.textContent = '删除'; } }, 2500);
+      return;
+    }
+    btn.dataset.confirm = '0';
+    btn.textContent = '删除';
+    try { Android.deleteParakeetQnnModel(); } catch (e) { toast('删除失败：' + e); }
   });
   $('#btnParakeetDownload').addEventListener('click', () => {
     if (!window.Android) { toast('请在 App 中使用'); return; }

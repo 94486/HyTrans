@@ -99,6 +99,7 @@ public class MainActivity extends Activity {
     private static final int REQ_PICK_OCR_IMAGE = 1007;
     private static final int REQ_IMPORT_OCR = 1008;
     private static final int REQ_CAPTURE_OCR_IMAGE = 1009;
+    private static final int REQ_IMPORT_PARAKEET_QNN = 1010;
     private static final String PARAKEET_MODEL_NAME = ModelStore.PARAKEET_MODEL_NAME;
     private static final String PARAKEET_MODEL_URL = "https://hf-mirror.com/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/main/parakeet-tdt-0.6b-v3-Q4_K_M.gguf";
     private static final long PARAKEET_MODEL_SIZE = 485_425_504L;
@@ -191,6 +192,7 @@ public class MainActivity extends Activity {
     private ByteArrayOutputStream pcmBuffer;
     private volatile boolean asrBusy = false;
     private volatile boolean parakeetDownloading = false;
+    private volatile boolean parakeetQnnImporting = false;
     private volatile String asrStateStr = "idle";
     private volatile String intercomSide = null;
     private ModelStore modelStore;
@@ -200,6 +202,13 @@ public class MainActivity extends Activity {
         @Override
         public void onPartial(String text, String side) {
             emitAsrPartial(text, side);
+        }
+
+        @Override
+        public void onNotice(String message) {
+            if (message != null && !message.isEmpty()) {
+                mainHandler.post(() -> toast(message));
+            }
         }
 
         @Override
@@ -215,6 +224,7 @@ public class MainActivity extends Activity {
                 o.put("engine", engine);
                 o.put("streamed", true);
                 o.put("threads", threads);
+                o.put("backend", "parakeet".equals(engine) && asrController != null ? asrController.getParakeetBackend() : "");
                 attachVoiceMode(o, side);
                 emit(o);
             } catch (Exception ignored) {
@@ -795,10 +805,18 @@ public class MainActivity extends Activity {
     private JSONObject parakeetJson() {
         JSONObject o = new JSONObject();
         try {
-            o.put("ready", modelStore.parakeetReady());
+            o.put("ready", modelStore.parakeetAvailable());
+            o.put("cpuReady", modelStore.parakeetReady());
             o.put("loaded", asrController != null && asrController.isParakeetLoaded());
             o.put("size", modelStore.parakeetModelFile().length());
             o.put("name", PARAKEET_MODEL_NAME);
+            o.put("qnnSupported", modelStore.parakeetQnnSupported());
+            o.put("qnnReady", modelStore.parakeetQnnReady());
+            o.put("qnnSize", modelStore.parakeetQnnSize());
+            o.put("qnnContextReady", modelStore.parakeetQnnContextReady());
+            o.put("qnnReason", modelStore.parakeetQnnSupportReason());
+            o.put("qnnLoaded", asrController != null && asrController.isParakeetQnnActive());
+            o.put("backend", asrController != null ? asrController.getParakeetBackend() : "");
         } catch (Exception ignored) {
         }
         return o;
@@ -1093,6 +1111,7 @@ public class MainActivity extends Activity {
             o.put("engine", engine);
             o.put("streamed", false);
             o.put("threads", asrController.threadsFor(engine));
+            o.put("backend", "parakeet".equals(engine) ? asrController.getParakeetBackend() : "");
             attachVoiceMode(o, icSide);
             emit(o);
         } catch (Throwable e) {
@@ -1114,7 +1133,7 @@ public class MainActivity extends Activity {
     }
 
     private void importAsrFiles(List<Uri> uris) {
-        if (recording || asrBusy || parakeetDownloading) {
+        if (recording || asrBusy || parakeetDownloading || parakeetQnnImporting) {
             emitAsrError("正在处理语音或模型，请稍候");
             return;
         }
@@ -1188,7 +1207,7 @@ public class MainActivity extends Activity {
     }
 
     private void importParakeetUri(Uri uri) {
-        if (recording || asrBusy || parakeetDownloading) {
+        if (recording || asrBusy || parakeetDownloading || parakeetQnnImporting) {
             emitParakeetError("正在处理语音或模型，请稍候");
             return;
         }
@@ -1308,8 +1327,109 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String parakeetQnnTargetName(String display) {
+        String l = display == null ? "" : display.toLowerCase(Locale.ROOT);
+        if (l.endsWith(".so")) {
+            if (l.contains("encoder")) return ModelStore.PARAKEET_QNN_ENCODER_NAME;
+            if (l.contains("decoder")) return ModelStore.PARAKEET_QNN_DECODER_NAME;
+            if (l.contains("joiner")) return ModelStore.PARAKEET_QNN_JOINER_NAME;
+        }
+        if (l.endsWith(".txt") || l.contains("tokens")) return ModelStore.PARAKEET_QNN_TOKENS_NAME;
+        return null;
+    }
+
+    private void deleteParakeetQnnContext(File dir) {
+        for (String name : new String[]{"encoder.bin", "decoder.bin", "joiner.bin"}) {
+            File f = new File(dir, name);
+            if (f.exists()) f.delete();
+        }
+    }
+
+    private void importParakeetQnnFiles(List<Uri> uris) {
+        if (recording || asrBusy || parakeetDownloading || parakeetQnnImporting) {
+            emitParakeetError("正在处理语音或模型，请稍候");
+            return;
+        }
+        parakeetQnnImporting = true;
+        try {
+            File dir = modelStore.parakeetQnnDir();
+            boolean any = false;
+            for (Uri uri : uris) {
+                String display = queryDisplayName(uri);
+                String targetName = parakeetQnnTargetName(display);
+                if (targetName == null) continue;
+                long total = querySize(uri);
+                File tmp = new File(dir, targetName + ".part");
+                File dst = new File(dir, targetName);
+                boolean copiedOk = false;
+                try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(tmp)) {
+                    if (in == null) throw new IOException("无法读取 " + display);
+                    byte[] buf = new byte[1024 * 1024];
+                    long copied = 0;
+                    int len;
+                    long lastEmit = 0;
+                    int lastPct = -1;
+                    while ((len = in.read(buf)) > 0) {
+                        out.write(buf, 0, len);
+                        copied += len;
+                        long now = System.currentTimeMillis();
+                        if (now - lastEmit > 180) {
+                            lastEmit = now;
+                            int pct = total > 0 ? (int) Math.min(100, copied * 100 / total) : -1;
+                            if (pct != lastPct) {
+                                lastPct = pct;
+                                JSONObject o = new JSONObject();
+                                o.put("type", "parakeetProgress");
+                                o.put("stage", "import");
+                                o.put("name", display);
+                                o.put("progress", pct);
+                                o.put("copied", copied);
+                                o.put("total", total);
+                                emit(o);
+                            }
+                        }
+                    }
+                    copiedOk = true;
+                } catch (Exception e) {
+                    if (tmp.exists()) tmp.delete();
+                    throw e;
+                }
+                if (!copiedOk || tmp.length() < 1024) {
+                    if (tmp.exists()) tmp.delete();
+                    throw new IOException("文件无效：" + display);
+                }
+                if (targetName.endsWith(".so") && !modelStore.isElfFile(tmp)) {
+                    tmp.delete();
+                    throw new IOException("不是有效的 QNN 模型库：" + display);
+                }
+                if (dst.exists()) dst.delete();
+                if (!tmp.renameTo(dst)) {
+                    if (tmp.exists()) tmp.delete();
+                    throw new IOException("保存失败：" + targetName);
+                }
+                any = true;
+            }
+            if (!any) {
+                emitParakeetError("请选择 QNN 模型文件：libencoder.so、libdecoder.so、libjoiner.so、tokens.txt（可多选）");
+                return;
+            }
+            if (!modelStore.parakeetQnnReady()) {
+                emitParakeetError("QNN 模型不完整：需要 libencoder.so、libdecoder.so、libjoiner.so、tokens.txt（可多选）");
+                return;
+            }
+            deleteParakeetQnnContext(dir);
+            if (asrController != null) asrController.resetParakeet();
+            parakeetQnnImporting = false;
+            emitParakeetReady();
+        } catch (Exception e) {
+            emitParakeetError("导入 Parakeet QNN 模型失败：" + e.getMessage());
+        } finally {
+            parakeetQnnImporting = false;
+        }
+    }
+
     private void downloadParakeetInternal() {
-        if (parakeetDownloading) {
+        if (parakeetDownloading || parakeetQnnImporting) {
             emitParakeetError("正在下载外语语音模型，请稍候");
             return;
         }
@@ -1383,7 +1503,7 @@ public class MainActivity extends Activity {
     }
 
     private void downloadAsrInternal() {
-        if (recording || asrBusy || parakeetDownloading) {
+        if (recording || asrBusy || parakeetDownloading || parakeetQnnImporting) {
             emitAsrError("正在处理语音或模型，请稍候");
             return;
         }
@@ -2097,6 +2217,40 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void importParakeetQnnModel() {
+            mainHandler.post(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("*/*");
+                    i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    startActivityForResult(i, REQ_IMPORT_PARAKEET_QNN);
+                } catch (Exception e) {
+                    emitParakeetError("无法打开文件选择器：" + e.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void deleteParakeetQnnModel() {
+            runIo(() -> {
+                if (recording || asrBusy || parakeetDownloading || parakeetQnnImporting) {
+                    emitParakeetError("正在处理语音或模型，请稍候");
+                    return;
+                }
+                if (asrController != null) asrController.resetParakeet();
+                File dir = modelStore.parakeetQnnDir();
+                File[] files = dir.listFiles();
+                if (files != null) {
+                    for (File f : files) {
+                        try { f.delete(); } catch (Throwable ignored) {}
+                    }
+                }
+                emitParakeetReady();
+            });
+        }
+
+        @JavascriptInterface
         public String getAsrStatus() {
             return asrJson().toString();
         }
@@ -2606,6 +2760,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (resultCode != RESULT_OK || data == null) {
+            if (requestCode == REQ_IMPORT_PARAKEET_QNN) emitParakeetError("已取消选择");
             if (requestCode == REQ_PICK_OCR_IMAGE || requestCode == REQ_IMPORT_OCR) emitOcrState("idle");
             return;
         }
@@ -2625,6 +2780,19 @@ public class MainActivity extends Activity {
         }
         if (requestCode == REQ_IMPORT_PARAKEET) {
             if (uri != null) runIo(() -> importParakeetUri(uri));
+            return;
+        }
+        if (requestCode == REQ_IMPORT_PARAKEET_QNN) {
+            List<Uri> uris = new ArrayList<>();
+            ClipData clip = data.getClipData();
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    Uri u = clip.getItemAt(i).getUri();
+                    if (u != null) uris.add(u);
+                }
+            }
+            if (data.getData() != null) uris.add(data.getData());
+            runIo(() -> importParakeetQnnFiles(uris));
             return;
         }
         if (requestCode == REQ_IMPORT_OCR) {

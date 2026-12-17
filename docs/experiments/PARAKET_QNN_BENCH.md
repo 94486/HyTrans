@@ -47,4 +47,4 @@
   3. 评估当前 `libmodel.so + context` 方式在 12/16 GB 骁龙设备上能否与 Hexagon 翻译共存（本机 8 GB 不可行）；
   4. SenseVoice QNN：因同样占用 HTP 且当前 CPU RTF 已约 0.02–0.03，优先级低于 Parakeet QNN；RapidOCRLite Vulkan：仅建议作为大图 OCR 实验，需另建 Vulkan 编译产物并做 A/B 对比。
 
-> 实验为临时分支验证，未把 QNN 库/模型或临时测试代码合入正式 APK；实验结束后已恢复原始 `libsherpa-onnx-jni.so` / `libonnxruntime.so` 与源码，正式版本仍为 HyTrans 1.9.3 / VoxTrans 1.3.3。
+> 本报告记录 2026-12-17 的临时分支对比实验。后续确认落地：VoxTrans 1.4.0 已集成可选 Parakeet QNN（仅 voxnexus，骁龙 SM8650/SM8635/SM7675 HTP v75，CPU GGUF 自动兜底；模型导入到内部存储 `files/parakeet_qnn/`），HyTrans 1.9.4 保持原方案不启用 QNN；SenseVoice QNN 与 RapidOCRLite Vulkan 暂不落地。实现细节与最终验收见 `docs/CHANGELOG.md`、`docs/FINAL_REPORT.md` 与 `docs/ARCHITECTURE.md`。
