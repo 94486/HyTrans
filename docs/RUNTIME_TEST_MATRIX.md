@@ -1,7 +1,7 @@
 # 运行场景实测矩阵与故障/冲突规避
 
 > 采集日期：2026-12-17
-> 对应版本：HyTrans **1.9.7**（versionCode 28） / VoxTrans **1.4.3**（versionCode 18）
+> 对应版本：HyTrans **1.9.8**（versionCode 29） / VoxTrans **1.4.4**（versionCode 19）
 > 相关文档：[ENGINE_SELECTION.md](ENGINE_SELECTION.md)、[FINAL_REPORT.md](FINAL_REPORT.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[experiments/PARAKET_QNN_BENCH.md](experiments/PARAKET_QNN_BENCH.md)
 
 本文把散落在各处的实测数据统一成“场景 → 预期 → 实测 → 状态 → 规避措施”的运行矩阵，覆盖正常路径、降级、故障与冲突，便于后续回归对比和提前规避用户错误设置。
@@ -46,6 +46,7 @@
 | T17 | HyTrans 首次启动释放内置模型 + 手动 HY-MT3 | 骁龙 / 1.9.6 | 移走 SenseVoice/OCR det 后启动：自动释放且 SHA-256 一致，ASR/OCR 就绪；手动 HY-MT3 模型仍列出并加载，Hexagon 翻译 0.40s / 35.9 tok/s | 已测（本次） |
 | T18 | 跨 App HTP 互斥广播 | 骁龙 / 1.9.6+1.4.2 | 向 HyTrans 发 `STOP_ENGINE` 后 server 立即 `stopped`，系统可用内存约 3.57 GB；向 VoxTrans 发 `RELEASE_QNN` 无异常、状态保持 | 已测（本次 shell/系统广播） |
 | T19 | loading 阶段停止广播竞态修复 | 骁龙 / 1.9.7 | 调用 `startServer(hexagon)` 后立即发 `STOP_ENGINE`：等待 3s 后 server=`stopped`、无 `libllama_server.so` 子进程、可用内存约 3.7 GB | 已测（本次修复回归） |
+| T20 | 单 App 稳定性收敛（v1.9.8/1.4.4） | 骁龙 | 对端未安装时跳过广播/等待；`BundledModels` 释放前检查可用空间（+32 MB 余量）并在不足时返回错误；`getDiagnostics()` 输出 `bundledSynced/bundledError`；模型空列表显示释放失败原因；两版本冒烟通过 | 已实现 + 回归（未安装对端跳过广播为代码路径，未实际卸载对端验证） |
 
 补充说明：
 - QNN 存储与包体：模型 595 MiB（约 596 MB）+ 首次 context 约 617 MB（encoder.bin 约 588 MB + decoder.bin 23 MB + joiner.bin 6.2 MB）≈ 1.2 GB 内部存储；不含内置模型时 VoxTrans APK 因 QNN v75 运行库约 135 MiB（HyTrans 约 90 MiB）；v1.9.6 / 1.4.2 内置基础模型后最终 APK 约 349 / 740 MiB（见 T16/T17）。
@@ -73,13 +74,14 @@
 | F14 | QNN 重导入模型后旧 context 残留 | 清除旧 `encoder.bin/decoder.bin/joiner.bin`，避免模型与缓存不匹配 | 代码在四文件齐全且 `qnnReady` 后调用 `deleteParakeetQnnContext` 并 `resetParakeet()`；导入过程中先写 `.part` 再原子替换 | 代码路径已确认，未单独做模型替换实测 | 若未来升级 QNN 模型版本，务必实测旧 context 清理与 CPU/QNN 回退 |
 | F15 | 仅装 QNN、不装 CPU 兜底时的 ASR 路由 | 有 QNN 时仍应可选 Parakeet；失败时给出无兜底错误 | `parakeetAvailable()` 在 QNN 就绪时返回 true；`qnn + !cpuReady` 状态已实测（F04）；未实际触发“QNN 失败且无 CPU”的识别测试 | 部分实测（状态/UI 已测，失败场景待测） | 已在 UI 明确标注“无兜底”；文档建议同时装 CPU 模型 |
 | F17 | 内置 VoxNexus 模型删除 | 内置模型不可删除 | 1.4.2 模型列表对 `bundled=true` 隐藏删除按钮并显示「内置」；`deleteModel()` 拒绝；实测调用后模型仍在、列表不变 | 已测（本次） | 防止误删导致开箱不可用 |
-| F18 | 首次启动释放内置模型失败（存储不足/中断） | 给出错误提示，不破坏已有模型；手动导入仍可用 | `BundledModels` 使用 `.part` 临时文件；失败删除临时文件并 toast「内置模型解压失败」；低存储场景尚未压测 | 代码路径已确认，待低存储/中断压测 | 预留空间说明；失败后可手动导入 |
+| F18 | 首次启动释放内置模型失败（存储不足/中断） | 给出错误提示，不破坏已有模型；手动导入仍可用 | 1.4.4/1.9.8 新增释放前空间预检（缺失资产总大小 + 32 MB 余量），不足时跳过复制并通过 `bundledModelsReady.error` + 模型空列表显示「内置模型释放失败…」；`.part` 临时文件避免半成品 | 已实现；低存储压测待补 | 用户清理空间后重启或手动导入；`getDiagnostics()` 可查看 `bundledError` |
 | F16 | 低内存 / 8 GB 设备同时保留大模型 | 不崩溃；失败可回退 | HyTrans Hexagon 就绪时系统可用内存约 1.4–2.0 GB；停止后约 3.2–3.7 GB；QNN 自身模型+context 约 1.2 GB；因此 8 GB 上不建议 Hexagon + QNN 并发 | 已测内存占用 | 限制 VoxTrans QNN；HyTrans 保持 CPU Parakeet |
 
 ---
 
-## 4. 已实现的防误设置/防冲突措施（v1.9.6 / v1.4.2）
+## 4. 已实现的防误设置/防冲突措施（v1.9.8 / v1.4.4）
 
+- **单 App 独立稳定（v1.9.8 / 1.4.4）**：未安装对端 App 时跳过跨 App 广播与 350 ms 等待；内置模型释放前检查存储空间并在失败时给出可见错误，诊断信息包含 `bundledSynced/bundledError`。
 1. **内置基础模型（v1.9.6 / v1.4.2）**
    - SenseVoice-Small + PP-OCRv6 small 两版本内置，VoxNexus-MT-0.6B 仅 VoxTrans 内置；首次启动后台自动释放、已有有效文件不覆盖；内置 VoxNexus 在模型列表标记「内置」且不可删除。
    - HyTrans 只需手动导入 HY-MT3；Parakeet CPU/QNN 与 Huihui 仍为可选手动模型，避免把设备相关变体硬塞进所有包。

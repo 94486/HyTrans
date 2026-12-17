@@ -1,6 +1,6 @@
 # 开发逻辑与核心数据总览（阶段总结）
 
-> 适用版本：HyTrans **1.9.7**（versionCode 28） / VoxTrans **1.4.3**（versionCode 18）
+> 适用版本：HyTrans **1.9.8**（versionCode 29） / VoxTrans **1.4.4**（versionCode 19）
 > 更新日期：2026-12-17
 > 作者：**略懂的大龙猫**
 
@@ -10,6 +10,7 @@
 
 ## 1. 阶段目标与交付物
 
+0. **单 App 独立稳定优先**：用户通常只在两个 App 中二选一；每个 App 必须在没有对端 App 的情况下完整可用、可安装、可回退。跨 App HTP 互斥仅在两 App 同时安装时生效，且未安装对端时不发广播、不等待。
 1. **两个可并存安装的离线翻译 App**
    - **HyTrans（`com.hytrans.app`）**：质量优先，Hy-MT3-1.8B，78 语种、术语表/风格、文档翻译、对讲、OCR、语音输入，骁龙用 Hexagon NPU、天玑用 KleidiAI CPU。
    - **VoxTrans（`com.hytrans.vox`）**：轻量快速，VoxNexus-MT-0.6B，33 语种，CPU 翻译；骁龙 HTP v75 可选 Parakeet QNN NPU 语音识别，CPU 自动兜底。
@@ -18,10 +19,10 @@
 4. **可靠防错**：模型校验、QNN 失败回退、无 CPU 兜底警告、跨 App HTP 互斥、导入空间预检、诊断日志、崩溃日志、16 KB 对齐发布校验。
 
 阶段产物：
-- `dist/HyTrans-1.9.7-debug.apk`（365,576,777 B ≈ 349 MiB）
-  SHA-256 `8a47025524a4a7782e0718db21b5dddddadc1235a3f6b809e6a8e1d9798e1015`
-- `dist/VoxTrans-1.4.3-debug.apk`（775,319,706 B ≈ 740 MiB）
-  SHA-256 `da5c5a38b0ed37be374a567a0d5831769c15409bd100cce3a545d02525e5c144`
+- `dist/HyTrans-1.9.8-debug.apk`（365,576,777 B ≈ 349 MiB）
+  SHA-256 `0572f8f4e0d1154b9762dc07b2eee827a5d8db8d1bafa436e2306b8c33c4383c`
+- `dist/VoxTrans-1.4.4-debug.apk`（775,319,706 B ≈ 740 MiB）
+  SHA-256 `30935c7cde286f7bcda1e21c4bdf6fa25b0e5233973076094c616686d6aaa828`
 
 ---
 
@@ -152,12 +153,13 @@ MainActivity（Java，按 variant_mode 区分 hymt / voxnexus）
 ## 7. 防错与可靠性设计清单
 
 1. **模型完整性**：内置资产体积阈值 + `.part` 原子替换；手动导入/下载 GGUF 做魔数、最小体积与 SHA-256 校验；QNN 四文件 ELF/体积校验；失败不覆盖旧模型。
-2. **存储保护**：QNN 导入前检查可用空间（已选文件体积 + 650 MB/16 MB 缓存余量）；内置模型首次释放失败发 toast 且不破坏已有文件。
+2. **存储保护**：QNN 导入前检查可用空间（已选文件体积 + 650 MB/16 MB 缓存余量）；内置模型释放前按缺失资产大小 + 32 MB 余量预检可用空间，不足时跳过复制并返回错误，前端在模型空列表显示「内置模型释放失败…」，不破坏已有文件。
 3. **硬件冲突**：HyTrans 不显示 QNN；跨 App 双向广播互斥 + UI/Toast 提示；HyTrans Hexagon 失败/退出自动回退 CPU；VoxTrans QNN 失败回退 CPU。
-4. **状态一致性**：导入/下载/识别互斥标志（`parakeetQnnImporting`/`asrBusy`/`recording` 等）；取消选择复位进度；删除 QNN 重置引擎并清理缓存。
-5. **数据/UI**：历史记录容量裁剪与配额降级；OCR 预览 `[hidden]` 修复；全局 `[hidden]{display:none!important}`；模型空列表给出 variant 化提示；内置模型不可删除。
-6. **安全**：网络仅允许 `127.0.0.1` 明文（`network_security_config.xml`）；WebView 关闭 content/file-from-file；R8 保留 JNI/Bridge 规则；跨 App 广播只做停止/释放无害操作。
-7. **可诊断**：`crash.log` 轮转、`llama-server.log`/`voxnexus.log`、`getDiagnostics()` 含版本/设备/内存/引擎/模型/ASR/QNN/OCR 状态与日志尾部。
+4. **单 App 独立性**：对端未安装时跳过跨 App 广播与 350 ms 等待；VoxTrans 不依赖 HyTrans 即可完成翻译/语音/OCR，HyTrans 不依赖 VoxTrans；`getDiagnostics()` 输出 `bundledSynced/bundledError`。
+5. **状态一致性**：导入/下载/识别互斥标志（`parakeetQnnImporting`/`asrBusy`/`recording` 等）；取消选择复位进度；删除 QNN 重置引擎并清理缓存。
+6. **数据/UI**：历史记录容量裁剪与配额降级；OCR 预览 `[hidden]` 修复；全局 `[hidden]{display:none!important}`；模型空列表给出 variant 化提示；内置模型不可删除。
+7. **安全**：网络仅允许 `127.0.0.1` 明文（`network_security_config.xml`）；WebView 关闭 content/file-from-file；R8 保留 JNI/Bridge 规则；跨 App 广播只做停止/释放无害操作。
+8. **可诊断**：`crash.log` 轮转、`llama-server.log`/`voxnexus.log`、`getDiagnostics()` 含版本/设备/内存/引擎/模型/ASR/QNN/OCR 状态与日志尾部。
 
 ---
 

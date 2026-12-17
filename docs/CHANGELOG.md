@@ -1,3 +1,11 @@
+## HyTrans v1.9.8 (versionCode 29) / VoxTrans v1.4.4 (versionCode 19)
+- **单 App 稳定优先收敛**：
+  - 跨 App HTP 互斥广播前先检查对端 App 是否安装；未安装时不发广播、不等待 350 ms，单 App 用户不承担跨 App 延迟。
+  - 内置模型释放前检查内部可用空间（缺失资产总大小 + 32 MB 余量）；不足时跳过复制并返回错误，`bundledModelsReady.error` 在模型空列表显示释放失败原因，避免写满存储或留下半成品；`getDiagnostics()` 增加 `bundledSynced/bundledError`。
+  - 文档明确“单 App 独立运行是主场景，跨 App 互斥是两 App 同时安装时的附加保护”。
+- **验证（骁龙 8 Gen 3）**：`hymt/vox ui|translate` 冒烟通过（HyTrans 0.45s / 34.2 tok/s；VoxTrans 1.05s）；`ci.sh`、`verify-release.sh` 通过；天玑未连接。
+- 产物：`dist/HyTrans-1.9.8-debug.apk`（SHA-256 `0572f8f4e0d1154b9762dc07b2eee827a5d8db8d1bafa436e2306b8c33c4383c`，365,576,777 字节 ≈ 349 MiB）、`dist/VoxTrans-1.4.4-debug.apk`（SHA-256 `30935c7cde286f7bcda1e21c4bdf6fa25b0e5233973076094c616686d6aaa828`，775,319,706 字节 ≈ 740 MiB），均通过 16KB 对齐与内置模型资产校验。
+
 ## HyTrans v1.9.7 (versionCode 28) / VoxTrans v1.4.3 (versionCode 18)
 - **阶段收尾与代码审计修复**：
   - 修复 `STOP_ENGINE` 广播在 HyTrans `loading` 阶段到达时的竞态：广播处理先递增 `serverGen` 再停止并上报状态，启动线程创建进程前校验 gen 直接退出；实测 loading 阶段广播后 server 保持 `stopped`、无 `libllama_server.so` 进程、系统可用内存约 3.7 GB。
