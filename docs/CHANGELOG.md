@@ -1,3 +1,10 @@
+## HyTrans v1.9.12 (versionCode 33) / VoxTrans v1.4.8 (versionCode 23)
+- **修复天玑 TTS 朗读误报“不支持”**：
+  - 根因：`speakNow()` 直接对 `zh-TW`/`yue(zh-HK)` 等地区标签调用 `setLanguage()`，小米默认语音引擎只支持 `zh-CN` 等部分 locale 返回 `-2`，旧逻辑直接提示不支持；`LANG_MISSING_DATA` 与 `LANG_NOT_SUPPORTED` 也未区分。TTS 代码自 Git 基线 `95e679d` 未发生提交级修改，属于历史脆弱判定在地区变体/引擎组合下暴露。
+  - 修复：新增 `ttsLocaleCandidates()` 同语系回退（繁中/粤语→zh-CN/zh、en-GB→en-US/en、其他→Locale(language)、最后默认 locale）；区分缺少语音数据/未安装语音包/完全不支持；同语系回退不弹误报；日志与 `getDiagnostics()` 增加 TTS 引擎/locale/ready 状态。
+  - 真机验证（天玑 REDMI K80 Ultra / Android 17，`com.xiaomi.mibrain.speech`）：zh-CN/en-US/en-GB 直接朗读，zh-TW/zh-HK/yue 回退 zh-CN 正常，fr/de 回退默认中文并提示未安装语音包；骁龙/天玑均已安装。
+- 产物：`dist/HyTrans-1.9.12-debug.apk`（SHA-256 `7cecd4c6cc20b3d56ba4225120f660c4813c94fa74f1ae813cb6b935e0ade017`，94,416,954 字节 ≈ 90 MiB）、`dist/VoxTrans-1.4.8-debug.apk`（SHA-256 `1a2b614a1657f2e7f2fdcf8770debd96849e3066376ce2f30b5ec53d5d7dd6a9`，141,307,435 字节 ≈ 135 MiB），均通过 16KB 对齐与模型包索引检查。
+
 ## HyTrans v1.9.11 (versionCode 32) / VoxTrans v1.4.7 (versionCode 22)
 - **修复对讲模式英语→中文不翻译（严重回归）**：
   - 根因：`translateIntercomTurn()` 只传 `srcCode/tgtCode`，HyTrans 分支 `translateText()` 却用全局 `settings.target` 的 `buildPrompt()`，`buildIntercomPrompt()` 自基线 `95e679d` 起定义但从未调用；主界面目标为英文时对讲 B 英语→A 中文被按“翻译成英文”处理。VoxTrans 分支原本使用 `srcCode/tgtCode`，一直正常。

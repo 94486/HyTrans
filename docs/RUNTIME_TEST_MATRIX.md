@@ -1,7 +1,7 @@
 # 运行场景实测矩阵与故障/冲突规避
 
 > 采集日期：2026-12-17
-> 对应版本：HyTrans **1.9.11**（versionCode 32） / VoxTrans **1.4.7**（versionCode 22）
+> 对应版本：HyTrans **1.9.12**（versionCode 33） / VoxTrans **1.4.8**（versionCode 23）
 > 相关文档：[ENGINE_SELECTION.md](ENGINE_SELECTION.md)、[FINAL_REPORT.md](FINAL_REPORT.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[experiments/PARAKET_QNN_BENCH.md](experiments/PARAKET_QNN_BENCH.md)
 
 本文把散落在各处的实测数据统一成“场景 → 预期 → 实测 → 状态 → 规避措施”的运行矩阵，覆盖正常路径、降级、故障与冲突，便于后续回归对比和提前规避用户错误设置。
@@ -56,6 +56,7 @@
 | T27 | 对讲英语→中文（VoxTrans，全局目标设为英文） | 骁龙 1.4.7 | 模拟 B 侧英语 ASR：A 侧输出「你好,你今天过得怎么样?」；`run.js vox intercom` 通过 | 已测（本次） |
 | T28 | 对讲中文↔法语（HyTrans） | 骁龙 1.9.11 | `icLangA=zh-CN / icLangB=fr`：B 侧法语路由 `parakeet`；B 法语「Bonjour, où est la gare ?」→ A「你好，火车站在哪儿？」；A 中文「你好，火车站怎么走？」→ B「Bonjour, comment aller à la gare ?」 | 已测（本次） |
 | T29 | 对讲中文↔法语（VoxTrans） | 骁龙 1.4.7 | `icLangA=zh-CN / icLangB=fr`：B 侧路由 `parakeet` 且显示 `Parakeet QNN`；B 法语→A「您好,车站在哪儿?」；A 中文→B「Bonjour, comment se rendre à la gare ?」 | 已测（本次） |
+| T30 | 天玑 TTS 语言判定与同语系回退 | 天玑 1.9.12/1.4.8 | `zh-CN`/`en-US`/`en-GB` 直接可用（setLanguage=0，onStart/onDone）；`zh-TW`/`zh-HK`/`yue` 回退 `zh-CN` 正常朗读且不再误报“不支持”；`fr/de/es/ja/ko` 回退默认中文并提示“未安装该语言语音包”；诊断含 `ttsReady/ttsEngine/ttsLocale` | 已测（本次天玑） |
 
 补充说明：
 - QNN 存储与包体：模型 595 MiB（约 596 MB）+ 首次 context 约 617 MB（encoder.bin 约 588 MB + decoder.bin 23 MB + joiner.bin 6.2 MB）≈ 1.2 GB 内部存储；v1.9.9 / 1.4.5 轻量 APK 约 90 / 135 MiB（不含模型），模型经 FullPack 导入（HyTrans 2.11 GB / VoxTrans 1.74 GB）。
