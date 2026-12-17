@@ -1,7 +1,7 @@
 # 运行场景实测矩阵与故障/冲突规避
 
 > 采集日期：2026-12-17
-> 对应版本：HyTrans **1.9.6**（versionCode 27） / VoxTrans **1.4.2**（versionCode 17）
+> 对应版本：HyTrans **1.9.7**（versionCode 28） / VoxTrans **1.4.3**（versionCode 18）
 > 相关文档：[ENGINE_SELECTION.md](ENGINE_SELECTION.md)、[FINAL_REPORT.md](FINAL_REPORT.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[experiments/PARAKET_QNN_BENCH.md](experiments/PARAKET_QNN_BENCH.md)
 
 本文把散落在各处的实测数据统一成“场景 → 预期 → 实测 → 状态 → 规避措施”的运行矩阵，覆盖正常路径、降级、故障与冲突，便于后续回归对比和提前规避用户错误设置。
@@ -45,6 +45,7 @@
 | T16 | VoxTrans 首次启动释放内置模型（模拟缺失） | 骁龙 / 1.4.2 | 移走 VoxNexus/SenseVoice/OCR det 后启动：自动重新释放，3 文件 SHA-256 与 `resources/models/` 一致；模型列表 `bundled=true`、引擎 `ready`、ASR/OCR 就绪，翻译 0.71s | 已测（本次） |
 | T17 | HyTrans 首次启动释放内置模型 + 手动 HY-MT3 | 骁龙 / 1.9.6 | 移走 SenseVoice/OCR det 后启动：自动释放且 SHA-256 一致，ASR/OCR 就绪；手动 HY-MT3 模型仍列出并加载，Hexagon 翻译 0.40s / 35.9 tok/s | 已测（本次） |
 | T18 | 跨 App HTP 互斥广播 | 骁龙 / 1.9.6+1.4.2 | 向 HyTrans 发 `STOP_ENGINE` 后 server 立即 `stopped`，系统可用内存约 3.57 GB；向 VoxTrans 发 `RELEASE_QNN` 无异常、状态保持 | 已测（本次 shell/系统广播） |
+| T19 | loading 阶段停止广播竞态修复 | 骁龙 / 1.9.7 | 调用 `startServer(hexagon)` 后立即发 `STOP_ENGINE`：等待 3s 后 server=`stopped`、无 `libllama_server.so` 子进程、可用内存约 3.7 GB | 已测（本次修复回归） |
 
 补充说明：
 - QNN 存储与包体：模型 595 MiB（约 596 MB）+ 首次 context 约 617 MB（encoder.bin 约 588 MB + decoder.bin 23 MB + joiner.bin 6.2 MB）≈ 1.2 GB 内部存储；不含内置模型时 VoxTrans APK 因 QNN v75 运行库约 135 MiB（HyTrans 约 90 MiB）；v1.9.6 / 1.4.2 内置基础模型后最终 APK 约 349 / 740 MiB（见 T16/T17）。
@@ -67,7 +68,7 @@
 | F09 | 删除 QNN 模型 | 清空内部 QNN 目录与 context，重置引擎，回到 CPU 路径 | 历史实测桥接 `deleteParakeetQnnModel()` 后内部目录清空、`qnnReady=false`、`cpuReady=true`、`backend=""`；UI 为二次确认删除；本次未重复删除（避免重复导入 596 MB） | 已测（历史）；UI 删除待补一次回归 | 保留二次确认与删除后重置 |
 | F10 | QNN 加载或识别失败 | 不崩溃，自动回退 CPU 一次并提示 | 历史实测：移除 `libencoder.so` 模拟 QNN 不可用 → `backend=cpu`、加载 488 ms、识别 1073 ms、文本正确；`ParakeetQnnEngine` 异常时 `reset` + `parakeetQnnFailed` 一次性回落 | 已测（历史） | 失败提示「已切换 CPU 兜底」；无 CPU 模型时返回明确错误 |
 | F11 | QNN 版 sherpa JNI 下运行 SenseVoice CPU | SenseVoice 仍正常 | 历史实测：替换 QNN JNI 后 SenseVoice `loadMs=1448`、`ms=154`、中文文本正确 | 已测（历史） | 两引擎共用同一 2.0.2 JNI API |
-| F12 | **跨 App HTP 冲突：HyTrans Hexagon 翻译运行中，再在 VoxTrans 启动 Parakeet QNN** | 不应同时占用 HTP；需自动互斥 | 历史基准：8 GB SM8650 上 HyTrans `llama-server -ngl 99 --device HTP0` 与 QNN Parakeet 并发导致应用/系统异常；此前确认 HyTrans Hexagon 切后台仍占用 HTP（可用约 1.9 GB） | **已修复（1.9.6/1.4.2）**：VoxTrans 加载 QNN 前发送 `STOP_ENGINE` 广播并等 350 ms；HyTrans 启动 Hexagon 前发送 `RELEASE_QNN` 广播并等 350 ms；实测广播停止 HyTrans 后 server=`stopped`、可用内存 3.57 GB | 保留 QNN 详情/Toast 提示；尚未通过真实“语音识别触发 QNN 加载”做端到端并发测试 |
+| F12 | **跨 App HTP 冲突：HyTrans Hexagon 翻译运行中，再在 VoxTrans 启动 Parakeet QNN** | 不应同时占用 HTP；需自动互斥 | 历史基准：8 GB SM8650 上 HyTrans `llama-server -ngl 99 --device HTP0` 与 QNN Parakeet 并发导致应用/系统异常；此前确认 HyTrans Hexagon 切后台仍占用 HTP（可用约 1.9 GB） | **已修复（1.9.6/1.4.2，1.9.7 修复 loading 竞态）**：VoxTrans 加载 QNN 前发送 `STOP_ENGINE` 广播并等 350 ms；HyTrans 启动 Hexagon 前发送 `RELEASE_QNN` 广播并等 350 ms；广播处理递增 `serverGen`，启动线程创建进程前检查 gen 并退出；实测 loading 阶段广播后 server 保持 stopped、无子进程、可用内存约 3.57–3.7 GB | 保留 QNN 详情/Toast 提示；尚未通过真实“语音识别触发 QNN 加载”做端到端并发测试 |
 | F13 | HyTrans 同 App 同时用 Hexagon 翻译 + QNN ASR | 不允许出现 | HyTrans 不显示/不启用 QNN（F01），且 APK 不打包 QNN 库/模型 | 设计保证 + 已测 QNN 行隐藏 | 维持仅 VoxTrans QNN |
 | F14 | QNN 重导入模型后旧 context 残留 | 清除旧 `encoder.bin/decoder.bin/joiner.bin`，避免模型与缓存不匹配 | 代码在四文件齐全且 `qnnReady` 后调用 `deleteParakeetQnnContext` 并 `resetParakeet()`；导入过程中先写 `.part` 再原子替换 | 代码路径已确认，未单独做模型替换实测 | 若未来升级 QNN 模型版本，务必实测旧 context 清理与 CPU/QNN 回退 |
 | F15 | 仅装 QNN、不装 CPU 兜底时的 ASR 路由 | 有 QNN 时仍应可选 Parakeet；失败时给出无兜底错误 | `parakeetAvailable()` 在 QNN 就绪时返回 true；`qnn + !cpuReady` 状态已实测（F04）；未实际触发“QNN 失败且无 CPU”的识别测试 | 部分实测（状态/UI 已测，失败场景待测） | 已在 UI 明确标注“无兜底”；文档建议同时装 CPU 模型 |
@@ -83,9 +84,9 @@
    - SenseVoice-Small + PP-OCRv6 small 两版本内置，VoxNexus-MT-0.6B 仅 VoxTrans 内置；首次启动后台自动释放、已有有效文件不覆盖；内置 VoxNexus 在模型列表标记「内置」且不可删除。
    - HyTrans 只需手动导入 HY-MT3；Parakeet CPU/QNN 与 Huihui 仍为可选手动模型，避免把设备相关变体硬塞进所有包。
    - Gradle `syncBundledModels` 从 `resources/models/` 生成内置 assets；`verify-release.sh` 强制检查内置 assets 与 flavor 隔离（HyTrans 不含 VoxNexus）。
-2. **跨 App HTP 双向互斥（v1.9.6 / v1.4.2）**
+2. **跨 App HTP 双向互斥（v1.9.6 / v1.4.2，v1.9.7 修复 loading 竞态）**
    - VoxTrans 加载 QNN 前发送 `com.hytrans.app.action.STOP_ENGINE` 请求停止 HyTrans Hexagon 引擎并等待 350 ms；HyTrans 启动 Hexagon 前发送 `com.hytrans.vox.action.RELEASE_QNN` 请求释放 VoxTrans QNN 并等待 350 ms。
-   - 两个 App 动态注册导出广播接收器；实测停止 HyTrans server 后可用内存回到约 3.57 GB，VoxTrans 释放广播无异常；UI 提示仍保留。
+   - 两个 App 动态注册导出广播接收器；HyTrans 收到停止请求时先递增 `serverGen`，启动线程创建进程前校验 gen；实测停止后可用内存回到约 3.57–3.7 GB、loading 阶段不会残留子进程。
 3. **QNN 仅 VoxTrans + HTP v75 可见**
    - `ModelStore.parakeetQnnSupportReason()` 检查 flavor、Qualcomm、`SM8650/SM8635/SM7675` 与 5 个 QNN 库；HyTrans 行隐藏，天玑/其他平台不显示。
 4. **QNN 详情与状态明确**
@@ -114,6 +115,7 @@
 | 优先级 | 缺口 | 建议采集方式 |
 |---|---|---|
 | P0 | 内置模型首次安装（清除数据/新装）真实端到端回归 | 本次通过移走文件模拟首次启动；后续可在备用机执行 `adb shell pm clear` 后计时释放与首启 UI 体验；检查无残留 `.part` |
+| P0 | loading 阶段广播验证已通过（T19）；后续补真实语音触发 QNN 端到端并发 |
 | P0 | QNN 加载触发跨 App 自动停 HyTrans 的端到端验证 | 需真实语音/测试音频触发 `loadParakeetEngine`，确认广播 + 350 ms 等待后 QNN 启动稳定、不崩溃 |
 | P0 | 天玑真机复测（QNN 行隐藏、CPU 路由、翻译/ASR 性能） | 连接 REDMI K80 Ultra 后跑同一 smoke 与状态查询，补充本矩阵 F02/T02/T05/T07 |
 | P0 | QNN 模型加载后的真实进程内存峰值/RSS（当前仅记录模型文件与 context 体积） | 需要可重复触发的识别入口/测试音频注入，不改用户数据的前提下采集 `dumpsys meminfo` |

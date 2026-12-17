@@ -103,6 +103,7 @@ dependencies {
 tasks.register("syncBundledModels") {
     outputs.dir(bundledAssetsMain)
     outputs.dir(bundledAssetsVox)
+    outputs.upToDateWhen { false }
     doLast {
         bundledAssetsMain.mkdirs()
         bundledAssetsVox.mkdirs()

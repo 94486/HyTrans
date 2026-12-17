@@ -1,26 +1,26 @@
 # 最终方案与真机验收报告（定版）
 
 > 定版日期：2026-12-17　｜　作者：**略懂的大龙猫**
-> 结论：主应用 **HyTrans 1.9.6**、备选 **VoxTrans 1.4.2**；语音识别默认 **SenseVoice-Small**（中/英/日/韩/粤），可选 **Parakeet TDT 0.6B v3 Q4_K_M** 外语引擎（25 种欧洲语言，自动路由）；**基础模型已内置 APK（SenseVoice + PP-OCRv6 small 两版本，VoxNexus 仅 VoxTrans，首次启动自动释放；HY-MT3 仍手动导入）**；**VoxTrans 1.4.x 新增可选 Parakeet QNN（骁龙 HTP v75，CPU 自动兜底），HyTrans 保持原方案不启用 QNN**；**OCR 图片翻译模式（PP-OCRv6 small，RapidOCRLite CPU）** 结果可保存 TXT/MD/DOCX；Qwen3-ASR 经实测后放弃；SenseVoice QNN、RapidOCRLite Vulkan 暂不落地。
+> 结论：主应用 **HyTrans 1.9.7**、备选 **VoxTrans 1.4.3**；语音识别默认 **SenseVoice-Small**（中/英/日/韩/粤），可选 **Parakeet TDT 0.6B v3 Q4_K_M** 外语引擎（25 种欧洲语言，自动路由）；**基础模型已内置 APK（SenseVoice + PP-OCRv6 small 两版本，VoxNexus 仅 VoxTrans，首次启动自动释放；HY-MT3 仍手动导入）**；**VoxTrans 1.4.x 新增可选 Parakeet QNN（骁龙 HTP v75，CPU 自动兜底），HyTrans 保持原方案不启用 QNN**；**OCR 图片翻译模式（PP-OCRv6 small，RapidOCRLite CPU）** 结果可保存 TXT/MD/DOCX；Qwen3-ASR 经实测后放弃；SenseVoice QNN、RapidOCRLite Vulkan 暂不落地。
 
 ## 1. 定版产物
 
 | 应用 | 包名 | 版本 | 模型 | APK | SHA-256 |
 |---|---|---|---|---|---|
-| **HyTrans 离线翻译** | `com.hytrans.app` | 1.9.6 (versionCode 27) | 内置 SenseVoice + PP-OCRv6 small OCR；Hy-MT3-1.8B Q4_K_M 手动导入（+ 可选 Parakeet Q4 CPU ASR） | `dist/HyTrans-1.9.6-debug.apk`（约 349 MiB） | `f060a6e104a977e7bafbf77512273f974d3ab3bb250d1fa2468da5f99f54abc5` |
-| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.4.2 (versionCode 17) | 内置 VoxNexus-MT-0.6B Q4_0 + SenseVoice + PP-OCRv6 small OCR（+ 可选 Parakeet Q4 CPU / 骁龙 HTP v75 QNN） | `dist/VoxTrans-1.4.2-debug.apk`（约 740 MiB） | `7ae1e84d0de54054e2b6abcc92c9f4a826761023e031f3ef49708da353f54149` |
+| **HyTrans 离线翻译** | `com.hytrans.app` | 1.9.7 (versionCode 28) | 内置 SenseVoice + PP-OCRv6 small OCR；Hy-MT3-1.8B Q4_K_M 手动导入（+ 可选 Parakeet Q4 CPU ASR） | `dist/HyTrans-1.9.7-debug.apk`（约 349 MiB） | `8a47025524a4a7782e0718db21b5dddddadc1235a3f6b809e6a8e1d9798e1015` |
+| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.4.3 (versionCode 18) | 内置 VoxNexus-MT-0.6B Q4_0 + SenseVoice + PP-OCRv6 small OCR（+ 可选 Parakeet Q4 CPU / 骁龙 HTP v75 QNN） | `dist/VoxTrans-1.4.3-debug.apk`（约 740 MiB） | `da5c5a38b0ed37be374a567a0d5831769c15409bd100cce3a545d02525e5c144` |
 
 - 两个 APK 均已通过 `zipalign -c -P 16 4` 校验，并使用同一 `keystore/debug.keystore` 调试签名，可同时安装在同一台设备。
-- 骁龙验证机已安装最终版本：`com.hytrans.app` 1.9.6、`com.hytrans.vox` 1.4.2；首次启动已实测从 APK 自动释放 SenseVoice + OCR（HyTrans）与 VoxNexus + SenseVoice + OCR（VoxTrans），释放后 SHA-256 与 `resources/models/` 一致；HyTrans 保留手动 HY-MT3 模型，VoxTrans 已通过 SAF 导入 QNN 模型 4 文件到内部存储。`dist/` 两个最终 APK 已推送到 `/sdcard/Download/`。天玑设备本次未连接，待连接后同步安装 `HyTrans 1.9.6` / `VoxTrans 1.4.2`。
+- 骁龙验证机已安装最终版本：`com.hytrans.app` 1.9.7、`com.hytrans.vox` 1.4.3；首次启动已实测从 APK 自动释放 SenseVoice + OCR（HyTrans）与 VoxNexus + SenseVoice + OCR（VoxTrans），释放后 SHA-256 与 `resources/models/` 一致；HyTrans 保留手动 HY-MT3 模型，VoxTrans 已通过 SAF 导入 QNN 模型 4 文件到内部存储。`dist/` 两个最终 APK 已推送到 `/sdcard/Download/`。天玑设备本次未连接，待连接后同步安装 `HyTrans 1.9.7` / `VoxTrans 1.4.3`。
 - 验证设备：
   - **骁龙**：Lenovo TB710FU（SM8650Q / 骁龙 8 Gen 3 / Adreno 750 / Hexagon v75 / Android 16）
   - **天玑**：REDMI K80 Ultra（MT6991 / 天玑 9400+ / Android 17）
 
 ## 2. 最优方案
 
-> 各模型/引擎的选型理由、落选对比、硬件分工、验证规范与后续提升路线见 [ENGINE_SELECTION.md](ENGINE_SELECTION.md)。
+> 阶段开发逻辑与核心数据总览见 [DEVELOPMENT_LOGIC.md](DEVELOPMENT_LOGIC.md)；各模型/引擎的选型理由、落选对比、硬件分工、验证规范与后续提升路线见 [ENGINE_SELECTION.md](ENGINE_SELECTION.md)。
 
-### 2.1 主应用 HyTrans 1.9.6（功能完整，保持原方案）
+### 2.1 主应用 HyTrans 1.9.7（功能完整，保持原方案）
 - **翻译模型**：Hy-MT3-1.8B Q4_K_M（1286 MB），78 种目标语言、翻译风格、术语表、历史记录、文档翻译、对讲模式。
 - **加速策略（默认「最优模式」自动选择，可手动切换，失败自动回退 CPU）**：
   - 骁龙 8 Gen 3：**Hexagon NPU**（llama.cpp 官方 b13368 Snapdragon 构建，`-ngl 99 --device HTP0`）。实测 prefill 1083.6 t/s、decode 36.3 t/s（CPU 为 115.8 / 28.3）；App 内端到端 35.7–36.5 tok/s。
@@ -33,7 +33,7 @@
 - **内置模型**：APK 内置 SenseVoice-Small 与 PP-OCRv6 small（首次启动自动释放），翻译模型 HY-MT3 仍手动导入/加载；可选 Parakeet/QNN 不内置。
 - **QNN 策略**：HyTrans 不启用 QNN：设置页 QNN 行保持隐藏（`parakeetQnnSupported=false`，原因「仅 VoxTrans 支持 QNN 加速」），Parakeet 继续使用 CPU transcribe.cpp，翻译继续使用 Hexagon NPU / KleidiAI CPU 原方案。
 
-### 2.2 备选应用 VoxTrans 1.4.2（轻量快速 + 内置模型 + 可选 QNN ASR）
+### 2.2 备选应用 VoxTrans 1.4.3（轻量快速 + 内置模型 + 可选 QNN ASR）
 - **翻译模型**：VoxNexus-MT-0.6B Q4_0（346 MB，T5Gemma2，33 语言）。
 - **引擎**：VoxNexus MT v0.1.3 官方 arm64 引擎，CPU 常驻 CLI worker 池（按语言对缓存，最多 4 个）。
 - **UI 差异**：品牌/包名/模型目录独立；隐藏术语表、翻译风格、加速后端、生成参数等不支持的 UI；语言限定 33 种（`zh-CN→zh-Hans`、`zh-TW→zh-Hant`、`tl→fil`）。
@@ -148,6 +148,12 @@
   - HyTrans 移走 SenseVoice 模型与 OCR det 后启动：自动释放且 SHA-256 一致，ASR/OCR 就绪；HY-MT3 继续从手动导入的模型列表加载，Hexagon 翻译正常（0.40s / 35.9 tok/s）。
   - `deleteModel()` 对内置 VoxNexus 无效（文件保留）；VoxTrans 翻译 0.13–0.71s；`hymt/vox ui|translate` 冒烟通过。
 - **跨 App HTP 互斥修复**：新增广播协议——VoxTrans 加载 QNN 前发送 `com.hytrans.app.action.STOP_ENGINE`（请求停止 HyTrans Hexagon 引擎，等待约 350 ms）；HyTrans 启动 Hexagon 前发送 `com.hytrans.vox.action.RELEASE_QNN`（请求释放 VoxTrans QNN 实例）。实测广播停止 HyTrans Hexagon 后 server 立即变为 `stopped`、系统可用内存回到约 3.57 GB；VoxTrans 收到释放广播无异常。QNN 详情/首次加载仍保留冲突提示作为兜底说明。
+
+### 4.8 最终代码审计与打包（v1.9.7 / v1.4.3）
+- **修复 1：跨 App 停止广播的 loading 竞态**：`STOP_ENGINE` 到达时若 HyTrans 正处于 `loading`（例如 Hexagon 启动线程等待 350 ms），旧实现未递增 `serverGen` 直接 `stopServerInternal()`，启动线程可能继续拉起 `libllama_server.so`。现广播处理先 `serverGen.incrementAndGet()` 再停止并 `emitStatus()`，启动线程在启动进程前检查 `gen != serverGen.get()` 直接退出；实测 loading 阶段广播后 server 保持 `stopped`、无 `libllama_server.so` 进程、可用内存约 3.7 GB。
+- **修复 2：Gradle 内置模型同步任务误判 UP-TO-DATE**：`syncBundledModels` 增加 `outputs.upToDateWhen { false }`，避免无 `resources/models/` 的 CI 构建后补模型时被跳过；每次构建检查并增量复制（本次日志 `bundled models staged (0 copied)`）。
+- **审计结论**：模型释放、QNN 导入/删除/回退、广播互斥、内置模型保护、前端状态刷新路径复核无新增阻塞问题；`ci.sh`、`verify-release.sh`、`hymt/vox ui|translate` 冒烟全部通过。
+- 最终产物：`dist/HyTrans-1.9.7-debug.apk`（`8a47025524a4a7782e0718db21b5dddddadc1235a3f6b809e6a8e1d9798e1015`，365,576,777 B）、`dist/VoxTrans-1.4.3-debug.apk`（`da5c5a38b0ed37be374a567a0d5831769c15409bd100cce3a545d02525e5c144`，775,319,706 B），均通过 16 KB 对齐与内置 assets 校验并安装到骁龙验证机。
 
 ## 5. 部署与模型目录注意事项
 

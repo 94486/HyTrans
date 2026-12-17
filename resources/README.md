@@ -93,7 +93,7 @@ cd resources && sha256sum -c SHA256SUMS
 
 ### 3.1 HyTrans（`com.hytrans.app`）
 ```bash
-adb install -r dist/HyTrans-1.9.6-debug.apk
+adb install -r dist/HyTrans-1.9.7-debug.apk
 # 启动一次 HyTrans 后：
 adb push resources/models/Hy-MT3-1.8B-Q4_K_M.gguf /sdcard/Android/data/com.hytrans.app/files/models/
 adb push resources/models/SenseVoice/model.int8.onnx /sdcard/Android/data/com.hytrans.app/files/asr/
@@ -103,7 +103,7 @@ adb push resources/models/SenseVoice/tokens.txt /sdcard/Android/data/com.hytrans
 
 ### 3.2 VoxTrans（`com.hytrans.vox`）
 ```bash
-adb install -r dist/VoxTrans-1.4.2-debug.apk
+adb install -r dist/VoxTrans-1.4.3-debug.apk
 # 启动一次 VoxTrans 后：
 adb push resources/models/VoxNexus-MT-0.6B-Q4_0.gguf /sdcard/Android/data/com.hytrans.vox/files/models/
 adb push resources/models/SenseVoice/model.int8.onnx /sdcard/Android/data/com.hytrans.vox/files/asr/
@@ -168,4 +168,4 @@ clsmobile 方向分类模型为可选；至少需要检测模型、识别模型�
 ## 6. 体积说明
 - `models/` ≈ **3.94 GiB**（4.23 GB）：Hy-MT3 1286 MB + VoxNexus 346 MB + Huihui 1081 MB + SenseVoice 228 MB + Parakeet Q4 463 MB + Parakeet QNN 596 MB + PP-OCRv6 small 31.8 MB。
 - `engine/` ≈ 57 MB；`licenses/` ≈ 0.33 MB；整个 `resources/` ≈ **4.3 GB**。
-- 整个工程另含 `app/src/*/jniLibs`（约 220 MB：hymt 87 MiB + voxnexus 132 MiB）与 `dist/` 预构建 APK（`HyTrans-1.9.6-debug.apk` 约 349 MiB（内置 SenseVoice + OCR）、`VoxTrans-1.4.2-debug.apk` 约 740 MiB（内置 VoxNexus + SenseVoice + OCR + QNN 运行库））。
+- 整个工程另含 `app/src/*/jniLibs`（约 220 MB：hymt 87 MiB + voxnexus 132 MiB）与 `dist/` 预构建 APK（`HyTrans-1.9.7-debug.apk` 约 349 MiB（内置 SenseVoice + OCR）、`VoxTrans-1.4.3-debug.apk` 约 740 MiB（内置 VoxNexus + SenseVoice + OCR + QNN 运行库））。

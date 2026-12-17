@@ -327,7 +327,9 @@ public class MainActivity extends Activity {
                     if (asrController != null) asrController.releaseParakeetQnn();
                 } else if ("com.hytrans.app.action.STOP_ENGINE".equals(action)) {
                     if (!isVoxVariant() && EngineCapabilities.BACKEND_HEXAGON.equals(activeBackend)) {
+                        serverGen.incrementAndGet();
                         stopServerInternal();
+                        emitStatus();
                     }
                 }
             }
@@ -2541,6 +2543,7 @@ public class MainActivity extends Activity {
                             Thread.currentThread().interrupt();
                         }
                     }
+                    if (gen != serverGen.get()) return;
                     List<String> cmd = new ArrayList<>();
                     cmd.add(bin.getAbsolutePath());
                     cmd.add("-m");

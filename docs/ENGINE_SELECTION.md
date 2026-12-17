@@ -1,8 +1,8 @@
 # 模型与引擎选型依据（供对比、验证与迭代）
 
-> 对应版本：HyTrans **1.9.6**（versionCode 27） / VoxTrans **1.4.2**（versionCode 17）
+> 对应版本：HyTrans **1.9.7**（versionCode 28） / VoxTrans **1.4.3**（versionCode 18）
 > 更新日期：2026-12-17
-> 相关文档：[FINAL_REPORT.md](FINAL_REPORT.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[RUNTIME_TEST_MATRIX.md](RUNTIME_TEST_MATRIX.md)、[NATIVE_LIBS.md](NATIVE_LIBS.md)、[NPU_QNN.md](NPU_QNN.md)、[experiments/PARAKET_QNN_BENCH.md](experiments/PARAKET_QNN_BENCH.md)
+> 相关文档：[DEVELOPMENT_LOGIC.md](DEVELOPMENT_LOGIC.md)、[FINAL_REPORT.md](FINAL_REPORT.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[RUNTIME_TEST_MATRIX.md](RUNTIME_TEST_MATRIX.md)、[NATIVE_LIBS.md](NATIVE_LIBS.md)、[NPU_QNN.md](NPU_QNN.md)、[experiments/PARAKET_QNN_BENCH.md](experiments/PARAKET_QNN_BENCH.md)
 
 本文记录“为什么选这个模型 / 引擎 / 硬件后端”，以及当时的实测数据、否决方案和重新评估条件。后续替换模型、升级推理引擎或新增硬件加速路径前，先读本文并更新第 6 节的验证记录与第 5 节的结论。
 
