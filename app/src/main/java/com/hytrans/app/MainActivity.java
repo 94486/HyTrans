@@ -490,6 +490,22 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String tailLogText(File f, int max) {
+        if (f == null || !f.isFile()) return "";
+        try (FileInputStream in = new FileInputStream(f)) {
+            long len = in.getChannel().size();
+            long skip = Math.max(0, len - max);
+            in.skip(skip);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[2048];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            return bos.toString("UTF-8").trim();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     private String tailLog(File f) {
         try (FileInputStream in = new FileInputStream(f)) {
             long len = in.getChannel().size();
@@ -546,8 +562,13 @@ public class MainActivity extends Activity {
         w.stdout = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
         final InputStream errStream = p.getErrorStream();
         Thread et = new Thread(() -> {
+            File voxLogFile = new File(getFilesDir(), "voxnexus.log");
+            try {
+                if (voxLogFile.length() > 2L * 1024 * 1024) voxLogFile.delete();
+            } catch (Exception ignored) {
+            }
             try (BufferedReader er = new BufferedReader(new InputStreamReader(errStream, StandardCharsets.UTF_8));
-                 FileOutputStream fos = new FileOutputStream(new File(getFilesDir(), "voxnexus.log"), true)) {
+                 FileOutputStream fos = new FileOutputStream(voxLogFile, true)) {
                 String line;
                 while ((line = er.readLine()) != null) {
                     if (line.contains("error")) w.lastError = line;
@@ -1306,6 +1327,56 @@ public class MainActivity extends Activity {
                 }
             }
             return o.toString();
+        }
+
+        @JavascriptInterface
+        public String getDiagnostics() {
+            StringBuilder sb = new StringBuilder();
+            String nl = "\n";
+            try {
+                android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+                sb.append("app=").append(getString(R.string.brand_name)).append(" v").append(pi.versionName)
+                        .append(" (").append(Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode).append(")").append(nl);
+            } catch (Exception ignored) {
+            }
+            sb.append("variant=").append(getString(R.string.variant_mode)).append(" author=略懂的大龙猫").append(nl);
+            sb.append("device=").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
+                    .append(" sdk=").append(Build.VERSION.SDK_INT).append(" hardware=").append(Build.HARDWARE).append(nl);
+            try {
+                Debug.MemoryInfo mi = new Debug.MemoryInfo();
+                Debug.getMemoryInfo(mi);
+                sb.append("memoryPssMb=").append(mi.getTotalPss() / 1024)
+                        .append(" availMemMb=").append(getAvailableMemMb()).append(nl);
+            } catch (Throwable ignored) {
+            }
+            try {
+                JSONObject st = statusJson();
+                sb.append("engine=").append(st.optString("status")).append(" backend=").append(st.optString("backend"))
+                        .append(" model=").append(st.optString("model")).append(" threads=").append(st.optInt("threads"))
+                        .append(" ctx=").append(st.optInt("ctx")).append(" error=").append(st.optString("error")).append(nl);
+            } catch (Exception ignored) {
+            }
+            try {
+                JSONArray ms = modelStore.collectModels();
+                sb.append("models=");
+                for (int i = 0; i < ms.length(); i++) {
+                    JSONObject m = ms.getJSONObject(i);
+                    if (i > 0) sb.append(", ");
+                    sb.append(m.optString("name")).append("(").append(m.optLong("size")).append(")");
+                }
+                sb.append(nl);
+            } catch (Exception ignored) {
+            }
+            if (asrController != null) {
+                sb.append("asrSetting=").append(asrController.getEngineSetting())
+                        .append(" senseReady=").append(modelStore.asrReady())
+                        .append(" senseLoaded=").append(asrController.isSenseLoaded())
+                        .append(" parakeetReady=").append(modelStore.parakeetReady())
+                        .append(" parakeetLoaded=").append(asrController.isParakeetLoaded()).append(nl);
+            }
+            sb.append("--- llama-server.log ---").append(nl).append(tailLogText(serverLog, 1800)).append(nl);
+            sb.append("--- voxnexus.log ---").append(nl).append(tailLogText(new File(getFilesDir(), "voxnexus.log"), 1200)).append(nl);
+            return sb.toString();
         }
 
         @JavascriptInterface

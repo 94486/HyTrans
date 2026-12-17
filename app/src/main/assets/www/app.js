@@ -107,7 +107,7 @@ function applyVariantUI() {
   const at = $('#aboutTitle');
   if (at) at.textContent = '关于 VoxTrans';
   const av = $('#aboutVersion');
-  if (av) av.textContent = 'v1.0.0';
+  if (av) av.textContent = 'v1.2.5';
   if (!VOX_SUPPORTED.has(settings.source)) settings.source = 'zh-CN';
   if (!VOX_SUPPORTED.has(settings.target)) settings.target = 'en';
   if (settings.target === settings.source) settings.target = settings.source === 'en' ? 'zh-CN' : 'en';
@@ -148,6 +148,9 @@ let lastTranslatePerf = null;
 let engineLoadStartAt = 0;
 let lastEngineLoadMs = null;
 let runtimeInfo = null;
+let asrTaskBusy = false;
+let parakeetTaskBusy = false;
+let transferState = { asr: null, parakeet: null };
 let voicePanelOpen = false;
 let voiceUiState = 'idle';
 let voiceTimer = null;
@@ -397,6 +400,60 @@ function refreshRuntimeInfo() {
     }
   } catch (e) { /* ignore */ }
 }
+function updateAsrTaskButtons() {
+  const ad = $('#btnAsrDownload'), ai = $('#btnAsrImport');
+  const pd = $('#btnParakeetDownload'), pi = $('#btnParakeetImport');
+  if (ad) {
+    ad.disabled = asrTaskBusy;
+    ad.textContent = asrTaskBusy ? '处理中…' : (asrStatus.ready ? '重新下载' : '下载');
+  }
+  if (ai) ai.disabled = asrTaskBusy;
+  if (pd) {
+    pd.disabled = parakeetTaskBusy;
+    pd.textContent = parakeetTaskBusy ? '处理中…' : (parakeetReady() ? '重新下载' : '下载');
+  }
+  if (pi) pi.disabled = parakeetTaskBusy;
+}
+function transferProgressText(e, key, label) {
+  const now = Date.now();
+  let st = transferState[key];
+  if (!st || st.stage !== e.stage || (e.copied || 0) < st.lastCopied) {
+    st = { stage: e.stage, start: now, lastCopied: 0 };
+    transferState[key] = st;
+  }
+  st.lastCopied = e.copied || 0;
+  const pct = e.progress >= 0 ? e.progress : 0;
+  const action = e.stage === 'download' ? '正在下载' : '正在导入';
+  const size = e.copied ? ' · ' + fmtSize(e.copied) + (e.total > 0 ? ' / ' + fmtSize(e.total) : '') : '';
+  let extra = '';
+  if (e.stage === 'download' && e.copied > 0 && e.total > e.copied) {
+    const elapsed = (now - st.start) / 1000;
+    if (elapsed > 0.4) {
+      const speed = e.copied / elapsed;
+      const remain = Math.max(0, Math.ceil((e.total - e.copied) / speed));
+      const eta = remain >= 60 ? `${Math.floor(remain / 60)}m${String(remain % 60).padStart(2, '0')}s` : `${remain}s`;
+      extra = ` · ${fmtSize(speed)}/s · 剩余 ${eta}`;
+    }
+  }
+  return `${action} ${e.name || label}${e.progress >= 0 ? '：' + pct + '%' : ''}${size}${extra}`;
+}
+function icUpdateEngineLabels() {
+  ['A', 'B'].forEach(side => {
+    const lang = side === 'A' ? settings.icLangA : settings.icLangB;
+    const route = resolveAsrRoute(lang);
+    const label = $('#icEngine' + side);
+    if (label) {
+      label.textContent = route === 'none' ? '不可用' : route === 'parakeet' ? 'Parakeet' : 'SenseVoice';
+      label.dataset.state = route === 'none' ? 'error' : 'ready';
+      label.title = route === 'none' ? asrRouteMissingReason(lang) : label.textContent;
+    }
+    const mic = $('#icMic' + side);
+    if (mic) {
+      mic.disabled = route === 'none';
+      mic.title = route === 'none' ? asrRouteMissingReason(lang) : '';
+    }
+  });
+}
 function autoTune() {
   const t = (engineCaps && engineCaps.tuned) || {};
   return {
@@ -607,7 +664,7 @@ function renderModels() {
       <div class="model-radio"></div>
       <div class="model-info">
         <div class="model-name">${esc(m.name)}</div>
-        <div class="model-meta">${fmtSize(m.size)} · ${loaded ? '当前已加载' : active ? '已选中' : '未加载'}</div>
+        <div class="model-meta">${fmtSize(m.size)} · ${loaded ? '当前使用 · 已加载' : active ? '当前使用' : '未加载'}</div>
       </div>
       <div class="model-actions">
         <button class="icon-btn" data-model-act="load" type="button">加载</button>
@@ -806,11 +863,24 @@ function metaLine(elapsedSec, text, res) {
   }
   return parts.join(' · ');
 }
+function jumpButtonFor(el) {
+  if (!el) return null;
+  if (el.id === 'outputText') return $('#btnOutputBottom');
+  if (el.id === 'docOutput') return $('#btnDocBottom');
+  return null;
+}
+function updateJumpButton(el) {
+  const btn = jumpButtonFor(el);
+  if (!el || !btn) return;
+  const atBottom = (el.scrollHeight - el.scrollTop - el.clientHeight) <= 24;
+  btn.hidden = atBottom || el.scrollHeight <= el.clientHeight + 4;
+}
 function bindFollowScroll(el) {
   if (!el || el.dataset.followBound) return;
   el.dataset.followBound = '1';
   el.addEventListener('scroll', () => {
     el.dataset.follow = (el.scrollHeight - el.scrollTop - el.clientHeight) <= 24 ? '1' : '0';
+    updateJumpButton(el);
   }, { passive: true });
 }
 function resetFollowScroll(el) {
@@ -818,11 +888,13 @@ function resetFollowScroll(el) {
   bindFollowScroll(el);
   el.dataset.follow = '1';
   el.scrollTop = 0;
+  updateJumpButton(el);
 }
 function followScrollBottom(el) {
   if (!el) return;
   bindFollowScroll(el);
   if (el.dataset.follow !== '0') el.scrollTop = el.scrollHeight;
+  updateJumpButton(el);
 }
 async function doTranslate() {
   if (translating) return;
@@ -1264,6 +1336,7 @@ function icSyncLangUI() {
   const a = $('#icLangA'), b = $('#icLangB');
   if (a) a.value = settings.icLangA;
   if (b) b.value = settings.icLangB;
+  if (typeof icUpdateEngineLabels === 'function') icUpdateEngineLabels();
 }
 function icInterrupt() {
   icClearTimer();
@@ -1536,13 +1609,14 @@ window.onNativeEvent = function (e) {
       break;
     case 'modelImported': {
       hideImportProgress();
+      const existed = models.some(m => m.name === e.name);
       models = e.models || [];
       if (deviceInfo) deviceInfo.models = models;
       currentModel = e.path;
       settings.model = e.path;
       saveSettings();
       renderModels();
-      toast('模型已导入：' + e.name);
+      toast((existed ? '模型已更新：' : '模型已导入：') + e.name);
       startEngine(e.path);
       break;
     }
@@ -1551,16 +1625,18 @@ window.onNativeEvent = function (e) {
       toast('导入失败：' + (e.error || '未知错误'), 3500);
       break;
     case 'modelDeleted': {
+      const wasCurrent = currentModel === e.path;
       models = e.models || [];
       if (deviceInfo) deviceInfo.models = models;
-      if (currentModel === e.path) {
+      if (wasCurrent) {
         currentModel = models.length ? models[0].path : '';
         settings.model = currentModel;
         saveSettings();
       }
       renderModels();
       setEngineUI();
-      toast('模型已删除');
+      if (wasCurrent) toast(models.length ? `模型已删除，已选中 ${models[0].name}（未加载）` : '模型已删除', 3000);
+      else toast('模型已删除');
       break;
     }
     case 'fileText':
@@ -1597,6 +1673,9 @@ window.onNativeEvent = function (e) {
       else handleAsrResult(e);
       break;
     case 'asrError':
+      asrTaskBusy = false;
+      transferState.asr = null;
+      updateAsrTaskButtons();
       if (e.mode === 'intercom') handleIntercomAsrError(e.error || '语音识别失败', e.side);
       else handleAsrError(e.error || '语音识别失败');
       break;
@@ -1604,7 +1683,10 @@ window.onNativeEvent = function (e) {
       updateAsrProgress(e);
       break;
     case 'asrReady':
+      asrTaskBusy = false;
+      transferState.asr = null;
       hideAsrProgress();
+      updateAsrTaskButtons();
       if (e.status) { asrStatus = { ...asrStatus, ...e.status }; renderAsrUI(); }
       refreshAsrStatus();
       toast('语音模型已就绪');
@@ -1617,15 +1699,26 @@ window.onNativeEvent = function (e) {
       updateParakeetProgress(e);
       break;
     case 'parakeetReady':
+      parakeetTaskBusy = false;
+      transferState.parakeet = null;
       hideParakeetProgress();
+      updateAsrTaskButtons();
       if (e.status) { parakeetStatus = { ...parakeetStatus, ...e.status }; }
       refreshParakeetStatus();
       renderParakeetUI();
       toast('外语语音模型已就绪');
       break;
     case 'parakeetError':
+      parakeetTaskBusy = false;
+      transferState.parakeet = null;
       hideParakeetProgress();
-      toast(e.error || '外语语音模型处理失败', 3200);
+      updateAsrTaskButtons();
+      refreshParakeetStatus();
+      {
+        let msg = e.error || '外语语音模型处理失败';
+        if (msg.includes('下载')) msg += '（可改用「导入 GGUF」本地导入）';
+        toast(msg, 3800);
+      }
       break;
     default:
       break;
@@ -1701,8 +1794,6 @@ function renderParakeetUI() {
   if (detail) {
     detail.textContent = `Q4_K_M · ${ready ? fmtSize(parakeetStatus.size) : '约 463 MB'} · 25 种欧洲语言`;
   }
-  const dl = $('#btnParakeetDownload');
-  if (dl) dl.textContent = ready ? '重新下载' : '下载';
   const senseOk = !!asrStatus.ready;
   if (!senseOk && settings.asrEngine === 'sensevoice') {
     settings.asrEngine = 'auto';
@@ -1753,8 +1844,12 @@ function renderParakeetUI() {
   const rowPara = $('#asrModelParakeet');
   if (rowSense) rowSense.classList.toggle('active', route === 'sensevoice');
   if (rowPara) rowPara.classList.toggle('active', route === 'parakeet');
+  updateAsrTaskButtons();
+  if (typeof icUpdateEngineLabels === 'function') icUpdateEngineLabels();
 }
 function updateParakeetProgress(e) {
+  parakeetTaskBusy = true;
+  updateAsrTaskButtons();
   const wrap = $('#parakeetProgressWrap');
   const bar = $('#parakeetProgressBar');
   const txt = $('#parakeetProgressText');
@@ -1762,11 +1857,7 @@ function updateParakeetProgress(e) {
   wrap.hidden = false;
   const pct = e.progress >= 0 ? e.progress : 0;
   if (bar) bar.style.width = Math.max(0, Math.min(100, pct)) + '%';
-  if (txt) {
-    const action = e.stage === 'download' ? '正在下载' : '正在导入';
-    const size = e.copied ? ' · ' + fmtSize(e.copied) + (e.total > 0 ? ' / ' + fmtSize(e.total) : '') : '';
-    txt.textContent = `${action} ${e.name || 'Parakeet 模型'}：${e.progress >= 0 ? pct + '%' : ''}${size}`;
-  }
+  if (txt) txt.textContent = transferProgressText(e, 'parakeet', 'Parakeet 模型');
 }
 function hideParakeetProgress() {
   const wrap = $('#parakeetProgressWrap');
@@ -1793,11 +1884,12 @@ function renderAsrUI() {
   if (detail) {
     detail.textContent = `int8 · ${ready ? fmtSize(asrStatus.modelSize) : '约 229 MB'} · 中/英/日/韩/粤`;
   }
-  const dl = $('#btnAsrDownload');
-  if (dl) dl.textContent = ready ? '重新下载' : '下载';
+  updateAsrTaskButtons();
   renderParakeetUI();
 }
 function updateAsrProgress(e) {
+  asrTaskBusy = true;
+  updateAsrTaskButtons();
   const wrap = $('#asrProgressWrap');
   const bar = $('#asrProgressBar');
   const txt = $('#asrProgressText');
@@ -1805,11 +1897,7 @@ function updateAsrProgress(e) {
   wrap.hidden = false;
   const pct = e.progress >= 0 ? e.progress : 0;
   if (bar) bar.style.width = Math.max(0, Math.min(100, pct)) + '%';
-  if (txt) {
-    const action = e.stage === 'download' ? '正在下载' : '正在导入';
-    const size = e.copied ? ' · ' + fmtSize(e.copied) + (e.total > 0 ? ' / ' + fmtSize(e.total) : '') : '';
-    txt.textContent = `${action} ${e.name || '语音模型'}：${e.progress >= 0 ? pct + '%' : ''}${size}`;
-  }
+  if (txt) txt.textContent = transferProgressText(e, 'asr', '语音模型');
 }
 function hideAsrProgress() {
   const wrap = $('#asrProgressWrap');
@@ -1998,11 +2086,13 @@ function handleAsrError(msg) {
   voiceUiState = 'error';
   setVoicePartial('');
   setMicClass('');
+  let text = msg || '语音识别失败';
+  if (text.includes('模型下载失败')) text += '（可改用「导入」本地导入）';
   if (voicePanelOpen) {
     setVoiceStatus('未能完成识别');
-    showVoiceError(msg || '语音识别失败');
+    showVoiceError(text);
   }
-  toast(msg || '语音识别失败', 3000);
+  toast(text, 3200);
 }
 function handleFileText(e) {
   const text = e.text || '';
@@ -2226,7 +2316,10 @@ function bindEvents() {
     if (bar) bar.style.width = '0%';
     const txt = $('#asrProgressText');
     if (txt) txt.textContent = '准备下载 SenseVoice 语音模型（约 229MB）…';
-    try { Android.downloadAsrModel(); } catch (e) { toast('无法开始下载：' + e); }
+    asrTaskBusy = true;
+    transferState.asr = null;
+    updateAsrTaskButtons();
+    try { Android.downloadAsrModel(); } catch (e) { asrTaskBusy = false; updateAsrTaskButtons(); toast('无法开始下载：' + e); }
   });
   $('#btnAsrImport').addEventListener('click', () => {
     if (!window.Android) { toast('请在 App 中使用'); return; }
@@ -2278,7 +2371,10 @@ function bindEvents() {
     if (bar) bar.style.width = '0%';
     const txt = $('#parakeetProgressText');
     if (txt) txt.textContent = '准备下载 Parakeet 外语语音模型（约 463 MB）…';
-    try { Android.downloadParakeetModel(); } catch (e) { toast('无法开始下载：' + e); }
+    parakeetTaskBusy = true;
+    transferState.parakeet = null;
+    updateAsrTaskButtons();
+    try { Android.downloadParakeetModel(); } catch (e) { parakeetTaskBusy = false; updateAsrTaskButtons(); toast('无法开始下载：' + e); }
   });
 
   $('#btnEngineStart').addEventListener('click', () => {
@@ -2321,6 +2417,30 @@ function bindEvents() {
     saveSettings();
     applyTheme();
   });
+
+  // 输出回到底部
+  [['#btnOutputBottom', '#outputText'], ['#btnDocBottom', '#docOutput']].forEach(([b, o]) => {
+    const btn = $(b), el = $(o);
+    if (!btn || !el) return;
+    btn.addEventListener('click', () => {
+      bindFollowScroll(el);
+      el.dataset.follow = '1';
+      el.scrollTop = el.scrollHeight;
+      updateJumpButton(el);
+    });
+  });
+  // 诊断/许可
+  $('#btnDiag').addEventListener('click', () => {
+    if (!window.Android || typeof Android.getDiagnostics !== 'function') { toast('请在 App 中使用'); return; }
+    try {
+      const text = Android.getDiagnostics();
+      if (typeof Android.copyText === 'function') Android.copyText(text);
+      else toast('诊断信息已生成');
+    } catch (e) { toast('生成诊断信息失败：' + e); }
+  });
+  $('#btnLicenses').addEventListener('click', () => { const m = $('#licenseMask'); if (m) m.hidden = false; });
+  $('#btnLicenseClose').addEventListener('click', () => { const m = $('#licenseMask'); if (m) m.hidden = true; });
+  $('#licenseMask').addEventListener('click', ev => { if (ev.target && ev.target.id === 'licenseMask') ev.target.hidden = true; });
 
   // 对讲模式
   $('#icMicA').addEventListener('click', () => icMicTap('A'));
@@ -2418,6 +2538,7 @@ async function init() {
     await refreshStatus();
     clearInterval(pollTimer);
     pollTimer = setInterval(refreshStatus, 1200);
+    setInterval(() => { if (activeTab === 'settings' && !document.hidden) refreshRuntimeInfo(); }, 3000);
   } else {
     engineStatus.status = 'error';
     engineStatus.error = '当前为浏览器预览环境，请在 Android App 中运行';
