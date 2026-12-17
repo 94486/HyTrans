@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: android-actions/setup-android@v3
+      - name: JS syntax
+        run: |
+          node --check app/src/main/assets/www/app.js
+          node --check app/src/main/assets/www/ocr.js
+          node --check scripts/smoke/check_ui.js
+          node --check scripts/smoke/check_translate.js
+          node --check scripts/smoke/check_intercom.js
+          node --check scripts/smoke/run.js
+      - name: Unit tests, lint and debug builds
+        run: |
+          chmod +x gradlew scripts/*.sh
+          ./gradlew --no-daemon --console=plain test lint assembleHymtDebug assembleVoxnexusDebug
