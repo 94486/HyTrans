@@ -1,86 +1,33 @@
 {
   "schema": 1,
   "generatedAt": "2026-12-17",
-  "format": "zip（ZIP_STORED，manifest.json 在根目录）",
+  "format": "zip（ZIP_STORED，manifest.json 在根目录；每 App 仅一个离线模型包）",
   "packs": [
     {
       "packId": "hymt-full",
-      "displayName": "HyTrans 完整模型包",
+      "displayName": "HyTrans 完整离线模型包",
       "packVersion": "1.0.0",
       "file": "HyTrans-FullPack-1.0.0.zip",
-      "size": 1619808225,
-      "sha256": "3a40cab81c800dffe9f1ebd8de59a88b63a7051759105beea2d0657080710263",
+      "size": 2105234151,
+      "sha256": "6a4f4c20c3f58502a5884df79d2842c3dcc2812f933ce4ff0278e192af25f341",
       "appVariants": [
         "hymt"
       ],
-      "description": "HyTrans 离线翻译所需全部模型：Hy-MT3-1.8B 翻译 + SenseVoice 语音识别 + PP-OCRv6 small OCR",
-      "estimatedInstallBytes": 1619806351
+      "description": "HyTrans 一包导入全部模型：Hy-MT3-1.8B 翻译 + SenseVoice 语音识别 + PP-OCRv6 small OCR + Parakeet 0.6B CPU 外语语音（25 种欧洲语言）",
+      "estimatedInstallBytes": 2105231855
     },
     {
       "packId": "vox-full",
-      "displayName": "VoxTrans 完整模型包",
+      "displayName": "VoxTrans 完整离线模型包",
       "packVersion": "1.0.0",
       "file": "VoxTrans-FullPack-1.0.0.zip",
-      "size": 634226920,
-      "sha256": "0dbc58d92bb75e1122c9df9a030ac85c5b297ca83316926a14920e49990bf3df",
+      "size": 1743962645,
+      "sha256": "228b7cc6bf54e471129be8c8d8d01d10fa6fed63d1e8c342d5ffd72eb947bd3a",
       "appVariants": [
         "voxnexus"
       ],
-      "description": "VoxTrans 离线翻译所需全部模型：VoxNexus-MT-0.6B 翻译 + SenseVoice 语音识别 + PP-OCRv6 small OCR",
-      "estimatedInstallBytes": 634225039
-    },
-    {
-      "packId": "parakeet-cpu",
-      "displayName": "Parakeet 外语语音模型包（CPU）",
-      "packVersion": "1.0.0",
-      "file": "Parakeet-CPU-Pack-1.0.0.zip",
-      "size": 485426259,
-      "sha256": "6e82f0efa982006ba55295bb6ebdc900ea406d0ea8232c5807cd61d705211116",
-      "appVariants": [
-        "hymt",
-        "voxnexus"
-      ],
-      "description": "可选：Parakeet TDT 0.6B v3 Q4_K_M（25 种欧洲语言），两版本通用 CPU 模型，也是 QNN 的兜底模型",
-      "estimatedInstallBytes": 485425504
-    },
-    {
-      "packId": "parakeet-qnn-v75",
-      "displayName": "Parakeet QNN 模型包（骁龙 HTP v75）",
-      "packVersion": "1.0.0",
-      "file": "Parakeet-QNN-v75-Pack-1.0.0.zip",
-      "size": 624310255,
-      "sha256": "4b5f26ab0071311ec467259bbd2ed615946cc080e161c4491bc8787123682677",
-      "appVariants": [
-        "voxnexus"
-      ],
-      "description": "可选：VoxTrans Parakeet QNN 模型 4 文件；仅骁龙 SM8650/SM8635/SM7675（HTP v75），需导入应用内部存储；首次加载生成约 617MB NPU 缓存（约 12–28 秒，仅首次）",
-      "estimatedInstallBytes": 624308803,
-      "deviceConstraints": {
-        "qualcomm": true,
-        "socModels": [
-          "SM8650",
-          "SM8635",
-          "SM7675"
-        ],
-        "htp": "v75"
-      },
-      "extraRequiredBytes": 650000000,
-      "recommendedPacks": [
-        "parakeet-cpu"
-      ]
-    },
-    {
-      "packId": "huihui-1.8b",
-      "displayName": "Huihui HY-MT1.5 1.8B 可选翻译模型包",
-      "packVersion": "1.0.0",
-      "file": "Huihui-HY-MT1.5-1.8B-Pack-1.0.0.zip",
-      "size": 1133082489,
-      "sha256": "51bccd31e4504a5cc9e8fe50e6796c2b9d3375c069ef3252375c63c84025e5eb",
-      "appVariants": [
-        "hymt"
-      ],
-      "description": "可选：HyTrans 备用无限制版翻译模型（1.08 GB）",
-      "estimatedInstallBytes": 1133081760
+      "description": "VoxTrans 一包导入全部模型：VoxNexus-MT-0.6B 翻译 + SenseVoice 语音识别 + PP-OCRv6 small OCR + Parakeet 0.6B CPU + Parakeet QNN 模型（仅骁龙 HTP v75 生效）",
+      "estimatedInstallBytes": 1743959346
     }
   ]
 }
