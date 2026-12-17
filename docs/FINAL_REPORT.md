@@ -11,7 +11,7 @@
 | **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.2.4 (versionCode 9) | VoxNexus-MT-0.6B Q4_0（+ 可选 Parakeet Q4 ASR） | `dist/VoxTrans-1.2.4-debug.apk`（约 48 MB） | `f5f36ba59bee83ba4a36dac7bec9f95c60f7cec6dea79c7f144cbdb0533ba9cf` |
 
 - 两个 APK 均已通过 `zipalign -c -P 16 4` 校验，并使用同一 `keystore/debug.keystore` 调试签名，可同时安装在同一台设备。
-- 两台验证机均已安装最终版本：`com.hytrans.app` 1.8.4、`com.hytrans.vox` 1.2.4，均同步 SenseVoice + Parakeet Q4 模型；`dist/` 两个最终 APK 与模型也已推送到两台设备的 `/sdcard/Download/`。
+- 骁龙验证机已安装最终版本：`com.hytrans.app` 1.8.4、`com.hytrans.vox` 1.2.4，并同步 SenseVoice + Parakeet Q4 模型；`dist/` 两个最终 APK 已推送到 `/sdcard/Download/`。天玑设备本次未连接，待连接后同步安装 1.8.4 / 1.2.4。
 - 验证设备：
   - **骁龙**：Lenovo TB710FU（SM8650Q / 骁龙 8 Gen 3 / Adreno 750 / Hexagon v75 / Android 16）
   - **天玑**：REDMI K80 Ultra（MT6991 / 天玑 9400+ / Android 17）
