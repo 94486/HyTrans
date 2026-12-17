@@ -223,3 +223,8 @@ adb logcat -s HyTrans:* AndroidRuntime:E
 - 仅需源码/轻量工程时可不带 `resources/` 与 `dist/`，按 `resources/README.md` 单独获取模型。
 - 模型压缩包（每个 App 一个离线完整包一次导入）：`resources/packs/`（`HyTrans-FullPack-1.0.0.zip` = Hy-MT3 + SenseVoice + OCR + Parakeet CPU；`VoxTrans-FullPack-1.0.0.zip` = VoxNexus + SenseVoice + OCR + Parakeet CPU + Parakeet QNN 条件文件），清单与校验见 `resources/packs/README.md`；可由 `python scripts/build-model-packs.py` 重新生成。
 - 许可证与合规说明见 `THIRD_PARTY_NOTICES.md` 与 `resources/licenses/`。
+
+## 9. 许可证
+- 本仓库原创代码采用 **MIT License**，见根目录 `LICENSE`。
+- 第三方组件、原生库、推理引擎与模型的许可证/署名要求见 `THIRD_PARTY_NOTICES.md` 与 `resources/licenses/`，使用时须遵守各自上游条款（特别是 VoxNexus MT Community License、Qualcomm QNN 运行库条款、模型 CC-BY-4.0/Apache-2.0 等）。
+- 模型权重、APK 与模型包 zip 不纳入 Git 仓库；如需模型请按 `resources/README.md`、`resources/packs/README.md` 获取并遵守对应许可。
