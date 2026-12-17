@@ -121,6 +121,7 @@ node scripts/smoke/run.js vox intercom
 | A-13 | Parakeet QNN 首次/二次加载 | 首次 context 生成约 12–28s 提示；之后 1.7–2.4s；RTF 约 0.025–0.039；文本与 CPU 一致 |
 | A-14 | QNN 缺 CPU 兜底模型 / QNN 失败 / 缺 tokens.txt | UI 显示「已就绪·无兜底」/ 自动回退 CPU 并提示；不崩溃 |
 | A-15 | QNN 导入取消/非法文件/空间不足/删除 | 状态不变/报错不覆盖旧模型/删除清空内部目录并回退 CPU |
+| A-16 | TTS 朗读：zh-CN/en-US/en-GB；zh-TW/yue 回退；无语音包语言（天玑小米引擎） | 可用语言正常朗读；同语系回退静默成功；无语音包语言回退默认语音并提示“未安装该语言语音包”；不误报“不支持”；`getDiagnostics()` 含 ttsReady/ttsEngine/ttsLocale |
 
 ### 4.4 OCR 模式（O）
 | ID | 场景/步骤 | 预期结果 |
