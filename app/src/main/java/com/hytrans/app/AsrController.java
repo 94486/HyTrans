@@ -18,6 +18,9 @@ public class AsrController {
         void onPartial(String text, String side);
         void onStreamResult(String text, String engine, String side, long elapsedMs, long audioMs, int threads);
         void onStreamError(Throwable error, String side);
+
+        default void onNotice(String message) {
+        }
     }
 
     private static final int SAMPLE_RATE = 16000;
@@ -28,6 +31,8 @@ public class AsrController {
 
     private volatile boolean asrLoaded = false;
     private volatile boolean parakeetLoaded = false;
+    private volatile boolean parakeetViaQnn = false;
+    private volatile boolean parakeetQnnFailed = false;
     private volatile String engineSetting = "auto";
     private volatile String langHint = "";
     private volatile String requestEngine = "sensevoice";
@@ -118,6 +123,15 @@ public class AsrController {
         return parakeetLoaded;
     }
 
+    public boolean isParakeetQnnActive() {
+        return parakeetLoaded && parakeetViaQnn;
+    }
+
+    public String getParakeetBackend() {
+        if (!parakeetLoaded) return "";
+        return parakeetViaQnn ? "qnn" : "cpu";
+    }
+
     public boolean isEngineLoaded(String engine) {
         return "parakeet".equals(engine) ? parakeetLoaded : asrLoaded;
     }
@@ -127,7 +141,7 @@ public class AsrController {
     }
 
     public String resolveEngine(String lang) {
-        return routing.resolve(engineSetting, lang, modelStore.asrReady(), modelStore.parakeetReady());
+        return routing.resolve(engineSetting, lang, modelStore.asrReady(), modelStore.parakeetAvailable());
     }
 
     private String normalizeParakeetLang(String lang) {
@@ -170,7 +184,8 @@ public class AsrController {
     }
 
     public int threadsFor(String engine) {
-        return "parakeet".equals(engine) ? parakeetThreads() : 4;
+        if (!"parakeet".equals(engine)) return 4;
+        return (parakeetLoaded && parakeetViaQnn) ? 0 : parakeetThreads();
     }
 
     private static float[] pcm16ToFloat(byte[] pcm) {
@@ -183,21 +198,47 @@ public class AsrController {
         return samples;
     }
 
+    private synchronized String loadParakeetEngine() {
+        if (parakeetLoaded) return "";
+        String qnnErr = null;
+        if (!parakeetQnnFailed && modelStore.parakeetQnnSupported() && modelStore.parakeetQnnReady()) {
+            boolean firstRun = !modelStore.parakeetQnnContextReady();
+            listener.onNotice(firstRun
+                    ? "首次加载 Parakeet QNN：正在生成 NPU 缓存，约需 30 秒…"
+                    : "正在加载 Parakeet QNN…");
+            String err = ParakeetQnnEngine.INSTANCE.init(
+                    modelStore.parakeetQnnDir().getAbsolutePath(), modelStore.nativeLibDir(), false);
+            if (err == null || err.isEmpty()) {
+                parakeetLoaded = true;
+                parakeetViaQnn = true;
+                return "";
+            }
+            qnnErr = err;
+            parakeetQnnFailed = true;
+            try { ParakeetQnnEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+            listener.onNotice("Parakeet QNN 加载失败，已切换 CPU 兜底");
+        }
+        if (modelStore.parakeetReady()) {
+            String err = ParakeetEngine.INSTANCE.init(modelStore.parakeetModelFile().getAbsolutePath(), parakeetThreads());
+            if (err != null && !err.isEmpty()) return err;
+            parakeetLoaded = true;
+            parakeetViaQnn = false;
+            return "";
+        }
+        if (qnnErr != null) return "Parakeet QNN 加载失败：" + qnnErr;
+        return "Parakeet 模型未就绪，请先到设置页导入模型";
+    }
+
     /** 加载指定引擎；返回空字符串表示成功，否则为错误信息。 */
     public synchronized String ensureEngineLoaded(String engine) {
         try {
             if ("parakeet".equals(engine)) {
-                if (!parakeetLoaded) {
-                    String err = ParakeetEngine.INSTANCE.init(modelStore.parakeetModelFile().getAbsolutePath(), parakeetThreads());
-                    if (err != null && !err.isEmpty()) return err;
-                    parakeetLoaded = true;
-                }
-            } else {
-                if (!asrLoaded) {
-                    SenseVoiceEngine.INSTANCE.init(modelStore.asrModelFile().getAbsolutePath(),
-                            modelStore.asrTokensFile().getAbsolutePath(), 4);
-                    asrLoaded = true;
-                }
+                return loadParakeetEngine();
+            }
+            if (!asrLoaded) {
+                SenseVoiceEngine.INSTANCE.init(modelStore.asrModelFile().getAbsolutePath(),
+                        modelStore.asrTokensFile().getAbsolutePath(), 4);
+                asrLoaded = true;
             }
             return "";
         } catch (Throwable t) {
@@ -205,10 +246,37 @@ public class AsrController {
         }
     }
 
+    private synchronized String recognizeParakeet(float[] samples, String lang) {
+        if (!parakeetLoaded) {
+            String err = loadParakeetEngine();
+            if (err != null && !err.isEmpty()) throw new IllegalStateException(err);
+        }
+        if (parakeetViaQnn) {
+            try {
+                return ParakeetQnnEngine.INSTANCE.recognize(samples, 16000);
+            } catch (Throwable qnnError) {
+                try { ParakeetQnnEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+                parakeetLoaded = false;
+                parakeetViaQnn = false;
+                parakeetQnnFailed = true;
+                if (modelStore.parakeetReady()) {
+                    listener.onNotice("Parakeet QNN 识别失败，已切换 CPU 兜底");
+                    String err = loadParakeetEngine();
+                    if (err != null && !err.isEmpty()) throw new IllegalStateException(err);
+                    return ParakeetEngine.INSTANCE.recognize(samples, lang);
+                }
+                String msg = qnnError.getMessage() == null ? qnnError.toString() : qnnError.getMessage();
+                throw new IllegalStateException("Parakeet QNN 识别失败：" + msg);
+            }
+        }
+        return ParakeetEngine.INSTANCE.recognize(samples, lang);
+    }
+
     public synchronized String recognizeLoaded(String engine, float[] samples, String lang) {
-        return "parakeet".equals(engine)
-                ? ParakeetEngine.INSTANCE.recognize(samples, lang)
-                : SenseVoiceEngine.INSTANCE.recognize(samples, SAMPLE_RATE);
+        if ("parakeet".equals(engine)) {
+            return recognizeParakeet(samples, lang);
+        }
+        return SenseVoiceEngine.INSTANCE.recognize(samples, SAMPLE_RATE);
     }
 
     public static float[] pcmToSamples(byte[] pcm) {
@@ -222,7 +290,10 @@ public class AsrController {
 
     public synchronized void resetParakeet() {
         parakeetLoaded = false;
+        parakeetViaQnn = false;
+        parakeetQnnFailed = false;
         try { ParakeetEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+        try { ParakeetQnnEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
     }
 
     public void release() {
@@ -242,24 +313,18 @@ public class AsrController {
         try {
             boolean useParakeet = "parakeet".equals(s.engine);
             if (useParakeet) {
-                if (!parakeetLoaded) {
-                    String err = ParakeetEngine.INSTANCE.init(modelStore.parakeetModelFile().getAbsolutePath(), parakeetThreads());
-                    if (err != null && !err.isEmpty()) throw new IllegalStateException(err);
-                    parakeetLoaded = true;
-                }
+                String err = ensureEngineLoaded("parakeet");
+                if (err != null && !err.isEmpty()) throw new IllegalStateException(err);
             } else {
-                if (!asrLoaded) {
-                    SenseVoiceEngine.INSTANCE.init(modelStore.asrModelFile().getAbsolutePath(),
-                            modelStore.asrTokensFile().getAbsolutePath(), 4);
-                    asrLoaded = true;
-                }
+                String err = ensureEngineLoaded("sensevoice");
+                if (err != null && !err.isEmpty()) throw new IllegalStateException(err);
             }
             while (!s.cancelled) {
                 byte[] chunk = s.queue.take();
                 if (chunk.length == 0) break;
                 if (s.cancelled) break;
-                String text = "parakeet".equals(s.engine)
-                        ? ParakeetEngine.INSTANCE.recognize(pcm16ToFloat(chunk), s.lang)
+                String text = useParakeet
+                        ? recognizeParakeet(pcm16ToFloat(chunk), s.lang)
                         : SenseVoiceEngine.INSTANCE.recognize(pcm16ToFloat(chunk), SAMPLE_RATE);
                 if (s.cancelled) break;
                 if (text != null && !text.trim().isEmpty()) s.parts.add(text.trim());

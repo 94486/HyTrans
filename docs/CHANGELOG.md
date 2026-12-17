@@ -1,3 +1,12 @@
+## HyTrans v1.9.4 (versionCode 25) / VoxTrans v1.4.0 (versionCode 15)
+- **VoxTrans 可选 Parakeet QNN（骁龙 Hexagon NPU，仅 VoxTrans）**：新增 `ParakeetQnnEngine.kt`，在骁龙 SM8650/SM8635/SM7675（HTP v75）上使用官方 sherpa-onnx 2.0.2 QNN 预编译 JNI（`provider="qnn"`、`model_type="nemo_transducer"`、`htpPerfMode=true`）运行 Parakeet TDT 0.6B v3，>10s 音频按 10s 分块；天玑及其他平台/加载或识别失败自动回退既有 CPU Parakeet GGUF。
+- **模型管理与存储**：QNN 模型必须放 App 内部存储 `files/parakeet_qnn/`（绕开 Android linker namespace 限制）；设置页新增「Parakeet QNN」行，支持 SAF 多选导入 4 文件（`libencoder.so`/`libdecoder.so`/`libjoiner.so`/`tokens.txt`，ELF/大小校验、原子替换、导入后清理旧 context）与二次确认删除；`getParakeetStatus()` 增加 `qnnSupported/qnnReady/qnnSize/qnnContextReady/qnnReason/qnnLoaded/backend`，`asrResult` 增加 `backend`；路由徽章/性能行/对讲标签显示 Parakeet QNN 或 CPU 兜底。
+- **首次加载**：无 context 缓存时生成约 617 MB `encoder.bin`/`decoder.bin`/`joiner.bin`（约 12–28 秒，UI 提示约 30 秒），之后加载约 1.7–2.4 秒；模型 596 MB + 缓存合计约 1.2 GB 内部存储；热态识别约 250ms/10s（RTF ≈ 0.025–0.039），较 CPU（RTF ≈ 0.13–0.15）快约 3.5–4.3×。
+- **HyTrans 保持原方案**：QNN 行隐藏/不启用（`qnnSupported=false`，原因「仅 VoxTrans 支持 QNN 加速」），翻译 Hexagon NPU/KleidiAI CPU 与 CPU Parakeet 行为不变；**SenseVoice QNN、RapidOCRLite Vulkan 按确认暂不落地**。
+- **打包/资源/许可**：voxnexus jniLibs 18→23 个 `.so`（新增 QNN v75 运行库 5 个约 86 MiB；`libsherpa-onnx-jni.so` 替换为 QNN 预编译版；`libonnxruntime.so` 不变），VoxTrans APK 约 50→135 MiB；HyTrans 仍为 30 个 `.so`/约 91 MB。新增 `resources/models/parakeet_qnn/`（596 MiB）、`resources/licenses/qnn/{NOTICE.txt,LICENSE.pdf}`、`scripts/fetch-parakeet-qnn-model.sh`；`resources/SHA256SUMS` 更新为 34 项；同步 README/ARCHITECTURE/NATIVE_LIBS/FINAL_REPORT/THIRD_PARTY_NOTICES/benchmark 报告。
+- **真机验收（骁龙 8 Gen 3，SM8650Q / Android 16）**：VoxTrans 通过系统文档选择器实际导入 4 个 QNN 文件（内部哈希与资源一致，UI 显示已就绪/首次加载约 30 秒）；QNN 加载/识别输出与 CPU 一致、`backend:"qnn"`；替换 JNI 后 SenseVoice CPU 正常；删除 QNN 模型后回退 CPU `backend:"cpu"` 正确；HyTrans QNN 行保持隐藏且 Hexagon 翻译正常（0.44s / 35.3 tok/s）；VoxTrans 翻译 0.65s；`hymt ui|translate`、`vox ui|translate` 冒烟均通过。
+- 产物：`dist/HyTrans-1.9.4-debug.apk`（SHA-256 `888e5463173cdfa03b405a6e35a370a78e05e53daa16b05f1b4f420ec7a8fb2f`，94,396,474 字节）、`dist/VoxTrans-1.4.0-debug.apk`（SHA-256 `3f1376877aa358ac392470635983ccf028ac53d45f252323279c82f70d455008`，141,286,955 字节），均通过 16KB 对齐校验并安装到骁龙验证机。
+
 ## HyTrans v1.9.3 (versionCode 24) / VoxTrans v1.3.3 (versionCode 14)
 - **软件工程与维护加固（全部落地）**：
   - 版本单源：`version.properties`（Gradle/构建/校验脚本统一读取）；移除 HTML/JS 硬编码版本，由 `getDeviceInfo().versionName` 注入；新增 `scripts/bump-version.sh`。

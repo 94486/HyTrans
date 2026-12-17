@@ -3,7 +3,7 @@
 原生库按 flavor 分目录存放：
 
 - `app/src/hymt/jniLibs/arm64-v8a/`：**30 个 `.so`**（约 88 MB），供 HyTrans 使用。
-- `app/src/voxnexus/jniLibs/arm64-v8a/`：**18 个 `.so`**（约 47 MB），供 VoxTrans 使用。
+- `app/src/voxnexus/jniLibs/arm64-v8a/`：**23 个 `.so`**（约 132 MiB / 138 MB，含 5 个 QNN 运行库），供 VoxTrans 使用。
 
 两个目录中的 arm64 库均对齐到 16 KB（ELF `PT_LOAD p_align = 0x4000`），并全部以 STORED 方式打入 APK。**升级原生库前请先读完本文。**
 
@@ -40,9 +40,9 @@
 | `libparakeet_jni_base.so` | Parakeet JNI **ARMv8-A 基线兜底版**（约 3.35 MB，供不支持 dotprod/i8mm/fp16 的旧设备，由 `ParakeetEngine` 按 `/proc/cpuinfo` 自动选择） |
 | `libppocr_jni.so` | OCR JNI（v1.9.0 新增）：静态链接 RapidOCRLite v5.0.0a18（纯 C++20，Apache-2.0）+ `third_party/ppocr_jni/` 包装，strip 后约 1.7 MB |
 
-## 2. VoxTrans（voxnexus）：18 个 `.so`
+## 2. VoxTrans（voxnexus）：23 个 `.so`
 
-来源：VoxNexus MT 官方发布包 `voxnexus-mt-v0.1.3-android-arm64-v8a`（引擎 MIT License）+ 与 HyTrans 相同的 sherpa-onnx/ONNX Runtime。
+来源：VoxNexus MT 官方发布包 `voxnexus-mt-v0.1.3-android-arm64-v8a`（引擎 MIT License）+ QNN 版 sherpa-onnx 2.0.2/ONNX Runtime + Qualcomm QNN v75 运行库（HyTrans 仍使用 CPU 版 sherpa-onnx，不打包 QNN 库）。
 
 | 文件 | 说明 |
 |---|---|
@@ -51,9 +51,14 @@
 | `libllama.so`、`libggml.so`、`libggml-base.so` | 运行时 |
 | `libggml-cpu-android_armv8.0_1 / armv8.2_1 / armv8.2_2 / armv8.6_1 / armv9.0_1 / armv9.2_1 / armv9.2_2.so` | 官方引擎包附带的 CPU 变体（共 7 个） |
 | `libc++_shared.so` | 官方引擎包附带的 libc++ 运行时 |
-| `libsherpa-onnx-jni.so`、`libonnxruntime.so` | SenseVoice 语音识别（与 HyTrans 相同） |
-| `libparakeet_jni.so` / `libparakeet_jni_base.so` | 可选 Parakeet 外语语音识别（与 HyTrans 相同的 ARMv8.2 优化版 + 基线兜底版） |
+| `libsherpa-onnx-jni.so` | sherpa-onnx 2.0.2 **QNN 预编译版** JNI（4,968,064 字节，来自官方 QNN 预编译 APK，支持 `provider="qnn"`；SenseVoice 仍走 CPU/ORT） |
+| `libonnxruntime.so` | ONNX Runtime（与 HyTrans 相同，22,249,560 字节） |
+| `libparakeet_jni.so` / `libparakeet_jni_base.so` | 可选 Parakeet 外语语音识别 CPU 兜底（与 HyTrans 相同的 ARMv8.2 优化版 + 基线兜底版） |
 | `libppocr_jni.so` | OCR 引擎（与 HyTrans 相同，RapidOCRLite 静态链接，约 1.7 MB） |
+| `libQnnHtp.so`、`libQnnSystem.so` | QNN HTP 后端与系统库（arm64，各约 2.5 MB） |
+| `libQnnHtpPrepare.so` | QNN context 预编译库（arm64，约 71 MiB；首次加载生成 `*.bin` 缓存所必需） |
+| `libQnnHtpV75Stub.so` | HTP v75 arm64 Stub（约 562 KB） |
+| `libQnnHtpV75Skel.so` | HTP v75 DSP Skel（ELF32，约 9.4 MB，由 Stub/FastRPC 加载） |
 
 - 依赖检查：`libvoxnexus_cli.so` 的 `DT_NEEDED` 为 `libvoxnexus-mt.so`、`libllama.so`、`libggml.so`、`libggml-base.so`、`libc++_shared.so`、`libm/libc/libdl` 等，不依赖 OpenSSL/OpenCL/Hexagon。
 - VoxNexus 引擎不支持 Hexagon NPU，固定 CPU 运行；无 `libmtmd`/`libllama-server-impl`，不需要 `--mmproj`。
@@ -75,11 +80,22 @@
 - JNI 接口：`nativeInit(det,rec,dict,cls,threads)`、`nativeRecognize(rgb,w,h)`、`nativeRelease`；CPU 后端，`rec_parallelism = clamp(cores/2, 2, 4)`。
 - 模型：`resources/models/ppocr/`（PP-OCRv6 det 9.9 MB / rec 21.2 MB / dict 75 KB + PP-OCRv4 cls 0.6 MB，Apache-2.0）。
 
+### 2.3 QNN 运行库与 QNN 版 sherpa JNI（v1.4.0，仅 VoxTrans）
+- 目的：在骁龙 HTP v75（SM8650 / SM8635 / SM7675）上用 Hexagon NPU 运行 Parakeet TDT 0.6B v3（sherpa-onnx `provider="qnn"`、`model_type="nemo_transducer"`、`htpPerfMode=true`）；CPU `libparakeet_jni*.so` 保留为自动兜底。
+- 来源：
+  - `libsherpa-onnx-jni.so`：官方 sherpa-onnx 2.0.2 QNN 预编译 APK（`sherpa-onnx-2.0.2-qnn-arm64-v8a-...apk`）内 JNI；`libonnxruntime.so` 与 CPU 包内容相同（SHA-256 `33847ad43bffe204699fd4a27f7f3603452a8cdaf2f9a44983a0bc31ffcf2da1`）。
+  - QNN 运行库：同一官方 APK 内 Qualcomm AI Runtime / QNN 2.51.0（`libQnnHtp.so` 2,516,048 B、`libQnnHtpPrepare.so` 74,225,392 B、`libQnnSystem.so` 2,590,072 B、`libQnnHtpV75Stub.so` 575,384 B、`libQnnHtpV75Skel.so` 9,831,676 B；合计 89,738,572 字节 ≈ 85.6 MiB）。
+  - 许可：Qualcomm Technologies 专有许可；NOTICE 与 `LICENSE.pdf` 见 `resources/licenses/qnn/`（来自 `com.qualcomm.qti:qnn-runtime:2.51.0` AAR）。
+- 注意：
+  - QNN 模型（`libencoder.so`/`libdecoder.so`/`libjoiner.so`/`tokens.txt`）不能放 `jniLibs` 或外部存储，必须由 App 导入到内部 `getFilesDir()/parakeet_qnn/`；首次加载生成约 617 MB `encoder.bin`/`decoder.bin`/`joiner.bin` context（约 15–30 秒），后续约 2 秒。
+  - 由于 VoxTrans 翻译引擎固定 CPU（不使用 HTP），QNN Parakeet 与翻译可共存；HyTrans 的 llama-server Hexagon 模式与 QNN 共用 HTP 在 8 GB 设备上会冲突，因此 HyTrans 不启用 QNN、保持原方案。
+  - SenseVoice QNN 与 RapidOCRLite Vulkan 本次未落地；VoxTrans 的 `libQnnHtpV75Skel.so` 为 ELF32（DSP 加载，`p_align=0x1000`），不经过 Android 64 位 linker，其余 arm64 QNN 库 `p_align=0x4000`。
+
 ## 3. 16 KB 页大小兼容
 
 - `app/build.gradle`：`packaging { jniLibs { useLegacyPackaging = true } }`、`androidResources { noCompress += ["so"] }`、Manifest `android:extractNativeLibs="true"`；构建后必须 `zipalign -f -P 16 4` + `apksigner`（`scripts/build-and-sign.sh` / `.ps1` 已封装，两个 flavor 都执行）。
 - 当前所有 arm64 `.so` 的 ELF `PT_LOAD p_align = 0x4000`，ZIP 中 `.so` 为 STORED 且数据偏移 16 KB 对齐（`zipalign -c -P 16 4` 通过）。
-- `libggml-htp-v*.so` 为 Hexagon ELF32（`p_align=0x1000`），由 FastRPC/DSP 加载，不走 Android 64 位 linker；仍按 16 KB 做 ZIP 对齐。
+- `libggml-htp-v*.so` 与 `libQnnHtpV75Skel.so` 为 Hexagon/DSP ELF32（`p_align=0x1000`），由 FastRPC/DSP 加载，不走 Android 64 位 linker；仍按 16 KB 做 ZIP 对齐。VoxTrans 新增的其余 QNN arm64 库为 `p_align=0x4000`。
 - `resources/engine/termux-debs/` 与 `resources/engine/backup/` 为 v1.4 时代存档，v1.6.0 起不再打入 APK。
 
 ## 4. 真机测试记录（定版）
@@ -87,6 +103,7 @@
 - 天玑 9400+（MT6991，Android 17）：CPU KleidiAI armv9.2 变体 prefill 78–97 / decode 20–22 t/s（App 内 21–22 tok/s）；Vulkan 实验对比 16.6/19.5 t/s 且更慢，已移除；Hexagon 不可用并禁用按钮。
 - 骁龙 8 Gen 3（SM8650Q，Lenovo TB710FU，Android 16）：CPU 115.8/28.3 t/s；**Hexagon NPU HTP0 1083.6/36.3 t/s**（App 内 36 tok/s），Q4_K_M 译文正常。
 - 注意：App 内 `LD_LIBRARY_PATH` 仅 Hexagon 模式追加 `/vendor/lib64`（FastRPC 需要）；CPU 模式不加，避免天玑厂商目录旧 `libc++.so` 干扰平台 `liblog.so` 解析。
+- Parakeet QNN（VoxTrans 1.4.0，骁龙 8 Gen 3）：热态约 250ms/10s 音频（RTF ≈ 0.025–0.039），CPU 约 0.13–0.15，提升约 3.5–4.3×；首次 context 编译约 28 秒（不同状态实测 12–28 秒），缓存后加载 1.7–2.4 秒；导入 4 文件、删除、CPU 回退与 UI 状态均已在真机验证。
 
 ## 5. 升级原生库建议
 
@@ -94,7 +111,7 @@
 2. 去调试段（NDK `llvm-strip --strip-debug` 或 ELF 截断脚本）并回归 16 KB 对齐；
 3. 如仍不用 OpenCL，按第 1.1 节第 2 步去掉 `libggml-opencl.so` 依赖；
 4. 替换 `app/src/hymt/jniLibs/arm64-v8a/`（VoxNexus 升级同理替换 `app/src/voxnexus/jniLibs/arm64-v8a/` 中对应 Vox 文件），执行 `./scripts/build-and-sign.sh`；
-5. 真机验证：HyTrans 骁龙 Hexagon NPU 翻译、回切 CPU；天玑 CPU；VoxTrans 中↔英；两版本均无 16 KB 弹窗。
+5. 真机验证：HyTrans 骁龙 Hexagon NPU 翻译、回切 CPU；天玑 CPU；VoxTrans 中↔英；VoxTrans 骁龙 HTP v75 Parakeet QNN 导入/加载/识别/CPU 回退；两版本均无 16 KB 弹窗。
 
 ## 6. 许可证
 见根目录 `THIRD_PARTY_NOTICES.md`。

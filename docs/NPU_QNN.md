@@ -26,7 +26,7 @@
 | `app.js` / `index.html` | 设置页「加速后端」：CPU 通用 / Hexagon NPU（非骁龙设备禁用并显示原因） |
 | `app/src/hymt/jniLibs/arm64-v8a/` | llama.cpp b13368 官方 Snapdragon 包官方库（去调试段、去除 OpenCL 依赖链接）+ `libggml-htp-v73/v75/v79/v81/v85.so`（覆盖骁龙 8 Gen 2~8 Elite Gen 5）；仅 HyTrans 变体使用 |
 
-> VoxTrans（`voxnexus` flavor）只打包 VoxNexus CPU 引擎，不包含 `libggml-hexagon.so` / `libggml-htp-v*.so`，设置页也隐藏加速后端卡片。
+> VoxTrans（`voxnexus` flavor）只打包 VoxNexus CPU 引擎，不包含 `libggml-hexagon.so` / `libggml-htp-v*.so`，设置页也隐藏加速后端卡片。VoxTrans 1.4.0 起额外仅打包 Qualcomm QNN v75 运行库，用于可选的 Parakeet TDT QNN 语音识别（Hexagon HTP v75，CPU 自动兜底），不用于翻译引擎；HyTrans 不启用 QNN，保持原方案。SenseVoice QNN 与 RapidOCRLite Vulkan 暂不落地。
 
 ## 3. 已排除的方案
 

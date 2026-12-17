@@ -32,6 +32,8 @@ ws.onopen = async () => {
       ocrLangs: document.querySelectorAll('#ocrSourceLang option').length,
       ocrSave: !!document.querySelector('#btnOcrSaveTxt') && !!document.querySelector('#btnOcrSaveMd') && !!document.querySelector('#btnOcrSaveDocx'),
       ocrCam: !!document.querySelector('#btnOcrCamera') && typeof Android.captureOcrImage === 'function',
+      qnnRow: !!document.querySelector('#asrModelParakeetQnn') && !!document.querySelector('#btnParakeetQnnImport') && !!document.querySelector('#btnParakeetQnnDelete'),
+      qnnRowHidden: document.querySelector('#asrModelParakeetQnn') ? document.querySelector('#asrModelParakeetQnn').hidden : null,
       ocrFn: typeof handleOcrResult === 'function' && typeof doOcrTranslate === 'function',
       routes: {
         zh: resolveAsrRoute('zh-CN'), en: resolveAsrRoute('en'),
@@ -42,7 +44,7 @@ ws.onopen = async () => {
     console.log(JSON.stringify(state, null, 2));
     ok = state.asrCards === 1 && state.chips === 3 && state.hasVoicePartial && state.hasAsrPerf &&
       state.hasEnginePerf && state.hasAboutMem && state.author && state.author.includes('略懂的大龙猫') &&
-      state.ocrTab && state.ocrNav && state.ocrCard && state.ocrLangs > 0 && state.ocrSave && state.ocrCam && state.ocrFn &&
+      state.ocrTab && state.ocrNav && state.ocrCard && state.ocrLangs > 0 && state.ocrSave && state.ocrCam && state.ocrFn && state.qnnRow &&
       state.routes.fr === 'parakeet';
   } catch (e) { console.log('ERR', e.message); }
   ws.close();

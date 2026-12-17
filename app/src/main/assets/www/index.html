@@ -356,6 +356,16 @@
               <button id="btnParakeetImport" class="icon-btn" type="button">导入</button>
             </div>
           </div>
+          <div class="asr-model-row" id="asrModelParakeetQnn" hidden>
+            <div class="asr-model-info">
+              <div class="asr-model-title">Parakeet QNN（骁龙 NPU） <span id="parakeetQnnBadge" class="badge" data-state="stopped">未就绪</span></div>
+              <div class="asr-model-meta" id="parakeetQnnDetail">QNN · 约 596 MB · 仅骁龙 HTP v75 · 首次加载约 30 秒</div>
+            </div>
+            <div class="asr-model-actions">
+              <button id="btnParakeetQnnImport" class="icon-btn" type="button">导入 QNN</button>
+              <button id="btnParakeetQnnDelete" class="icon-btn" type="button" hidden>删除</button>
+            </div>
+          </div>
         </div>
         <div id="asrProgressWrap" class="progress-wrap" hidden>
           <div class="progress-bar"><div id="asrProgressBar" class="progress-fill"></div></div>
@@ -482,7 +492,7 @@
       <p>Hy-MT3-1.8B：Tencent Hunyuan，Apache-2.0</p>
       <p>VoxNexus-MT-0.6B 及引擎：VoxNexus MT Community License 1.0 + Gemma Terms of Use；引擎 MIT</p>
       <p>SenseVoice-Small：FunAudioLLM / SenseVoice，以原仓库许可为准</p>
-      <p>Parakeet TDT 0.6B v3：NVIDIA，CC-BY-4.0；transcribe.cpp v0.6.0 MIT</p>
+      <p>Parakeet TDT 0.6B v3：NVIDIA，CC-BY-4.0；transcribe.cpp v0.6.0 MIT；QNN 运行库：Qualcomm Technologies（见 resources/licenses/qnn/）</p>
       <p>llama.cpp / ggml：MIT；KleidiAI：Apache-2.0</p>
       <p>sherpa-onnx：Apache-2.0；ONNX Runtime：MIT</p>
       <p>OpenSSL：Apache-2.0；LLVM libc++：Apache-2.0 with LLVM Exceptions</p>
