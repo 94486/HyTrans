@@ -12,7 +12,7 @@
 
 | 项目 | 骁龙验证机 | 天玑验证机 |
 |---|---|---|
-| 设备 | Lenovo TB710FU（HA28X1GF） | REDMI K80 Ultra（USOV5TNZ8XUW6DJR） |
+| 设备 | Lenovo TB710FU | REDMI K80 Ultra |
 | SoC | SM8650Q（骁龙 8 Gen 3）/ QTI / Adreno / Hexagon HTP v75 | MT6991（天玑 9400+） |
 | 系统 / 内存 | Android 16（SDK 36）/ 7.6 GB（MemTotal 7,762,528 kB） | Android 17 |
 | 本轮状态 | 已连接，完成安装与实机采集 | **本次未连接**；仅引用历史实测，标为待复测 |

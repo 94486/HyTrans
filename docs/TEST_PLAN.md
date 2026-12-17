@@ -31,8 +31,8 @@
 
 | 设备 | SoC / 平台 | 系统/内存 | 预期后端 | 用途 |
 |---|---|---|---|---|
-| Lenovo TB710FU（HA28X1GF） | SM8650Q（骁龙 8 Gen 3，HTP v75） | Android 16 / 7.6 GB | HyTrans：Hexagon NPU + CPU ASR/OCR；VoxTrans：CPU 翻译 + QNN/CPU Parakeet | 主验收机：NPU/QNN/HTP 冲突/模型包 |
-| REDMI K80 Ultra（USOV5TNZ8XUW6DJR） | MT6991（天玑 9400+） | Android 17 | 全 CPU（KleidiAI）；QNN 不支持需跳过 | 跨平台/CPU 路由/QNN 跳过 |
+| Lenovo TB710FU | SM8650Q（骁龙 8 Gen 3，HTP v75） | Android 16 / 7.6 GB | HyTrans：Hexagon NPU + CPU ASR/OCR；VoxTrans：CPU 翻译 + QNN/CPU Parakeet | 主验收机：NPU/QNN/HTP 冲突/模型包 |
+| REDMI K80 Ultra | MT6991（天玑 9400+） | Android 17 | 全 CPU（KleidiAI）；QNN 不支持需跳过 | 跨平台/CPU 路由/QNN 跳过 |
 | 其他骁龙（非 v75） | 例如 v79/v81 | 待补 | QNN 隐藏，CPU 兜底 | 后续兼容性回归 |
 | 模拟/低端设备 | 4–6 GB 内存、Android 10–12 | 待补 | CPU | 低内存/旧系统回归 |
 
