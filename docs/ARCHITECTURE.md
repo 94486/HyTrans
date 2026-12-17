@@ -122,7 +122,7 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 - 原生引擎：`libppocr_jni.so`（RapidOCRLite v5.0.0a18 静态链接，纯 C++20，无 ONNX Runtime/OpenCV，Apache-2.0）。`OcrEngine.init(det,rec,dict,clsPath,threads)` 调 `rpocr_create`（`RPOCR_BACKEND_CPU`、`RPOCR_MODEL_PPOCR`、`rec_parallelism=threads`、`use_cls=cls存在?1:0`），线程数 `clamp(cores/2,2,4)`；`recognize(rgb,w,h)` 返回 JSON `{ok,lines:[{text,confidence,x,y,w,h}]}`，行文本按检测顺序换行拼接。
 - 图片流程：`Bridge.pickOcrImage()`（SAF `image/*`）→ `runOcrImage(uri)`（后台线程）：`decodeOcrBitmap(uri,1600)`（EXIF 方向校正 + 最长边 ≤1600 采样）→ `makeOcrPreview`（≤480px JPEG base64 预览）→ 懒加载 OCR 引擎 → ARGB 转 RGB → `OcrEngine.recognize` → 发送 `ocrResult {name,text,lineCount,avgConfidence,elapsedMs,totalMs,width,height,preview}`；期间发送 `ocrState {state:loading|recognizing|idle}`，失败发 `ocrError`。
 - 前端 `#tab-ocr`：源/目标语言选择（复用 `languagesForVariant()`，与主界面 `settings.source/target` 同步；VoxTrans 无「自动识别」）→ 选择图片 → 预览/识别文本可编辑 → 自动调用 `doOcrTranslate()` 流式翻译（`translateText`，可停止）→ 结果写历史 `mode:'ocr'`；支持复制、TTS 朗读、保存 **TXT / MD / DOCX**（`Android.exportText` / `Android.exportOcrDocx`；DOCX 由 `writeOcrDocx` 生成最小 OOXML ZIP：`[Content_Types].xml`、`_rels/.rels`、`word/document.xml`，含标题、原文、译文段落）。
-- 模式隔离：`switchTab('ocr')` 调用 `Android.releaseAsrEngines()` 停止录音并释放 SenseVoice/Parakeet（`asrController.release()`），只保留翻译模型与 OCR 模型；离开 OCR 页调用 `Android.releaseOcrEngine()` 释放 OCR 引擎（识别中跳过）。
+- 模式隔离：`switchTab('ocr')` **不再自动卸载** SenseVoice/Parakeet（v1.9.1 调整：性能够用，保留已加载 ASR 模型；`Android.releaseAsrEngines()` 仍保留为手动接口）；离开 OCR 页调用 `Android.releaseOcrEngine()` 释放 OCR 引擎（识别中跳过）。
 - 模型管理：设置页「OCR 模型」卡 `#ocrBadge/#ocrDetail/#btnOcrDownload/#btnOcrImport`；`downloadOcrModel()` 从 ModelScope 顺序下载 4 个文件并发送 `ocrProgress {stage:'download',...}`；`importOcrModel()` 多选 SAF 文件按文件名归位（cls/textline_ori、rec、det、dict/.txt），进度事件 `stage:'import'`，完成发 `ocrReady`；错误发 `ocrError`。
 
 ## 6. TTS / 对讲 / 文档
@@ -145,7 +145,7 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 | `setAsrEngine(engine)` / `setAsrLang(lang)` | 设置 ASR 路由模式（auto/sensevoice/parakeet）与当前请求语言提示 |
 | `getParakeetStatus()` / `importParakeetModel()` / `downloadParakeetModel()` | Parakeet 外语语音模型状态、导入（SAF）、下载（hf-mirror） |
 | `getOcrStatus()` / `pickOcrImage()` / `downloadOcrModel()` / `importOcrModel()` | OCR 模型状态/图片选择识别/模型下载/模型导入（SAF 多选） |
-| `releaseAsrEngines()` / `releaseOcrEngine()` | 释放 SenseVoice+Parakeet / 释放 OCR 引擎（OCR 识别中跳过） |
+| `releaseAsrEngines()` / `releaseOcrEngine()` | 手动释放 SenseVoice+Parakeet（当前 UI 不自动调用）/ 释放 OCR 引擎（OCR 识别中跳过） |
 | `getEngineCapabilities()` | SoC/Hexagon 能力、后端可用性与 `tuned` 参数（JSON，`hytrans.engine.v2`） |
 | `listModels()` / `importModel()` / `deleteModel(path)` | GGUF 模型管理（导入按流复制并上报进度） |
 | `pickTextFile()` / `exportText(filename, content)` / `exportOcrDocx(filename, source, translation)` | 文档导入与 SAF 导出（.md 用 `text/markdown`；OCR DOCX 生成 OOXML） |
@@ -183,7 +183,7 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 - OCR 状态：`ocrStatus {ready,loaded,size}`、`ocrResult {name,source,translation}`、`ocrPicking/ocrTranslating/ocrTaskBusy`；原生 `getOcrStatus()` 每次读取真实文件与加载状态。
 - **性能展示（v1.8.3）**：推理引擎卡 `#enginePerf` 显示模型加载耗时与上次翻译耗时/tok/s（VoxTrans 无 tok/s 时显示字数）；语音识别卡 `#asrPerf` 显示上次识别引擎/线程/耗时/RTF 或分段实时停止后等待时间与音频时长；模型徽章在首次使用后从「已就绪」变为「已加载」；关于卡 `#aboutMem` 显示 App 进程内存与系统可用内存（进入设置页/启动时刷新，设置页停留每 3s 刷新）。
 - **UI 细节（v1.8.5）**：推理引擎/加速后端/生成参数合并为单卡（`#accelSection`/`#genSection`，VoxTrans 隐藏后两者）；ASR 下载/导入按钮处理中禁用并显示 `处理中…`，进度带平均速度与剩余时间估算；对讲页 `#icEngineA/B` 显示每侧识别引擎，不支持当前语言时麦克风禁用并带原因；输出/文档新增「回到底部」按钮（`#btnOutputBottom/#btnDocBottom`）；关于卡新增「第三方许可」弹窗与「复制诊断信息」（Bridge `getDiagnostics()` 含版本/设备/后端/模型/ASR/日志尾部）；`voxnexus.log` 超过 2MB 自动轮转；`prefers-reduced-motion` 关闭过渡动画。
-- **OCR 模式（v1.9.0）**：底部导航新增「OCR」页 `#tab-ocr` 与设置页「OCR 模型」卡；页面含语言卡、`#btnOcrPick/#ocrFileName/#ocrMeta/#ocrProgressWrap/#ocrPreviewWrap`、可编辑 `#ocrSourceText`、`#ocrResultCard/#ocrOutputText/#btnOcrBottom`、复制/朗读/保存 TXT·MD·DOCX；输出滚动接入 `jumpButtonFor`。
+- **OCR 模式（v1.9.0，v1.9.1 保留 ASR）**：底部导航新增「OCR」页 `#tab-ocr` 与设置页「OCR 模型」卡；页面含语言卡、`#btnOcrPick/#ocrFileName/#ocrMeta/#ocrProgressWrap/#ocrPreviewWrap`、可编辑 `#ocrSourceText`、`#ocrResultCard/#ocrOutputText/#btnOcrBottom`、复制/朗读/保存 TXT·MD·DOCX；输出滚动接入 `jumpButtonFor`。进入 OCR 页保留 ASR 已加载状态。
 
 ## 10. 权限
 - `INTERNET`：WebView 访问本机回环（仅此用途）。
@@ -194,9 +194,9 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 
 ## 11. 测试要点（改动后自测）
 1. HyTrans：中↔英文本、长文本流式、停止；文档 txt/md/docx 翻译/导出；语音输入/对讲/朗读；术语表/风格/历史；加速后端 auto/cpu/hexagon 切换与自动回退。
-2. VoxTrans：品牌/标题/关于版本（`VoxTrans` / `v1.3.0`）、语言下拉 33 项且无“自动识别”、术语/风格/加速/生成参数 UI 隐藏、中英互译、超长句切分、对讲与文档路径。
+2. VoxTrans：品牌/标题/关于版本（`VoxTrans` / `v1.3.1`）、语言下拉 33 项且无“自动识别”、术语/风格/加速/生成参数 UI 隐藏、中英互译、超长句切分、对讲与文档路径。
 3. 两版本首次启动无模型时提示正常；导入模型后加载成功；`Android/data/<包名>/files/models` 目录由 App 创建（避免 shell 预创建导致不可见）。
 4. Parakeet：安装 Q4 模型后设置页显示「已就绪」；源语言德语/法语自动路由 Parakeet，中文/英语自动走 SenseVoice；`asrResult.engine` 与 `voiceEngineLabel` 一致；英文/法/德/西转写正确；未安装时 parakeet chip 禁用。
 5. 长语音：Parakeet 说 15s 以上时 `asrPartial` 在录音期间更新预览；停止后很快返回合并结果；取消后无残留 worker 输出。
-6. OCR：设置页 OCR 模型显示「已就绪/已加载」；进入 OCR 页后 ASR 状态 `loaded=false`；选择图片识别→自动翻译→保存 TXT/MD/DOCX（DOCX 可被 unzip/Word 打开）；离开 OCR 页后 `getOcrStatus().loaded=false`。
+6. OCR：设置页 OCR 模型显示「已就绪/已加载」；进入 OCR 页不自动卸载 ASR（已加载状态保持）；选择图片识别→自动翻译→保存 TXT/MD/DOCX（DOCX 可被 unzip/Word 打开）；离开 OCR 页后 `getOcrStatus().loaded=false`。
 7. 构建产物通过 `zipalign -c -P 16 4` 校验，Android 16 无 16KB 对齐弹窗。

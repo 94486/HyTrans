@@ -107,7 +107,7 @@ function applyVariantUI() {
   const at = $('#aboutTitle');
   if (at) at.textContent = '关于 VoxTrans';
   const av = $('#aboutVersion');
-  if (av) av.textContent = 'v1.3.0';
+  if (av) av.textContent = 'v1.3.1';
   if (!VOX_SUPPORTED.has(settings.source)) settings.source = 'zh-CN';
   if (!VOX_SUPPORTED.has(settings.target)) settings.target = 'en';
   if (settings.target === settings.source) settings.target = settings.source === 'en' ? 'zh-CN' : 'en';
@@ -319,9 +319,6 @@ function switchTab(name) {
   if (name === 'glossary') renderGlossary();
   if (name === 'settings') { renderModels(); setEngineUI(); renderEngineCapabilities(); refreshRuntimeInfo(); renderEnginePerf(); renderAsrPerf(); refreshOcrStatus(); renderOcrUI(); }
   if (name === 'ocr') {
-    if (window.Android && typeof Android.releaseAsrEngines === 'function') {
-      try { Android.releaseAsrEngines(); } catch (e) { /* ignore */ }
-    }
     refreshAsrStatus();
     refreshParakeetStatus();
     refreshOcrStatus();
