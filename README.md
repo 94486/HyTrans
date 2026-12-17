@@ -250,5 +250,5 @@ adb logcat -s HyTrans:* AndroidRuntime:E
 ## 8. 分发/备份
 - 工程含资源约 4.3 GB（模型约 3.9 GiB，含 QNN 模型 596 MiB；原生库约 220 MiB；原始引擎存档约 57 MB）；`dist/` 保留历史 APK。最终 APK 因内置模型增大：`HyTrans-1.9.8-debug.apk` 约 349 MiB、`VoxTrans-1.4.4-debug.apk` 约 740 MiB。
 - 仅需源码/轻量工程时可不带 `resources/` 与 `dist/`，按 `resources/README.md` 单独获取模型。
-- 模型压缩包（按 App 一键导入用）：`resources/packs/`（`HyTrans-FullPack-1.0.0.zip`、`VoxTrans-FullPack-1.0.0.zip`、可选 Parakeet CPU/QNN/Huihui 包），清单与校验见 `resources/packs/README.md`；可由 `python scripts/build-model-packs.py` 重新生成。
+- 模型压缩包（每个 App 一个离线完整包一次导入）：`resources/packs/`（`HyTrans-FullPack-1.0.0.zip` = Hy-MT3 + SenseVoice + OCR + Parakeet CPU；`VoxTrans-FullPack-1.0.0.zip` = VoxNexus + SenseVoice + OCR + Parakeet CPU + Parakeet QNN 条件文件），清单与校验见 `resources/packs/README.md`；可由 `python scripts/build-model-packs.py` 重新生成。
 - 许可证与合规说明见 `THIRD_PARTY_NOTICES.md` 与 `resources/licenses/`。
