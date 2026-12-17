@@ -22,10 +22,11 @@ if (!target) {
 const CHECK_SCRIPTS = {
   ui: 'check_ui.js',
   translate: 'check_translate.js',
+  intercom: 'check_intercom.js',
 };
 const checkFile = CHECK_SCRIPTS[checkArg];
 if (!checkFile) {
-  console.error('Unknown check:', checkArg, 'expected ui|translate');
+  console.error('Unknown check:', checkArg, 'expected ui|translate|intercom');
   process.exit(2);
 }
 

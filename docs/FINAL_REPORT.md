@@ -1,17 +1,17 @@
 # 最终方案与真机验收报告（定版）
 
 > 定版日期：2026-12-17　｜　作者：**略懂的大龙猫**
-> 结论：主应用 **HyTrans 1.9.9**、备选 **VoxTrans 1.4.5**；语音识别默认 **SenseVoice-Small**（中/英/日/韩/粤），可选 **Parakeet TDT 0.6B v3 Q4_K_M** 外语引擎（25 种欧洲语言，自动路由）；**离线模型包策略（APK 轻量不含模型，每个 App 导入一个 FullPack 一次安装全部模型；HyTrans-FullPack / VoxTrans-FullPack）**；**VoxTrans 1.4.x 新增可选 Parakeet QNN（骁龙 HTP v75，CPU 自动兜底），HyTrans 保持原方案不启用 QNN**；**OCR 图片翻译模式（PP-OCRv6 small，RapidOCRLite CPU）** 结果可保存 TXT/MD/DOCX；Qwen3-ASR 经实测后放弃；SenseVoice QNN、RapidOCRLite Vulkan 暂不落地。
+> 结论：主应用 **HyTrans 1.9.11**、备选 **VoxTrans 1.4.7**；语音识别默认 **SenseVoice-Small**（中/英/日/韩/粤），可选 **Parakeet TDT 0.6B v3 Q4_K_M** 外语引擎（25 种欧洲语言，自动路由）；**离线模型包策略（APK 轻量不含模型，每个 App 导入一个 FullPack 一次安装全部模型；HyTrans-FullPack / VoxTrans-FullPack）**；**VoxTrans 1.4.x 新增可选 Parakeet QNN（骁龙 HTP v75，CPU 自动兜底），HyTrans 保持原方案不启用 QNN**；**OCR 图片翻译模式（PP-OCRv6 small，RapidOCRLite CPU）** 结果可保存 TXT/MD/DOCX；Qwen3-ASR 经实测后放弃；SenseVoice QNN、RapidOCRLite Vulkan 暂不落地。
 
 ## 1. 定版产物
 
 | 应用 | 包名 | 版本 | 模型 | APK | SHA-256 |
 |---|---|---|---|---|---|
-| **HyTrans 离线翻译** | `com.hytrans.app` | 1.9.9 (versionCode 30) | 轻量 APK（无模型）；导入 `HyTrans-FullPack-1.0.0.zip`（Hy-MT3 + SenseVoice + OCR + Parakeet CPU） | `dist/HyTrans-1.9.9-debug.apk`（约 90 MiB） | `9cb00b6102ef6bbf52e52d26a20b61186b15559e606e93809eeef87e72fe0001` |
-| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.4.5 (versionCode 20) | 轻量 APK（含 QNN 运行库，无模型）；导入 `VoxTrans-FullPack-1.0.0.zip`（VoxNexus + SenseVoice + OCR + Parakeet CPU + Parakeet QNN 条件文件） | `dist/VoxTrans-1.4.5-debug.apk`（约 135 MiB） | `6c328045f7f20ae7e40e120589b1f46fe673fcfb8a0d7ec3ea5f0761c5d082b4` |
+| **HyTrans 离线翻译** | `com.hytrans.app` | 1.9.11 (versionCode 32) | 轻量 APK（无模型）；导入 `HyTrans-FullPack-1.0.0.zip`（Hy-MT3 + SenseVoice + OCR + Parakeet CPU） | `dist/HyTrans-1.9.11-debug.apk`（约 90 MiB） | `cf5c08566a15463d4dd655c4e84779d6d8c228dc9cd669048a397514ce679659` |
+| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.4.7 (versionCode 22) | 轻量 APK（含 QNN 运行库，无模型）；导入 `VoxTrans-FullPack-1.0.0.zip`（VoxNexus + SenseVoice + OCR + Parakeet CPU + Parakeet QNN 条件文件） | `dist/VoxTrans-1.4.7-debug.apk`（约 135 MiB） | `ef2b6d3751bad5cd7a3c8a96a8996adadb8be59b506802a5461d606d6c02a78a` |
 
 - 两个 APK 均已通过 `zipalign -c -P 16 4` 校验，并使用同一 `keystore/debug.keystore` 调试签名，可同时安装在同一台设备。
-- 骁龙验证机已安装最终版本：`com.hytrans.app` 1.9.9、`com.hytrans.vox` 1.4.5；两个 App 均已通过「导入模型包」分别导入对应 FullPack（HyTrans 2.11 GB / VoxTrans 1.74 GB）：逐文件 SHA-256 校验通过，导入后模型/ASR/OCR/引擎就绪并完成翻译冒烟（VoxTrans 0.52–0.86s；HyTrans 0.29s / 37.9 tok/s）；完整模型包已放在设备 `/sdcard/Download/HyTrans-Packs/`。`dist/` 两个最终 APK 已推送到 `/sdcard/Download/`。
+- 骁龙验证机已安装最终版本：`com.hytrans.app` 1.9.11、`com.hytrans.vox` 1.4.7；两个 App 均已通过「导入模型包」分别导入对应 FullPack（HyTrans 2.11 GB / VoxTrans 1.74 GB）：逐文件 SHA-256 校验通过，导入后模型/ASR/OCR/引擎就绪并完成翻译冒烟（VoxTrans 0.52–0.86s；HyTrans 0.29s / 37.9 tok/s）；完整模型包已放在设备 `/sdcard/Download/HyTrans-Packs/`。`dist/` 两个最终 APK 已推送到 `/sdcard/Download/`。
 - 天玑验证机（REDMI K80 Ultra / MT6991 / Android 17）已同步安装最终版本与两个 FullPack 并完成验收：VoxTrans 导入 VoxTrans-FullPack 成功且 QNN 4 文件按设备约束自动跳过（`skipped=4`，内部 `files/parakeet_qnn/` 为空），`qnnSupported=false`、QNN 行隐藏、推理走 CPU，翻译冒烟通过（0.75s / 46 字）；HyTrans 导入 HyTrans-FullPack 成功，`engineBinary=true`、Hexagon 不可用回退 KleidiAI CPU，翻译冒烟通过（0.53s / 27.4 tok/s）；两版本 `ui|translate` 通过。
 - 验证设备：
   - **骁龙**：Lenovo TB710FU（SM8650Q / 骁龙 8 Gen 3 / Adreno 750 / Hexagon v75 / Android 16）
@@ -21,7 +21,7 @@
 
 > 阶段开发逻辑与核心数据总览见 [DEVELOPMENT_LOGIC.md](DEVELOPMENT_LOGIC.md)；各模型/引擎的选型理由、落选对比、硬件分工、验证规范与后续提升路线见 [ENGINE_SELECTION.md](ENGINE_SELECTION.md)。
 
-### 2.1 主应用 HyTrans 1.9.9（功能完整，保持原方案）
+### 2.1 主应用 HyTrans 1.9.11（功能完整，保持原方案）
 - **翻译模型**：Hy-MT3-1.8B Q4_K_M（1286 MB），78 种目标语言、翻译风格、术语表、历史记录、文档翻译、对讲模式。
 - **加速策略（默认「最优模式」自动选择，可手动切换，失败自动回退 CPU）**：
   - 骁龙 8 Gen 3：**Hexagon NPU**（llama.cpp 官方 b13368 Snapdragon 构建，`-ngl 99 --device HTP0`）。实测 prefill 1083.6 t/s、decode 36.3 t/s（CPU 为 115.8 / 28.3）；App 内端到端 35.7–36.5 tok/s。
@@ -34,7 +34,7 @@
 - **模型包**：APK 不内置模型；导入 `HyTrans-FullPack-1.0.0.zip` 一次安装 Hy-MT3+SenseVoice+OCR+Parakeet CPU；单文件导入/下载仍保留作备用。
 - **QNN 策略**：HyTrans 不启用 QNN：设置页 QNN 行保持隐藏（`parakeetQnnSupported=false`，原因「仅 VoxTrans 支持 QNN 加速」），Parakeet 继续使用 CPU transcribe.cpp，翻译继续使用 Hexagon NPU / KleidiAI CPU 原方案。
 
-### 2.2 备选应用 VoxTrans 1.4.5（轻量快速 + 模型包 + 可选 QNN ASR）
+### 2.2 备选应用 VoxTrans 1.4.7（轻量快速 + 模型包 + 可选 QNN ASR）
 - **翻译模型**：VoxNexus-MT-0.6B Q4_0（346 MB，T5Gemma2，33 语言）。
 - **引擎**：VoxNexus MT v0.1.3 官方 arm64 引擎，CPU 常驻 CLI worker 池（按语言对缓存，最多 4 个）。
 - **UI 差异**：品牌/包名/模型目录独立；隐藏术语表、翻译风格、加速后端、生成参数等不支持的 UI；语言限定 33 种（`zh-CN→zh-Hans`、`zh-TW→zh-Hant`、`tl→fil`）。
@@ -172,6 +172,18 @@
   - HyTrans 同法导入 `HyTrans-FullPack-1.0.0.zip` 成功：Hy-MT3/Parakeet CPU SHA-256 一致，模型列表/ASR/OCR 就绪；Hexagon 翻译冒烟通过（0.29s / 37.9 tok/s）。
   - `hymt/vox ui|translate` 冒烟通过；`ci.sh`、`verify-release.sh`（检查 APK 不含 `assets/bundled/`、index 仅两个 FullPack）通过；天玑真机已复测：VoxTrans-FullPack 导入 `skipped=4`（QNN 文件全部跳过）、QNN 行隐藏、CPU 翻译 0.75s；HyTrans-FullPack 导入成功、CPU 翻译 0.53s / 27.4 tok/s，两版本 `ui|translate` 通过。
 - 模型包与构建：`scripts/build-model-packs.py` 可重复生成两个 FullPack、`index.json`、`manifests/*.json`、`SHA256SUMS`；`resources/packs/README.md` 记录格式、目录映射与后续在线下载复用方式。
+
+### 4.11 对讲翻译回归复盘与最终修复（v1.9.10/v1.4.6 → v1.9.11/v1.4.7）
+- **现象**：对讲模式中对方（B 侧，英语）说话后，HyTrans 侧的 A 侧没有翻译成中文。
+- **根因**：对讲调用 `translateIntercomTurn()` 只向 `translateText()` 传了 `srcCode/tgtCode`；HyTrans 分支的 `translateText()` 实际执行 `streamChat(opts.prompt || buildPrompt(text), opts)`，`buildPrompt()` 只读取主界面全局 `settings.target`，完全忽略 `tgtCode`；对讲专用 `buildIntercomPrompt()` 在代码中定义但从未被调用。VoxTrans 分支 `voxTranslateText()` 使用了 `srcCode/tgtCode`，因此一直正常。
+- **为什么“之前正常、后来出问题”**：在现有 Git 历史中该缺陷从基线快照 `95e679d` 就已存在（`buildIntercomPrompt` 未被调用）。它是否显现取决于主界面全局目标语言：当主界面目标恰好是中文时，`buildPrompt` 也会把英语翻成中文，看起来正常；主界面默认目标为英文时就会把“英语→中文”按“翻译成英文”处理，表现为不翻译。也就是说这是历史潜伏缺陷在默认设置/实际使用路径下暴露，并非模型包/QNN 迭代改坏；但它确实说明此前缺少对讲“非默认目标语言”的自动化回归。
+- **彻底修复**：
+  1. 对讲 `translateIntercomTurn()` 显式传入 `prompt: buildIntercomPrompt(text, srcCode, dstCode)`（保留口语化提示词与术语表风格）。
+  2. 统一入口层面修复根因：`buildPrompt(text, targetCode)` 支持目标语言覆盖，`translateText()` 的 HyTrans 分支改为 `buildPrompt(text, opts.tgtCode)`，以后任何带 `tgtCode` 的调用方都不会再被全局目标带偏；VoxTrans 分支原本即遵守 `srcCode/tgtCode`。
+  3. 排查全部调用点：文本翻译（全局 target）、文档翻译（全局 target）、OCR（src/tgt 与全局同步且透传 `tgtCode`）、对讲（专用 prompt + `tgtCode`）、VoxTrans（`voxTranslateText` 使用 `src/tgt`）均确认一致。
+  4. 体验顺带修复：对讲 ASR 性能记录补充 `backend`（QNN/CPU 显示）；模型包取消导入提示改为「已取消导入模型包」而非失败。
+- **自动化回归**：新增 `scripts/smoke/check_intercom.js` 与 `run.js <hymt|vox> intercom`，故意把主界面 `settings.target` 设为英文，模拟 B 侧英语 ASR 结果，验证 A 侧输出包含中文且不等于原文、状态为「已翻译 → 简体中文」。
+- **真机结果（骁龙 8 Gen 3）**：HyTrans：`Hello, how are you today?` → `嗨，你今天怎么样？`（sidebar 已翻译 → 简体中文）；VoxTrans：`Hello, how are you today?` → `你好,你今天过得怎么样?`；两个 `intercom` 冒烟通过；此前也已在 1.9.10 上验证过该路径。APK/模型包功能与 Dimensity 验收保持通过。
 
 ## 5. 部署与模型目录注意事项
 

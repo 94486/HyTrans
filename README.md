@@ -5,8 +5,8 @@
 面向 Android 的**完全离线翻译应用**：文本翻译、文档翻译、语音输入翻译、面对面「对讲」、系统 TTS 朗读、术语表与历史记录；全部在本机完成推理。
 
 **当前定版（2026-12-17）**：
-- **HyTrans 离线翻译**：`com.hytrans.app`，版本 **1.9.9**（versionCode 30），Hy-MT3-1.8B Q4_K_M，完整功能；保持原方案（Hexagon 翻译 + CPU Parakeet）。
-- **VoxTrans 离线翻译（备选）**：`com.hytrans.vox`，版本 **1.4.5**（versionCode 20），VoxNexus-MT-0.6B Q4_0，轻量快速，可与 HyTrans 并存安装。
+- **HyTrans 离线翻译**：`com.hytrans.app`，版本 **1.9.11**（versionCode 32），Hy-MT3-1.8B Q4_K_M，完整功能；保持原方案（Hexagon 翻译 + CPU Parakeet）。
+- **VoxTrans 离线翻译（备选）**：`com.hytrans.vox`，版本 **1.4.7**（versionCode 22），VoxNexus-MT-0.6B Q4_0，轻量快速，可与 HyTrans 并存安装。
 - **OCR 图片翻译（v1.9.0 新增）**：两个版本均支持 **PP-OCRv6 small**（RapidOCRLite CPU，约 30 MB：det/rec/dict + 可选 cls，随 FullPack 导入），支持从相册选图或直接拍照，识别后自动翻译，结果可保存为 **TXT / MD / DOCX**；切到 OCR 页保留已加载的 ASR 模型（不自动卸载，性能够用），翻译模型 + OCR 模型协同工作。
 - 语音识别：默认 **SenseVoice-Small**（中/英/日/韩/粤）；可选 **Parakeet TDT 0.6B v3 Q4_K_M（483 MiB，25 种欧洲语言）** 外语语音引擎，按源语言自动路由；Qwen3-ASR 经真机验证后放弃（详见 `docs/FINAL_REPORT.md`）。
 - **离线完整模型包（v1.9.9 / v1.4.5 落地）**：APK 不再内置模型（HyTrans 约 90 MiB / VoxTrans 约 135 MiB）；每个 App 只需在设置页「导入模型包」导入对应的一个 FullPack（HyTrans-FullPack 含 HY-MT3+SenseVoice+OCR+Parakeet CPU；VoxTrans-FullPack 含 VoxNexus+SenseVoice+OCR+Parakeet CPU+Parakeet QNN 条件文件），一次动作安装全部模型。单个模型导入/下载仍保留作高级备用。
@@ -36,8 +36,8 @@ HyTrans/
 ├─ third_party/parakeet_jni/       # Parakeet JNI 包装源码与 CMake
 ├─ third_party/ppocr_jni/          # RapidOCRLite JNI 包装源码与 CMake
 ├─ dist/
-│   ├─ HyTrans-1.9.9-debug.apk     # 主应用轻量包（约 90 MiB，不含模型）
-│   └─ VoxTrans-1.4.5-debug.apk    # 备选应用轻量包（约 135 MiB，含 QNN 运行库，不含模型）
+│   ├─ HyTrans-1.9.11-debug.apk     # 主应用轻量包（约 90 MiB，不含模型）
+│   └─ VoxTrans-1.4.7-debug.apk    # 备选应用轻量包（约 135 MiB，含 QNN 运行库，不含模型）
 ├─ resources/                      # 离线模型 + 原始引擎资源 + 许可证（约 4.3 GB）
 │   ├─ models/Hy-MT3-1.8B-Q4_K_M.gguf（1286 MB）
 │   ├─ models/VoxNexus-MT-0.6B-Q4_0.gguf（346 MB）
@@ -122,15 +122,15 @@ BT="$ANDROID_HOME/build-tools/36.0.0"
 "$BT/zipalign" -f -P 16 4 app/build/outputs/apk/hymt/debug/app-hymt-debug.apk /tmp/hy.apk
 "$BT/apksigner" sign --ks keystore/debug.keystore --ks-pass pass:android \
   --key-pass pass:android --ks-key-alias androiddebugkey \
-  --out dist/HyTrans-1.9.9-debug.apk /tmp/hy.apk
-"$BT/zipalign" -c -P 16 4 dist/HyTrans-1.9.9-debug.apk
-# VoxTrans 同理：app/build/outputs/apk/voxnexus/debug/app-voxnexus-debug.apk -> dist/VoxTrans-1.4.5-debug.apk
+  --out dist/HyTrans-1.9.11-debug.apk /tmp/hy.apk
+"$BT/zipalign" -c -P 16 4 dist/HyTrans-1.9.11-debug.apk
+# VoxTrans 同理：app/build/outputs/apk/voxnexus/debug/app-voxnexus-debug.apk -> dist/VoxTrans-1.4.7-debug.apk
 ```
 
 ### 3.3 安装与调试
 ```bash
-adb install -r dist/HyTrans-1.9.9-debug.apk
-adb install -r dist/VoxTrans-1.4.5-debug.apk
+adb install -r dist/HyTrans-1.9.11-debug.apk
+adb install -r dist/VoxTrans-1.4.7-debug.apk
 adb logcat -s HyTrans:* AndroidRuntime:E
 ```
 - 当前为 debug 签名（`keystore/debug.keystore`，alias `androiddebugkey`，密码 `android`），不可用于正式发布。
@@ -186,7 +186,7 @@ adb logcat -s HyTrans:* AndroidRuntime:E
 
 ## 6. 当前能力一览
 
-| 能力 | HyTrans 1.9.9 | VoxTrans 1.4.5 |
+| 能力 | HyTrans 1.9.11 | VoxTrans 1.4.7 |
 |---|---|---|
 | 翻译模型 | Hy-MT3-1.8B Q4_K_M（FullPack 导入） | VoxNexus-MT-0.6B Q4_0（FullPack 导入） |
 | 模型交付 | HyTrans-FullPack（一次导入全部模型，APK 不含模型） | VoxTrans-FullPack（一次导入全部模型，APK 不含模型） |
@@ -211,14 +211,14 @@ adb logcat -s HyTrans:* AndroidRuntime:E
 - **Parakeet QNN（VoxTrans 1.4.0 / 1.4.x，骁龙 HTP v75）**：热态约 250ms/10s 音频（RTF ≈ 0.025–0.039），较 CPU（RTF ≈ 0.13–0.15）快约 3.5–4.3×，识别文本一致；首次 context 生成约 12–28 秒（之后约 1.7–2.4 秒）；模型 596 MB + context 约 617 MB 存于内部存储；已实测 SAF 导入/删除、CPU 回退与 UI 显示。测试报告见 `docs/experiments/PARAKET_QNN_BENCH.md`。
 
 ## 7.1 工程与发布
-- Git 仓库已初始化，按版本打定版标签（最新 `v1.9.9`，提交作者：略懂的大龙猫）；模型与 APK 二进制不入库。
+- Git 仓库已初始化，按版本打定版标签（最新 `v1.9.11`，提交作者：略懂的大龙猫）；模型与 APK 二进制不入库。
 - 核心逻辑拆分：`ModelStore`（模型目录/收集/GGUF 与 QNN 校验）、`AsrController`（双 ASR 路由/QNN 与 CPU 兜底/线程/分段流式）、`ParakeetQnnEngine`（VoxTrans QNN 后端）。
 - 开发逻辑总览：阶段目标、架构调用链、模型交付、硬件协同、核心数据与路线图见 `docs/DEVELOPMENT_LOGIC.md`。
 - 选型依据：为什么选择/否决各模型与引擎、骁龙/天玑硬件分工、验证方法与后续提升路线见 `docs/ENGINE_SELECTION.md`。
 - 运行矩阵：正常/降级/故障/冲突场景实测（含 HTP 跨 App 占用、QNN 模型缺失/取消导入/无 CPU 兜底等）与防误设置措施见 `docs/RUNTIME_TEST_MATRIX.md`。
 
 ## 8. 分发/备份
-- 工程含资源约 4.3 GB（模型约 3.9 GiB，含 QNN 模型 596 MiB；原生库约 220 MiB；原始引擎存档约 57 MB）；模型包 `resources/packs/` 约 3.6 GB（git 忽略 zip）。最终 APK：`HyTrans-1.9.9-debug.apk` 约 90 MiB、`VoxTrans-1.4.5-debug.apk` 约 135 MiB（不含模型）。
+- 工程含资源约 4.3 GB（模型约 3.9 GiB，含 QNN 模型 596 MiB；原生库约 220 MiB；原始引擎存档约 57 MB）；模型包 `resources/packs/` 约 3.6 GB（git 忽略 zip）。最终 APK：`HyTrans-1.9.11-debug.apk` 约 90 MiB、`VoxTrans-1.4.7-debug.apk` 约 135 MiB（不含模型）。
 - 仅需源码/轻量工程时可不带 `resources/` 与 `dist/`，按 `resources/README.md` 单独获取模型。
 - 模型压缩包（每个 App 一个离线完整包一次导入）：`resources/packs/`（`HyTrans-FullPack-1.0.0.zip` = Hy-MT3 + SenseVoice + OCR + Parakeet CPU；`VoxTrans-FullPack-1.0.0.zip` = VoxNexus + SenseVoice + OCR + Parakeet CPU + Parakeet QNN 条件文件），清单与校验见 `resources/packs/README.md`；可由 `python scripts/build-model-packs.py` 重新生成。
 - 许可证与合规说明见 `THIRD_PARTY_NOTICES.md` 与 `resources/licenses/`。

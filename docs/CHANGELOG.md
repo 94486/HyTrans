@@ -1,3 +1,11 @@
+## HyTrans v1.9.11 (versionCode 32) / VoxTrans v1.4.7 (versionCode 22)
+- **修复对讲模式英语→中文不翻译（严重回归）**：
+  - 根因：`translateIntercomTurn()` 只传 `srcCode/tgtCode`，HyTrans 分支 `translateText()` 却用全局 `settings.target` 的 `buildPrompt()`，`buildIntercomPrompt()` 自基线 `95e679d` 起定义但从未调用；主界面目标为英文时对讲 B 英语→A 中文被按“翻译成英文”处理。VoxTrans 分支原本使用 `srcCode/tgtCode`，一直正常。
+  - 修复：对讲显式传 `buildIntercomPrompt(text, srcCode, dstCode)`；并在统一入口让 `buildPrompt(text, targetCode)` 支持目标覆盖、HyTrans 的 `translateText()` 使用 `opts.prompt || buildPrompt(text, opts.tgtCode)`，消除同类调用遗漏；排查文本/文档/OCR/对讲/VoxTrans 全部调用点。
+  - 体验细节：对讲 ASR 性能记录补充 backend；模型包取消导入提示改为「已取消导入模型包」。
+- **自动化回归**：新增 `scripts/smoke/check_intercom.js` 与 `run.js <hymt|vox> intercom`（故意将主界面目标设为英文，验证对讲 B 英语→A 中文输出）。骁龙真机结果：HyTrans「嗨，你今天怎么样？」、VoxTrans「你好,你今天过得怎么样?」，两版本冒烟通过；`ci.sh`、`verify-release.sh` 通过。
+- 产物：`dist/HyTrans-1.9.11-debug.apk`（SHA-256 `cf5c08566a15463d4dd655c4e84779d6d8c228dc9cd669048a397514ce679659`，94,416,954 字节 ≈ 90 MiB）、`dist/VoxTrans-1.4.7-debug.apk`（SHA-256 `ef2b6d3751bad5cd7a3c8a96a8996adadb8be59b506802a5461d606d6c02a78a`，141,307,435 字节 ≈ 135 MiB），均通过 16KB 对齐与模型包索引检查。
+
 ## HyTrans v1.9.9 (versionCode 30) / VoxTrans v1.4.5 (versionCode 20)
 - **离线完整模型包方案落地**：
   - APK 移除内置模型恢复轻量：HyTrans 约 90 MiB、VoxTrans 约 135 MiB；每个 App 只保留一个离线完整模型包（`HyTrans-FullPack-1.0.0.zip` 2.11 GB / `VoxTrans-FullPack-1.0.0.zip` 1.74 GB），一次导入全部模型。

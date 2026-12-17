@@ -56,7 +56,7 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 | `kotlin/com/k2fsa/sherpa/onnx/*.kt` | sherpa-onnx 2.0.2 Kotlin API（含 Qwen3-ASR 配置定义，但当前未启用） |
 | `assets/www/index.html` | 页面结构；`#brandTitle/#brandSub/#aboutTitle/#aboutVersion/#accelCard/#genCard` 供 variant 切换 |
 | `assets/www/app.css` | 主题变量、卡片/导航/对讲分屏；末尾 `.variant-voxnexus` 隐藏术语/风格/加速/生成参数等节点 |
-| `assets/www/app.js` | 状态存储、变体 UI、SSE 流式/ Vox 逐行调用、文档分块、语音输入、对讲状态机、原生事件分发（OCR 模块已拆至 `ocr.js`） |
+| `assets/www/app.js` | 状态存储、变体 UI、SSE 流式/ Vox 逐行调用、文档分块、语音输入、对讲状态机、原生事件分发（OCR 模块已拆至 `ocr.js`）；`translateText(text, opts)` 统一契约：HyTrans 使用 `opts.prompt` 或 `buildPrompt(text, opts.tgtCode)`，VoxTrans 使用 `opts.srcCode/tgtCode`；对讲固定传 `buildIntercomPrompt(text, srcCode, dstCode)`（v1.9.11 修复历史回归） |
 | `assets/www/ocr.js` | OCR 页状态与逻辑：模型状态/下载进度、选图/拍照结果、识别文本、自动流式翻译、历史写入、TXT/MD/DOCX 导出 |
 | `assets/asr_routes.txt` | ASR 语言与路由单一配置（`sense=`/`parakeet=`）；Java 读取、JS 通过 `getAsrRoutingConfig()` 加载，默认值仅作离线兜底 |
 | `version.properties` | 单一版本来源；Gradle、构建脚本、发布校验读取，`getDeviceInfo().versionName` 注入关于页 |
@@ -248,12 +248,13 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 
 ## 11. 测试要点（改动后自测）
 1. HyTrans：中↔英文本、长文本流式、停止；文档 txt/md/docx 翻译/导出；语音输入/对讲/朗读；术语表/风格/历史；加速后端 auto/cpu/hexagon 切换与自动回退。
-2. VoxTrans：品牌/标题/关于版本（`VoxTrans` / `v1.4.5`）、语言下拉 33 项且无“自动识别”、术语/风格/加速/生成参数 UI 隐藏、中英互译、超长句切分、对讲与文档路径。
+2. VoxTrans：品牌/标题/关于版本（`VoxTrans` / `v1.4.7`）、语言下拉 33 项且无“自动识别”、术语/风格/加速/生成参数 UI 隐藏、中英互译、超长句切分、对讲与文档路径。
 3. 两版本首次启动无模型时提示正常；导入模型后加载成功；`Android/data/<包名>/files/models` 目录由 App 创建（避免 shell 预创建导致不可见）。
 4. Parakeet：安装 Q4 模型后设置页显示「已就绪」；源语言德语/法语自动路由 Parakeet，中文/英语自动走 SenseVoice；`asrResult.engine` 与 `voiceEngineLabel` 一致；英文/法/德/西转写正确；未安装时 parakeet chip 禁用。
 5. 长语音：Parakeet 说 15s 以上时 `asrPartial` 在录音期间更新预览；停止后很快返回合并结果；取消后无残留 worker 输出。
 6. OCR：设置页 OCR 模型显示「已就绪/已加载」；初始 OCR 页不显示破图预览占位；进入 OCR 页不自动卸载 ASR（已加载状态保持）；相册选图与拍照均可识别→自动翻译→保存 TXT/MD/DOCX（DOCX 可被 unzip/Word 打开）；拍照取消/完成均清理临时照片；无文字结果隐藏原文/译文卡并提示；离开 OCR 页后 `getOcrStatus().loaded=false`。
 7. 工程检查：`scripts/ci.sh` 或 `./gradlew test` 通过；`node scripts/smoke/run.js hymt ui|translate`、`node scripts/smoke/run.js vox ui` 自动冒烟通过；`scripts/build-ppocr-jni.sh` 固定提交 3ee105a；版本变更只需改 `version.properties`。
 8. 构建产物通过 `zipalign -c -P 16 4` 校验，Android 16 无 16KB 对齐弹窗。
-9. 模型包（两版本）：设置页出现「导入模型包」按钮；选择对应 FullPack 后校验/导入成功，模型列表、ASR、OCR、QNN 状态刷新并自动启动翻译模型；错误 App/损坏包/取消/空间不足给出明确错误且不破坏旧模型；VoxTrans 在非骁龙 HTP v75 设备跳过 QNN 文件；替换模型后旧 QNN context 清理；跨 App 广播能停止 HyTrans Hexagon / 释放 Vox QNN。
+9. 对讲翻译：A/B 语言互换后 B 英语→A 中文仍正确；把主界面目标设为英文时对讲仍按对讲双方语言翻译（`node scripts/smoke/run.js hymt|vox intercom`）。
+10. 模型包（两版本）：设置页出现「导入模型包」按钮；选择对应 FullPack 后校验/导入成功，模型列表、ASR、OCR、QNN 状态刷新并自动启动翻译模型；错误 App/损坏包/取消/空间不足给出明确错误且不破坏旧模型；VoxTrans 在非骁龙 HTP v75 设备跳过 QNN 文件；替换模型后旧 QNN context 清理；跨 App 广播能停止 HyTrans Hexagon / 释放 Vox QNN。
 10. Parakeet QNN（仅 VoxTrans 骁龙 SM8650/SM8635/SM7675）：设置页出现「Parakeet QNN」行，多选导入 4 个文件后显示「已就绪」、删除按钮出现；首次识别提示生成 NPU 缓存约 30 秒并以 `backend:"qnn"` 返回；删除 QNN 模型后 `qnnReady=false` 且 CPU 兜底仍可用；HyTrans 上该行保持隐藏且 `qnnSupported=false`；天玑/其他骁龙显示原因并走 CPU；未装 CPU 兜底时显示「已就绪·无兜底」警告；QNN 详情提示勿与 HyTrans Hexagon 同用；导入前检查内部存储空间。

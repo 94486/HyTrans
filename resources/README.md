@@ -93,14 +93,14 @@ cd resources && sha256sum -c SHA256SUMS
 
 ### 3.0 导入完整模型包（推荐）
 ```bash
-adb install -r dist/HyTrans-1.9.9-debug.apk   # 或 VoxTrans-1.4.5
+adb install -r dist/HyTrans-1.9.11-debug.apk   # 或 VoxTrans-1.4.5
 adb push resources/packs/HyTrans-FullPack-1.0.0.zip /sdcard/Download/   # VoxTrans 选 VoxTrans-FullPack
 # 打开 App → 设置 → 模型 → 导入模型包 → 选择对应 zip；完成后再手动导入/下载其余内容（本包已含全部必需模型）
 ```
 
 ### 3.1 HyTrans（`com.hytrans.app`）
 ```bash
-adb install -r dist/HyTrans-1.9.9-debug.apk
+adb install -r dist/HyTrans-1.9.11-debug.apk
 # 启动一次 HyTrans 后：
 adb push resources/models/Hy-MT3-1.8B-Q4_K_M.gguf /sdcard/Android/data/com.hytrans.app/files/models/
 adb push resources/models/SenseVoice/model.int8.onnx /sdcard/Android/data/com.hytrans.app/files/asr/
@@ -110,7 +110,7 @@ adb push resources/models/SenseVoice/tokens.txt /sdcard/Android/data/com.hytrans
 
 ### 3.2 VoxTrans（`com.hytrans.vox`）
 ```bash
-adb install -r dist/VoxTrans-1.4.5-debug.apk
+adb install -r dist/VoxTrans-1.4.7-debug.apk
 # 启动一次 VoxTrans 后：
 adb push resources/models/VoxNexus-MT-0.6B-Q4_0.gguf /sdcard/Android/data/com.hytrans.vox/files/models/
 adb push resources/models/SenseVoice/model.int8.onnx /sdcard/Android/data/com.hytrans.vox/files/asr/
@@ -175,4 +175,4 @@ clsmobile 方向分类模型为可选；至少需要检测模型、识别模型�
 ## 6. 体积说明
 - `models/` ≈ **3.94 GiB**（4.23 GB）：Hy-MT3 1286 MB + VoxNexus 346 MB + Huihui 1081 MB + SenseVoice 228 MB + Parakeet Q4 463 MB + Parakeet QNN 596 MB + PP-OCRv6 small 31.8 MB。
 - `engine/` ≈ 57 MB；`licenses/` ≈ 0.33 MB；整个 `resources/` ≈ **4.3 GB**。
-- 整个工程另含 `app/src/*/jniLibs`（约 220 MB：hymt 87 MiB + voxnexus 132 MiB）与 `dist/` 预构建 APK（`HyTrans-1.9.9-debug.apk` 约 90 MiB、`VoxTrans-1.4.5-debug.apk` 约 135 MiB（APK 不含模型）；模型包见 `packs/`：`HyTrans-FullPack-1.0.0.zip`（2.11 GB）、`VoxTrans-FullPack-1.0.0.zip`（1.74 GB））。
+- 整个工程另含 `app/src/*/jniLibs`（约 220 MB：hymt 87 MiB + voxnexus 132 MiB）与 `dist/` 预构建 APK（`HyTrans-1.9.11-debug.apk` 约 90 MiB、`VoxTrans-1.4.7-debug.apk` 约 135 MiB（APK 不含模型）；模型包见 `packs/`：`HyTrans-FullPack-1.0.0.zip`（2.11 GB）、`VoxTrans-FullPack-1.0.0.zip`（1.74 GB））。

@@ -1,7 +1,7 @@
 # 运行场景实测矩阵与故障/冲突规避
 
 > 采集日期：2026-12-17
-> 对应版本：HyTrans **1.9.9**（versionCode 30） / VoxTrans **1.4.5**（versionCode 20）
+> 对应版本：HyTrans **1.9.11**（versionCode 32） / VoxTrans **1.4.7**（versionCode 22）
 > 相关文档：[ENGINE_SELECTION.md](ENGINE_SELECTION.md)、[FINAL_REPORT.md](FINAL_REPORT.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[experiments/PARAKET_QNN_BENCH.md](experiments/PARAKET_QNN_BENCH.md)
 
 本文把散落在各处的实测数据统一成“场景 → 预期 → 实测 → 状态 → 规避措施”的运行矩阵，覆盖正常路径、降级、故障与冲突，便于后续回归对比和提前规避用户错误设置。
@@ -52,6 +52,8 @@
 | T23 | 轻量 APK 校验与模型包格式校验 | 两版本 | APK 不含 `assets/bundled/`（HyTrans 94,416,954 B / VoxTrans 141,307,435 B）；`resources/packs/index.json` 仅含两个 FullPack；zip `sha256sum -c` 与 `unzip -t` 通过 | 已测（本次） |
 | T24 | 天玑 VoxTrans-FullPack 导入与 QNN 跳过 | 天玑 1.4.5 | 通过文件选择器确认导入 VoxTrans-FullPack：`modelPackImported`、`skipped=4`；内部 `files/parakeet_qnn/` 为空；`qnnSupported=false`、`qnnReason=非骁龙设备，使用 CPU 兜底`、QNN 行 hidden；模型/ASR/OCR 就绪，CPU 翻译 0.75s；`vox ui\|translate` 通过 | 已测（本次天玑） |
 | T25 | 天玑 HyTrans-FullPack 导入与 CPU 翻译 | 天玑 1.9.9 | 导入 HyTrans-FullPack：`modelPackImported`、`skipped=0`；模型/ASR/OCR 就绪；Hexagon 不可用（`caps.hexagon.available=false`）回退 KleidiAI CPU，翻译 0.53s / 27.4 tok/s；`hymt ui\|translate` 通过 | 已测（本次天玑） |
+| T26 | 对讲英语→中文（HyTrans，全局目标设为英文） | 骁龙 1.9.11 | 模拟 B 侧英语 ASR：`settings.target=en`、`icLangA=zh-CN`、`icLangB=en`；A 侧输出「嗨，你今天怎么样？」，B 侧状态「已翻译 → 简体中文」；`run.js hymt intercom` 通过 | 已测（本次；修复前会按全局英文目标不翻译） |
+| T27 | 对讲英语→中文（VoxTrans，全局目标设为英文） | 骁龙 1.4.7 | 模拟 B 侧英语 ASR：A 侧输出「你好,你今天过得怎么样?」；`run.js vox intercom` 通过 | 已测（本次） |
 
 补充说明：
 - QNN 存储与包体：模型 595 MiB（约 596 MB）+ 首次 context 约 617 MB（encoder.bin 约 588 MB + decoder.bin 23 MB + joiner.bin 6.2 MB）≈ 1.2 GB 内部存储；v1.9.9 / 1.4.5 轻量 APK 约 90 / 135 MiB（不含模型），模型经 FullPack 导入（HyTrans 2.11 GB / VoxTrans 1.74 GB）。
