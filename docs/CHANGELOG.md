@@ -1,3 +1,11 @@
+## HyTrans v1.9.7 (versionCode 28) / VoxTrans v1.4.3 (versionCode 18)
+- **阶段收尾与代码审计修复**：
+  - 修复 `STOP_ENGINE` 广播在 HyTrans `loading` 阶段到达时的竞态：广播处理先递增 `serverGen` 再停止并上报状态，启动线程创建进程前校验 gen 直接退出；实测 loading 阶段广播后 server 保持 `stopped`、无 `libllama_server.so` 进程、系统可用内存约 3.7 GB。
+  - 修复 Gradle `syncBundledModels` 在无模型 CI 构建后补模型可能被误判 UP-TO-DATE：增加 `outputs.upToDateWhen { false }`，每次构建增量检查内置模型。
+- **文档完善**：新增 `docs/DEVELOPMENT_LOGIC.md`（阶段开发逻辑、架构调用链、模型交付/引擎/硬件协同、核心数据总表、防错清单、发布流程、限制与文档地图）；同步更新 FINAL_REPORT、ARCHITECTURE、RUNTIME_TEST_MATRIX、ENGINE_SELECTION、README、resources/README、NPU_QNN。
+- **最终验证（骁龙 8 Gen 3，Android 16）**：`hymt/vox ui|translate` 冒烟通过（HyTrans 0.41s / 35.9 tok/s；VoxTrans 0.85s）；`ci.sh`、`verify-release.sh` 通过；天玑本次未连接。
+- 产物：`dist/HyTrans-1.9.7-debug.apk`（SHA-256 `8a47025524a4a7782e0718db21b5dddddadc1235a3f6b809e6a8e1d9798e1015`，365,576,777 字节 ≈ 349 MiB）、`dist/VoxTrans-1.4.3-debug.apk`（SHA-256 `da5c5a38b0ed37be374a567a0d5831769c15409bd100cce3a545d02525e5c144`，775,319,706 字节 ≈ 740 MiB），均通过 16KB 对齐与内置模型资产校验，安装到骁龙验证机并推送 `/sdcard/Download/`。
+
 ## HyTrans v1.9.6 (versionCode 27) / VoxTrans v1.4.2 (versionCode 17)
 - **基础模型内置，简化安装**：Gradle `syncBundledModels` 将 SenseVoice-Small + PP-OCRv6 small 打包进两版本 APK，VoxNexus-MT-0.6B 仅打包进 VoxTrans；首次启动由 `BundledModels` 后台原子释放到应用目录（已有有效文件不覆盖），`bundledModelsReady` 事件刷新模型列表并自动启动内置 VoxTrans 模型。**HyTrans 仅需手动导入 HY-MT3-1.8B**；Parakeet CPU/QNN 与 Huihui 仍按设备/语种手动可选。
 - **内置模型保护**：模型 JSON 增加 `bundled` 标记；VoxNexus 内置模型在模型列表显示「内置」且隐藏删除按钮，`deleteModel()` 拒绝删除；`verify-release.sh` 增加内置 assets 校验（HyTrans 不含 VoxNexus、VoxTrans 必含 7 个内置模型文件）。

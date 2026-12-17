@@ -1,5 +1,7 @@
 # HyTrans / VoxTrans 架构与接口说明（定版）
 
+> 阶段开发逻辑与核心数据总览见 [DEVELOPMENT_LOGIC.md](DEVELOPMENT_LOGIC.md)。
+
 > 模型、推理引擎与硬件后端（NPU/CPU/GPU）的选型依据、否决方案、实测数据与重评估条件见 [ENGINE_SELECTION.md](ENGINE_SELECTION.md)；正常/降级/故障/冲突场景实测与防误设置见 [RUNTIME_TEST_MATRIX.md](RUNTIME_TEST_MATRIX.md)。
 
 ## 1. 总体结构
@@ -225,9 +227,9 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 - **OCR 模式（v1.9.0，v1.9.1 保留 ASR，v1.9.2 拍照与初始界面）**：底部导航新增「OCR」页 `#tab-ocr` 与设置页「OCR 模型」卡；页面含语言卡、`#btnOcrPick/#btnOcrCamera/#ocrFileName/#ocrMeta/#ocrProgressWrap/#ocrPreviewWrap`、可编辑 `#ocrSourceText`、`#ocrResultCard/#ocrOutputText/#btnOcrBottom`、复制/朗读/保存 TXT·MD·DOCX；输出滚动接入 `jumpButtonFor`。进入 OCR 页保留 ASR 已加载状态；未选图时预览区不显示，空识别结果隐藏原文/译文卡并提示。
 
 ### 9.1 内置模型释放与跨 App HTP 互斥（v1.9.6 / v1.4.2）
-- **构建阶段**：`app/build.gradle` 的 `syncBundledModels`（依赖 `preBuild`）把 `resources/models/` 中 SenseVoice（`model.int8.onnx`、`tokens.txt`）与 PP-OCRv6 small（det/rec/dict/cls）复制到 `app/build/generated/bundledAssets/main/bundled/...`，把 `VoxNexus-MT-0.6B-Q4_0.gguf` 复制到 `bundledAssets/voxnexus/bundled/voxnexus/`；`sourceSets.main.assets` 与 `sourceSets.voxnexus.assets` 分别引用，HyTrans 不打包 VoxNexus；`androidResources.noCompress += ["so","onnx","gguf"]`。缺少 `resources/models/` 时任务跳过（CI 可构建无内置模型包），但 `verify-release.sh` 检查正式 APK 必须包含对应 assets。
+- **构建阶段**：`app/build.gradle` 的 `syncBundledModels`（依赖 `preBuild`，`outputs.upToDateWhen { false }` 每次检查，避免无模型 CI 后补模型被误判 UP-TO-DATE）把 `resources/models/` 中 SenseVoice（`model.int8.onnx`、`tokens.txt`）与 PP-OCRv6 small（det/rec/dict/cls）复制到 `app/build/generated/bundledAssets/main/bundled/...`，把 `VoxNexus-MT-0.6B-Q4_0.gguf` 复制到 `bundledAssets/voxnexus/bundled/voxnexus/`；`sourceSets.main.assets` 与 `sourceSets.voxnexus.assets` 分别引用，HyTrans 不打包 VoxNexus；`androidResources.noCompress += ["so","onnx","gguf"]`。缺少 `resources/models/` 时任务跳过（CI 可构建无内置模型包），但 `verify-release.sh` 检查正式 APK 必须包含对应 assets。
 - **运行阶段**：`MainActivity.onCreate` 通过 `runIo(syncBundledModelsOnce)` 启动 `BundledModels.syncAll()`；文件缺失或小于最低有效体积阈值时用 `.part` 原子复制到 `asr/`、`ocr/`、`models/`，已有有效文件不覆盖。`WebViewClient.onPageFinished` 与后台完成回调共同触发一次 `bundledModelsReady` 事件（避免事件早于页面加载丢失）；前端更新 `models/asrStatus/ocrStatus`，若 `currentModel` 为空则自动选中 `bundled:true` 的模型并调用 `startEngine()`（VoxTrans 开箱即用；HyTrans 仍无内置翻译模型，需手动导入 HY-MT3）。`ModelStore.modelJson()` 输出 `bundled` 字段；`deleteModel()` 拒绝删除内置 VoxNexus，模型列表对其隐藏删除按钮并显示「内置」。
-- **跨 App HTP 互斥**：`MainActivity` 动态注册导出广播接收器（Android 13+ 使用 `RECEIVER_EXPORTED`）：HyTrans 收到 `com.hytrans.app.action.STOP_ENGINE` 且当前为 Hexagon 时调用 `stopServerInternal()`；VoxTrans 收到 `com.hytrans.vox.action.RELEASE_QNN` 时调用 `AsrController.releaseParakeetQnn()`。VoxTrans `AsrController.loadParakeetEngine()` 在 QNN 初始化前调用 `ModelStore.requestStopHyTransEngine()` 并等待 350 ms；HyTrans `startServerInternal()` 的 `serverStarter` 在 Hexagon 启动前调用 `ModelStore.requestReleaseVoxQnn()` 并等待 350 ms。提示仍保留作为说明/兜底。
+- **跨 App HTP 互斥**：`MainActivity` 动态注册导出广播接收器（Android 13+ 使用 `RECEIVER_EXPORTED`）：HyTrans 收到 `com.hytrans.app.action.STOP_ENGINE` 且当前为 Hexagon 时调用 `stopServerInternal()`；VoxTrans 收到 `com.hytrans.vox.action.RELEASE_QNN` 时调用 `AsrController.releaseParakeetQnn()`。VoxTrans `AsrController.loadParakeetEngine()` 在 QNN 初始化前调用 `ModelStore.requestStopHyTransEngine()` 并等待 350 ms；HyTrans `startServerInternal()` 的 `serverStarter` 在 Hexagon 启动前调用 `ModelStore.requestReleaseVoxQnn()` 并等待 350 ms。HyTrans 收到 `STOP_ENGINE` 时先 `serverGen.incrementAndGet()` 再 `stopServerInternal()` + `emitStatus()`，启动线程在创建进程前检查 `gen != serverGen.get()` 直接退出（v1.9.7 修复 loading 竞态）。提示仍保留作为说明/兜底。
 
 ## 10. 权限
 - `INTERNET`：WebView 访问本机回环（仅此用途）。
@@ -238,7 +240,7 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 
 ## 11. 测试要点（改动后自测）
 1. HyTrans：中↔英文本、长文本流式、停止；文档 txt/md/docx 翻译/导出；语音输入/对讲/朗读；术语表/风格/历史；加速后端 auto/cpu/hexagon 切换与自动回退。
-2. VoxTrans：品牌/标题/关于版本（`VoxTrans` / `v1.4.2`）、语言下拉 33 项且无“自动识别”、术语/风格/加速/生成参数 UI 隐藏、中英互译、超长句切分、对讲与文档路径。
+2. VoxTrans：品牌/标题/关于版本（`VoxTrans` / `v1.4.3`）、语言下拉 33 项且无“自动识别”、术语/风格/加速/生成参数 UI 隐藏、中英互译、超长句切分、对讲与文档路径。
 3. 两版本首次启动无模型时提示正常；导入模型后加载成功；`Android/data/<包名>/files/models` 目录由 App 创建（避免 shell 预创建导致不可见）。
 4. Parakeet：安装 Q4 模型后设置页显示「已就绪」；源语言德语/法语自动路由 Parakeet，中文/英语自动走 SenseVoice；`asrResult.engine` 与 `voiceEngineLabel` 一致；英文/法/德/西转写正确；未安装时 parakeet chip 禁用。
 5. 长语音：Parakeet 说 15s 以上时 `asrPartial` 在录音期间更新预览；停止后很快返回合并结果；取消后无残留 worker 输出。

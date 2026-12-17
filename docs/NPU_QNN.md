@@ -38,7 +38,7 @@
 ## 4. 已知限制
 
 - 仅限高通骁龙设备；非骁龙设备按钮禁用并回退 CPU。
-- HyTrans 的 Hexagon 翻译引擎切到后台时不会自动停止（`libllama_server.so` 子进程仍占用 HTP 与内存）；使用 VoxTrans 的 Parakeet QNN 前请先在 HyTrans 停止翻译引擎，避免两个 App 同时占用 Hexagon NPU。
+- HyTrans 的 Hexagon 翻译引擎切到后台时不会自动停止（`libllama_server.so` 子进程仍占用 HTP 与内存）；v1.9.6/1.4.2 起 VoxTrans 在加载 Parakeet QNN 前会自动发送广播请求 HyTrans 停止 Hexagon 引擎，HyTrans 启动 Hexagon 前也会请求 VoxTrans 释放 QNN（v1.9.7 修复 loading 阶段停不干净的竞态）；旧版本 App 仍需手动先在 HyTrans 停止翻译引擎。
 - 首次加载模型/首个请求包含 HTP 初始化与 kernel 缓存建立；持续高负载可能受散热影响（`GGML_HEXAGON_POWER_MODE` 默认 burst）。
 - `libggml-htp-v*.so` 为 Hexagon ELF32（`p_align=0x1000`，由 FastRPC 加载，不走 Android 64 位 linker）；其余 arm64 库均 `p_align=0x4000`。
 - `uses-native-library` 声明了 `libcdsprpc.so` / `libadsprpc.so`；子进程仍需 `LD_LIBRARY_PATH` 追加 `/vendor/lib64`（仅 Hexagon 模式，避免影响其他平台）。
