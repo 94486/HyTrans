@@ -442,8 +442,8 @@ html[data-theme="dark"] .chip.active { color: #06201E; }
 /* ---------- VoxTrans 变体 ---------- */
 .variant-voxnexus .options-block,
 .variant-voxnexus #glossaryHint,
-.variant-voxnexus #accelCard,
-.variant-voxnexus #genCard,
+.variant-voxnexus #accelSection,
+.variant-voxnexus #genSection,
 .variant-voxnexus #engineTuning,
 .variant-voxnexus .nav-item[data-tab="glossary"],
 .variant-voxnexus #tab-glossary {
@@ -471,3 +471,26 @@ html[data-theme="dark"] .chip.active { color: #06201E; }
 }
 
 .perf-line { margin: 4px 0 6px; font-size: 11.5px; line-height: 1.45; color: var(--muted); }
+
+.engine-sub { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+.engine-sub-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.engine-sub-head .options-label { margin: 0 0 4px 2px; }
+.asr-model-actions .icon-btn:disabled { opacity: .5; }
+.ic-engine { font-size: 10.5px; color: var(--muted); margin-left: 2px; white-space: nowrap; }
+.ic-engine[data-state="error"] { color: var(--danger); }
+.ic-mic:disabled { opacity: .45; }
+.output-jump-row { display: flex; justify-content: flex-end; margin-top: 3px; min-height: 0; }
+.output-jump-row .text-btn { font-size: 11.5px; padding: 2px 6px; }
+.about-actions { display: flex; gap: 14px; margin-top: 4px; flex-wrap: wrap; }
+.about-actions .text-btn { font-size: 12px; padding: 2px 0; }
+.license-sheet { max-height: 70vh; }
+.license-body { overflow-y: auto; font-size: 12.5px; line-height: 1.65; color: var(--muted); padding: 4px 2px 8px; }
+.license-body p { margin: 0 0 8px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

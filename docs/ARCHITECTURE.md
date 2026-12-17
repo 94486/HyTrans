@@ -78,7 +78,7 @@ MainActivity (Java，按 R.string.variant_mode 分支)
   - `getVariant()` 返回 `"hymt"` / `"voxnexus"`；
   - `voxTranslate(text, src, tgt)` 返回 JSON `{ok:true,text}` 或 `{ok:false,error}`；非 voxnexus 版本调用返回不可用错误。
 - **JS 调用链**：
-  - `applyVariantUI()`：设置 `body.variant-voxnexus`、`document.title`、品牌标题/副标题、关于标题、默认语言（源 `zh-CN`、目标 `en`）、强制 `engineBackend=auto`；隐藏术语表标签/页面、翻译风格、`#accelCard`、`#genCard`、`#engineTuning`、`#glossaryHint`。
+  - `applyVariantUI()`：设置 `body.variant-voxnexus`、`document.title`、品牌标题/副标题、关于标题、默认语言（源 `zh-CN`、目标 `en`）、强制 `engineBackend=auto`；隐藏术语表标签/页面、翻译风格、`#accelSection`、`#genSection`、`#engineTuning`、`#glossaryHint`。
   - 语言集合：`VOX_SUPPORTED` 33 项（`ar,bn,cs,de,en,es,fa,fr,gu,he,hi,id,it,ja,km,ko,mr,ms,my,nl,pl,pt,ru,ta,te,th,tr,uk,ur,vi,zh-CN,zh-TW,tl`）；映射 `VOX_CODE_MAP`：`zh-CN→zh-Hans`、`zh-TW→zh-Hant`、`tl→fil`；源语言下拉不再提供「自动识别」。
   - `voxTranslateText(text, {srcCode,tgtCode,signal,onDelta})`：`splitVoxLine()` 按行并按标点切成 ≤120 字符片段（目标为中日韩时片段拼接无空格，否则加空格；保留行间换行）；逐片同步调用 `Android.voxTranslate`，过长错误自动二分重试；每次片段间 `await sleep(0)` 并触发 `onDelta`；返回 `{text, timings:null, usage:null}`。
   - `translateText()` 统一入口：hymt 走 `streamChat(buildPrompt())`，voxnexus 走 `voxTranslateText()`；文本/文档/对讲三处调用都经此入口。
@@ -164,7 +164,8 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 - `LANGUAGES` 全表 78 项；voxnexus 通过 `languagesForVariant()` 过滤为 33 项；`syncLanguageUI()` / `icSyncLangUI()` 保证选择合法且双方语言不同。
 - 对讲状态：`intercom = {phase, side, abort, timer, startAt, last:{A,B}}`；`icApplyPhaseUI()` 同步面板状态与 `setKeepAwake`。
 - 历史最多 100 条；`renderHistory()` 按 `mode` 显示 文本 / 文档·文件名 / 对讲。
-- **性能展示（v1.8.3）**：推理引擎卡 `#enginePerf` 显示模型加载耗时与上次翻译耗时/tok/s（VoxTrans 无 tok/s 时显示字数）；语音识别卡 `#asrPerf` 显示上次识别引擎/线程/耗时/RTF 或分段实时停止后等待时间与音频时长；模型徽章在首次使用后从「已就绪」变为「已加载」；关于卡 `#aboutMem` 显示 App 进程内存与系统可用内存（进入设置页/启动时刷新）。
+- **性能展示（v1.8.3）**：推理引擎卡 `#enginePerf` 显示模型加载耗时与上次翻译耗时/tok/s（VoxTrans 无 tok/s 时显示字数）；语音识别卡 `#asrPerf` 显示上次识别引擎/线程/耗时/RTF 或分段实时停止后等待时间与音频时长；模型徽章在首次使用后从「已就绪」变为「已加载」；关于卡 `#aboutMem` 显示 App 进程内存与系统可用内存（进入设置页/启动时刷新，设置页停留每 3s 刷新）。
+- **UI 细节（v1.8.5）**：推理引擎/加速后端/生成参数合并为单卡（`#accelSection`/`#genSection`，VoxTrans 隐藏后两者）；ASR 下载/导入按钮处理中禁用并显示 `处理中…`，进度带平均速度与剩余时间估算；对讲页 `#icEngineA/B` 显示每侧识别引擎，不支持当前语言时麦克风禁用并带原因；输出/文档新增「回到底部」按钮（`#btnOutputBottom/#btnDocBottom`）；关于卡新增「第三方许可」弹窗与「复制诊断信息」（Bridge `getDiagnostics()` 含版本/设备/后端/模型/ASR/日志尾部）；`voxnexus.log` 超过 2MB 自动轮转；`prefers-reduced-motion` 关闭过渡动画。
 
 ## 10. 权限
 - `INTERNET`：WebView 访问本机回环（仅此用途）。
@@ -175,7 +176,7 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 
 ## 11. 测试要点（改动后自测）
 1. HyTrans：中↔英文本、长文本流式、停止；文档 txt/md/docx 翻译/导出；语音输入/对讲/朗读；术语表/风格/历史；加速后端 auto/cpu/hexagon 切换与自动回退。
-2. VoxTrans：品牌/标题/关于版本（`VoxTrans` / `v1.2.4`）、语言下拉 33 项且无“自动识别”、术语/风格/加速/生成参数 UI 隐藏、中英互译、超长句切分、对讲与文档路径。
+2. VoxTrans：品牌/标题/关于版本（`VoxTrans` / `v1.2.5`）、语言下拉 33 项且无“自动识别”、术语/风格/加速/生成参数 UI 隐藏、中英互译、超长句切分、对讲与文档路径。
 3. 两版本首次启动无模型时提示正常；导入模型后加载成功；`Android/data/<包名>/files/models` 目录由 App 创建（避免 shell 预创建导致不可见）。
 4. Parakeet：安装 Q4 模型后设置页显示「已就绪」；源语言德语/法语自动路由 Parakeet，中文/英语自动走 SenseVoice；`asrResult.engine` 与 `voiceEngineLabel` 一致；英文/法/德/西转写正确；未安装时 parakeet chip 禁用。
 5. 长语音：Parakeet 说 15s 以上时 `asrPartial` 在录音期间更新预览；停止后很快返回合并结果；取消后无残留 worker 输出。

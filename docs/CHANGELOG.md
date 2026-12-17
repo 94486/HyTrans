@@ -1,5 +1,15 @@
 # 版本变更记录
 
+## HyTrans v1.8.5 (versionCode 20) / VoxTrans v1.2.5 (versionCode 10)
+- **设置页整合**：推理引擎、加速后端、生成参数合并为一张「推理引擎」卡片（`#accelSection` / `#genSection`，VoxTrans 仍隐藏加速与生成参数）。
+- **下载/导入体验**：ASR 模型下载/导入进行中时按钮禁用并显示「处理中…」；进度文案增加平均速度与剩余时间估算；下载失败提示可改用本地导入（Parakeet 提示导入 GGUF）。
+- **对讲引擎可见性**：每侧语言旁显示生效的识别引擎（SenseVoice / Parakeet / 不可用）；当前语言无可用引擎时麦克风禁用并带原因提示。
+- **输出滚动**：译文/文档输出区新增「回到底部 ↓」按钮，用户上滑后可直接恢复自动跟随。
+- **性能与诊断**：设置页停留时每 3 秒刷新应用内存；关于卡新增「第三方许可」弹窗和「复制诊断信息」（`getDiagnostics()`：版本/设备/内存/引擎/模型/ASR/日志尾部）；`voxnexus.log` 超过 2MB 自动轮转。
+- **模型管理细节**：模型列表当前模型显示「当前使用」/「当前使用 · 已加载」；删除当前模型后提示自动选中的新模型（未加载）；导入同名模型提示「模型已更新」。
+- **可访问性/动效**：补充图标按钮 `aria-label`、禁用按钮透明度、`prefers-reduced-motion` 关闭非必要动画；关于页作者信息保持「略懂的大龙猫」。
+- 产物：`dist/HyTrans-1.8.5-debug.apk`（SHA-256 `05c928d4d2ab96687e615e9bd61a8460910389e77253f1e56bfeacba3fc70488`）、`dist/VoxTrans-1.2.5-debug.apk`（SHA-256 `2fbfd276578121fe12c66bcdf750acad8aa2f470e1b48f62643162ffffcf74dd`），均通过 16KB 对齐校验并安装到骁龙验证机。
+
 ## HyTrans v1.8.4 (versionCode 19) / VoxTrans v1.2.4 (versionCode 9)
 - **作者信息：略懂的大龙猫**：关于页新增作者行（`作者：略懂的大龙猫`），`getDeviceInfo` 增加 `author`；README/FINAL_REPORT/CHANGELOG 同步署名。
 - **软件工程三项落地**：
