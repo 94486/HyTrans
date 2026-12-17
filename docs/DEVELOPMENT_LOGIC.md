@@ -1,6 +1,6 @@
 # 开发逻辑与核心数据总览（阶段总结）
 
-> 适用版本：HyTrans **1.9.9**（versionCode 30） / VoxTrans **1.4.5**（versionCode 20）
+> 适用版本：HyTrans **1.9.11**（versionCode 32） / VoxTrans **1.4.7**（versionCode 22）
 > 更新日期：2026-12-17
 > 作者：**略懂的大龙猫**
 
@@ -19,10 +19,10 @@
 4. **可靠防错**：模型校验、QNN 失败回退、无 CPU 兜底警告、跨 App HTP 互斥、导入空间预检、诊断日志、崩溃日志、16 KB 对齐发布校验。
 
 阶段产物：
-- `dist/HyTrans-1.9.9-debug.apk`（94,416,954 B ≈ 90 MiB）
-  SHA-256 `9cb00b6102ef6bbf52e52d26a20b61186b15559e606e93809eeef87e72fe0001`
-- `dist/VoxTrans-1.4.5-debug.apk`（141,307,435 B ≈ 135 MiB）
-  SHA-256 `6c328045f7f20ae7e40e120589b1f46fe673fcfb8a0d7ec3ea5f0761c5d082b4`
+- `dist/HyTrans-1.9.11-debug.apk`（94,416,954 B ≈ 90 MiB）
+  SHA-256 `cf5c08566a15463d4dd655c4e84779d6d8c228dc9cd669048a397514ce679659`
+- `dist/VoxTrans-1.4.7-debug.apk`（141,307,435 B ≈ 135 MiB）
+  SHA-256 `ef2b6d3751bad5cd7a3c8a96a8996adadb8be59b506802a5461d606d6c02a78a`
 
 ---
 
@@ -71,6 +71,7 @@ MainActivity（Java，按 variant_mode 区分 hymt / voxnexus）
 ```
 
 关键数据流：
+- **统一翻译入口契约**：`translateText(text, opts)` 在 HyTrans 下必须优先使用 `opts.prompt`，否则 `buildPrompt(text, opts.tgtCode)`（目标语言可覆盖），VoxTrans 使用 `opts.srcCode/tgtCode`；对讲必须传 `buildIntercomPrompt`。v1.9.11 修复了对讲曾忽略 tgtCode 的历史回归，并新增 `run.js hymt|vox intercom` 回归冒烟。
 - **文本翻译**：前端 `translateText()` → HyTrans `streamChat()`（SSE）或 VoxTrans `voxTranslateText()`（逐片调用 `Android.voxTranslate`）→ 历史记录 `localStorage`（上限 100 条 + 容量裁剪）。
 - **语音输入/对讲**：`AudioRecord` 16 kHz PCM → 录音期间按 ≥5s+0.6s 静音或 10s 硬切分段 → `AsrController` 边录边识别（`asrPartial`）→ 停止后合并 → 翻译 → 可选 TTS。
 - **OCR**：相册/拍照 → EXIF 校正 + 最长边 ≤1600 → OCR → 可编辑原文 → 自动翻译 → TXT/MD/DOCX 导出。

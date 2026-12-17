@@ -764,8 +764,9 @@ function getStyleName() {
   if (settings.style === 'custom') return (settings.customStyle || '自然流畅').trim() || '自然流畅';
   return STYLE_NAMES[settings.style] || '';
 }
-function buildPrompt(text) {
-  const target = getTargetLang().zh;
+function buildPrompt(text, targetCode) {
+  const override = targetCode ? LANGUAGES.find(l => l.code === targetCode) : null;
+  const target = (override || getTargetLang()).zh;
   let preface = '';
   if (glossary.length) {
     const lines = glossary.slice(0, 40).map(t => `${t.src} 翻译成 ${t.dst}`).join('\n');
@@ -858,7 +859,7 @@ async function voxTranslateText(text, opts = {}) {
 }
 async function translateText(text, opts = {}) {
   if (isVoxVariant()) return voxTranslateText(text, opts);
-  return streamChat(opts.prompt || buildPrompt(text), opts);
+  return streamChat(opts.prompt || buildPrompt(text, opts.tgtCode), opts);
 }
 
 async function streamChat(prompt, opts = {}) {
@@ -1599,7 +1600,7 @@ function handleIntercomAsrResult(e) {
     return;
   }
   const sec = ((e.elapsedMs || 0) / 1000).toFixed(1);
-  lastAsrPerf = { engine: e.engine || 'sensevoice', elapsedMs: e.elapsedMs || 0, audioMs: e.audioMs || 0, streamed: !!e.streamed, threads: e.threads || 0 };
+  lastAsrPerf = { engine: e.engine || 'sensevoice', backend: e.backend || '', elapsedMs: e.elapsedMs || 0, audioMs: e.audioMs || 0, streamed: !!e.streamed, threads: e.threads || 0 };
   renderAsrPerf();
   refreshAsrStatus();
   refreshParakeetStatus();
@@ -1630,6 +1631,7 @@ async function translateIntercomTurn(speaker, text) {
   try {
     const res = await translateText(text, {
       srcCode, tgtCode: dstCode,
+      prompt: buildIntercomPrompt(text, srcCode, dstCode),
       signal: abort.signal,
       onDelta: (piece, all) => {
         if (intercom.abort !== abort) return;
@@ -1738,7 +1740,7 @@ window.onNativeEvent = function (e) {
     }
     case 'modelPackError':
       hideImportProgress();
-      toast('导入模型包失败：' + (e.error || '未知错误'), 4500);
+      toast((e.error === '已取消选择') ? '已取消导入模型包' : ('导入模型包失败：' + (e.error || '未知错误')), 4500);
       break;
     case 'modelDeleted': {
       const wasCurrent = currentModel === e.path;
