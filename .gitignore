@@ -22,3 +22,5 @@ dist/*.apk.idsig
 third_party/transcribe.cpp/
 build-parakeet/
 *.part
+*.zip
+*.tar.gz
