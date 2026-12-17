@@ -321,6 +321,7 @@ public class MainActivity extends Activity {
         webView.loadUrl("file:///android_asset/www/index.html");
     }
 
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     private void registerHtpPeerReceiver() {
         if (htpPeerReceiver != null) return;
         htpPeerReceiver = new BroadcastReceiver() {

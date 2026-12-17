@@ -1,3 +1,8 @@
+## HyTrans v1.9.14 (versionCode 35) / VoxTrans v1.4.10 (versionCode 25)
+- **开源发布前 CI/Lint 修正**：为动态注册跨 App TTS/HTP 广播接收器的 Android 13 以下兼容分支补充 `@SuppressLint("UnspecifiedRegisterReceiverFlag")`，Android 13+ 仍使用 `RECEIVER_EXPORTED`；`./gradlew test lint` 通过。
+- **仓库准备**：新增根目录 MIT `LICENSE`，README 增加许可证/第三方许可说明；脱敏测试文档中的真机序列号；模型/APK/模型包 zip 保持 Git 忽略，不入库。
+- 产物：`dist/HyTrans-1.9.14-debug.apk`（SHA-256 `895f93a4d55f9b6f2fa76b3a717c38c3eb7e274f6c88a4bc65874f85024cb03f`，94,416,954 字节 ≈ 90 MiB）、`dist/VoxTrans-1.4.10-debug.apk`（SHA-256 `5d2a84237a1197bd32a1cb106f2761b5d041b443590cc917a0313ab357811513`，141,307,435 字节 ≈ 135 MiB），通过 16KB 对齐与模型包索引检查。
+
 ## HyTrans v1.9.13 (versionCode 34) / VoxTrans v1.4.9 (versionCode 24)
 - **TTS 稳定性与引擎回退（骁龙联想 TTS / 天玑小米 TTS）**：
   - 定位骁龙默认 TTS `com.lenovo.menu_assistant.hd` 为联网云端引擎：离线日志 `network is not available` 后立即 onDone 无音频；联网可正常合成。并非 App TTS 代码回归。

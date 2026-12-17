@@ -1,6 +1,6 @@
 # HyTrans / VoxTrans 完整测试方案（Test Plan）
 
-> 适用版本：HyTrans **1.9.11**（versionCode 32） / VoxTrans **1.4.7**（versionCode 22）
+> 适用版本：HyTrans **1.9.14**（versionCode 35） / VoxTrans **1.4.10**（versionCode 25）
 > 更新日期：2026-12-17　｜　作者：**略懂的大龙猫**
 > 相关文档：[FINAL_REPORT.md](FINAL_REPORT.md)、[ENGINE_SELECTION.md](ENGINE_SELECTION.md)、[RUNTIME_TEST_MATRIX.md](RUNTIME_TEST_MATRIX.md)、[ARCHITECTURE.md](ARCHITECTURE.md)
 
