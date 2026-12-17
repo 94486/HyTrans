@@ -1,24 +1,24 @@
 # 最终方案与真机验收报告（定版）
 
-> 定版日期：2026-12-16
-> 结论：主应用 **HyTrans 1.8.3**、备选 **VoxTrans 1.2.3**；语音识别默认 **SenseVoice-Small**（中/英/日/韩/粤），新增可选 **Parakeet TDT 0.6B v3 Q4_K_M** 外语引擎（25 种欧洲语言，自动路由）；Qwen3-ASR 经实测后放弃。
+> 定版日期：2026-12-17　｜　作者：**略懂的大龙猫**
+> 结论：主应用 **HyTrans 1.8.4**、备选 **VoxTrans 1.2.4**；语音识别默认 **SenseVoice-Small**（中/英/日/韩/粤），新增可选 **Parakeet TDT 0.6B v3 Q4_K_M** 外语引擎（25 种欧洲语言，自动路由）；Qwen3-ASR 经实测后放弃。
 
 ## 1. 定版产物
 
 | 应用 | 包名 | 版本 | 模型 | APK | SHA-256 |
 |---|---|---|---|---|---|
-| **HyTrans 离线翻译** | `com.hytrans.app` | 1.8.3 (versionCode 18) | Hy-MT3-1.8B Q4_K_M（+ 可选 Parakeet Q4 ASR） | `dist/HyTrans-1.8.3-debug.apk`（约 88 MB） | `36bfaeeb0e3ba1af909d8e452fb851b97be7422a635ccea7d0506f5a4bc055dd` |
-| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.2.3 (versionCode 8) | VoxNexus-MT-0.6B Q4_0（+ 可选 Parakeet Q4 ASR） | `dist/VoxTrans-1.2.3-debug.apk`（约 48 MB） | `dbaa504c64992ae8a6a9a968b7a92e8e60ddf708912fc0557c57bd95bc922f2c` |
+| **HyTrans 离线翻译** | `com.hytrans.app` | 1.8.4 (versionCode 19) | Hy-MT3-1.8B Q4_K_M（+ 可选 Parakeet Q4 ASR） | `dist/HyTrans-1.8.4-debug.apk`（约 88 MB） | `4b57014d52f68976e110c3ad04f4e073d85aee0dda2ba21773bf09529437b51f` |
+| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.2.4 (versionCode 9) | VoxNexus-MT-0.6B Q4_0（+ 可选 Parakeet Q4 ASR） | `dist/VoxTrans-1.2.4-debug.apk`（约 48 MB） | `f5f36ba59bee83ba4a36dac7bec9f95c60f7cec6dea79c7f144cbdb0533ba9cf` |
 
 - 两个 APK 均已通过 `zipalign -c -P 16 4` 校验，并使用同一 `keystore/debug.keystore` 调试签名，可同时安装在同一台设备。
-- 两台验证机均已安装最终版本：`com.hytrans.app` 1.8.3、`com.hytrans.vox` 1.2.3，均同步 SenseVoice + Parakeet Q4 模型；`dist/` 两个最终 APK 与模型也已推送到两台设备的 `/sdcard/Download/`。
+- 两台验证机均已安装最终版本：`com.hytrans.app` 1.8.4、`com.hytrans.vox` 1.2.4，均同步 SenseVoice + Parakeet Q4 模型；`dist/` 两个最终 APK 与模型也已推送到两台设备的 `/sdcard/Download/`。
 - 验证设备：
   - **骁龙**：Lenovo TB710FU（SM8650Q / 骁龙 8 Gen 3 / Adreno 750 / Hexagon v75 / Android 16）
   - **天玑**：REDMI K80 Ultra（MT6991 / 天玑 9400+ / Android 17）
 
 ## 2. 最优方案
 
-### 2.1 主应用 HyTrans 1.8.3（功能完整）
+### 2.1 主应用 HyTrans 1.8.4（功能完整）
 - **翻译模型**：Hy-MT3-1.8B Q4_K_M（1286 MB），78 种目标语言、翻译风格、术语表、历史记录、文档翻译、对讲模式。
 - **加速策略（默认「最优模式」自动选择，可手动切换，失败自动回退 CPU）**：
   - 骁龙 8 Gen 3：**Hexagon NPU**（llama.cpp 官方 b13368 Snapdragon 构建，`-ngl 99 --device HTP0`）。实测 prefill 1083.6 t/s、decode 36.3 t/s（CPU 为 115.8 / 28.3）；App 内端到端 35.7–36.5 tok/s。
@@ -28,7 +28,7 @@
 - **语音识别**：默认 SenseVoice-Small int8（228 MB，中/英/日/韩/粤），sherpa-onnx 2.0.2，4 线程；新增可选 Parakeet TDT 0.6B v3 Q4_K_M（463 MB，25 种欧洲语言），按源语言自动路由（中/英/日/韩/粤用 SenseVoice，其他欧洲语言用 Parakeet）；两个引擎按需懒加载并保留已加载实例，避免混合语言对讲反复重载。
 - **可选模型**：`resources/models/Huihui-HY-MT1.5-1.8B-abliterated.Q4_K_M.gguf` 作为无限制版候选，可按需导入；默认仍推荐 Hy-MT3。
 
-### 2.2 备选应用 VoxTrans 1.2.3（轻量快速）
+### 2.2 备选应用 VoxTrans 1.2.4（轻量快速）
 - **翻译模型**：VoxNexus-MT-0.6B Q4_0（346 MB，T5Gemma2，33 语言）。
 - **引擎**：VoxNexus MT v0.1.3 官方 arm64 引擎，CPU 常驻 CLI worker 池（按语言对缓存，最多 4 个）。
 - **UI 差异**：品牌/包名/模型目录独立；隐藏术语表、翻译风格、加速后端、生成参数等不支持的 UI；语言限定 33 种（`zh-CN→zh-Hans`、`zh-TW→zh-Hant`、`tl→fil`）。

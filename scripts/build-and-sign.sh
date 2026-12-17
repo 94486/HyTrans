@@ -44,6 +44,11 @@ if [ ! -f local.properties ]; then
   echo "created local.properties -> $SDK"
 fi
 
+if command -v node >/dev/null 2>&1; then
+  node --check app/src/main/assets/www/app.js
+  echo "JS syntax OK"
+fi
+
 if [ -x ./gradlew ]; then
   ./gradlew --no-daemon --console=plain assembleHymtDebug assembleVoxnexusDebug
 else
@@ -68,3 +73,9 @@ HY_OUT="$OUT_DIR/HyTrans-${HY_VER}-debug.apk"
 VOX_OUT="$OUT_DIR/VoxTrans-${VOX_VER}-debug.apk"
 sign_apk "app/build/outputs/apk/hymt/debug/app-hymt-debug.apk" "$HY_OUT" "$OUT_DIR/.hytrans-align.tmp.apk"
 sign_apk "app/build/outputs/apk/voxnexus/debug/app-voxnexus-debug.apk" "$VOX_OUT" "$OUT_DIR/.voxtrans-align.tmp.apk"
+
+echo "SHA-256:"
+sha256sum "$HY_OUT" "$VOX_OUT" 2>/dev/null || shasum -a 256 "$HY_OUT" "$VOX_OUT"
+if [ "${VERIFY_DOCS:-0}" = "1" ]; then
+  bash "$ROOT/scripts/verify-release.sh"
+fi

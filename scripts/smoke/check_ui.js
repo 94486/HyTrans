@@ -1,0 +1,43 @@
+// Node.js CDP smoke test. Usage: node scripts/smoke/check_ui.js <webview-devtools-ws-url>
+// Verifies app boot, branding/version/author, unified ASR card, routing functions and performance UI hooks.
+const ws = new WebSocket(process.argv[2]);
+let id = 0; const pending = new Map();
+function send(method, params = {}) { return new Promise((res, rej) => { const i = ++id; pending.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params })); }); }
+ws.onmessage = ev => { const m = JSON.parse(ev.data); if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result); } };
+async function ev(expr) { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails)); return r.result.value; }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+ws.onopen = async () => {
+  let ok = false;
+  try {
+    for (let i = 0; i < 60; i++) {
+      const ready = await ev('typeof Android !== "undefined" && typeof resolveAsrRoute === "function" && typeof settings === "object"');
+      if (ready) break;
+      await sleep(300);
+    }
+    await sleep(800);
+    const state = JSON.parse(await ev(`JSON.stringify({
+      title: document.title,
+      brand: document.querySelector('#brandTitle') && document.querySelector('#brandTitle').textContent,
+      version: document.querySelector('#aboutVersion') && document.querySelector('#aboutVersion').textContent,
+      author: document.querySelector('#aboutAuthor') && document.querySelector('#aboutAuthor').textContent,
+      asrCards: document.querySelectorAll('#asrEngineChips').length,
+      chips: document.querySelectorAll('#asrEngineChips .chip').length,
+      hasVoicePartial: !!document.querySelector('#voicePartial'),
+      hasAsrPerf: !!document.querySelector('#asrPerf'),
+      hasEnginePerf: !!document.querySelector('#enginePerf'),
+      hasAboutMem: !!document.querySelector('#aboutMem'),
+      routes: {
+        zh: resolveAsrRoute('zh-CN'), en: resolveAsrRoute('en'),
+        fr: resolveAsrRoute('fr'), auto: resolveAsrRoute('')
+      },
+      models: models.length
+    })`) );
+    console.log(JSON.stringify(state, null, 2));
+    ok = state.asrCards === 1 && state.chips === 3 && state.hasVoicePartial && state.hasAsrPerf &&
+      state.hasEnginePerf && state.hasAboutMem && state.author && state.author.includes('略懂的大龙猫') &&
+      state.routes.fr === 'parakeet';
+  } catch (e) { console.log('ERR', e.message); }
+  ws.close();
+  process.exit(ok ? 0 : 1);
+};
+setTimeout(() => { console.log('TIMEOUT'); process.exit(1); }, 45000);

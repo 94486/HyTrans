@@ -1,0 +1,386 @@
+package com.hytrans.app;
+
+import android.os.Build;
+
+import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.LinkedBlockingQueue;
+
+/**
+ * 双语音识别引擎（SenseVoice-Small / Parakeet）的路由、加载、线程选择与长语音分段流式控制。
+ * 音频采集与 UI 事件仍由 MainActivity 负责，本类通过 Listener 回传结果。
+ */
+public class AsrController {
+    public interface Listener {
+        void onPartial(String text, String side);
+        void onStreamResult(String text, String engine, String side, long elapsedMs, long audioMs, int threads);
+        void onStreamError(Throwable error, String side);
+    }
+
+    private static final String PARAKEET_LANGS = ",bg,hr,cs,da,nl,en,et,fi,fr,de,el,hu,it,lv,lt,mt,pl,pt,ro,sk,sl,es,sv,ru,uk,";
+    private static final String SENSE_LANGS = ",zh-CN,zh-TW,yue,en,ja,ko,";
+    private static final int SAMPLE_RATE = 16000;
+
+    private final ModelStore modelStore;
+    private final Listener listener;
+
+    private volatile boolean asrLoaded = false;
+    private volatile boolean parakeetLoaded = false;
+    private volatile String engineSetting = "auto";
+    private volatile String langHint = "";
+    private volatile String requestEngine = "sensevoice";
+    private volatile String requestLang = "";
+    private volatile StreamSession stream = null;
+    private int streamGen = 0;
+
+    private static class StreamSession {
+        final int gen;
+        final String engine;
+        final String side;
+        final String lang;
+        final LinkedBlockingQueue<byte[]> queue = new LinkedBlockingQueue<>();
+        final List<String> parts = Collections.synchronizedList(new ArrayList<>());
+        volatile boolean cancelled = false;
+        volatile Throwable error = null;
+        Thread worker;
+        int cutBytes = 0;
+        boolean pSpeech = false;
+        int pSilenceFrames = 0;
+
+        StreamSession(int gen, String engine, String side, String lang) {
+            this.gen = gen;
+            this.engine = engine;
+            this.side = side;
+            this.lang = lang;
+        }
+
+        private static boolean isCjk(char c) {
+            return (c >= 0x3040 && c <= 0x30FF) || (c >= 0x4E00 && c <= 0x9FFF)
+                    || (c >= 0xAC00 && c <= 0xD7AF) || (c >= 0x1100 && c <= 0x11FF);
+        }
+
+        String fullText() {
+            synchronized (parts) {
+                StringBuilder sb = new StringBuilder();
+                for (String part : parts) {
+                    if (part == null || part.isEmpty()) continue;
+                    if (sb.length() > 0) {
+                        char last = sb.charAt(sb.length() - 1);
+                        char first = part.charAt(0);
+                        if (!(isCjk(last) || isCjk(first))) sb.append(' ');
+                    }
+                    sb.append(part);
+                }
+                return sb.toString();
+            }
+        }
+    }
+
+    public AsrController(ModelStore modelStore, Listener listener) {
+        this.modelStore = modelStore;
+        this.listener = listener;
+    }
+
+    public void setEngineSetting(String engine) {
+        String e = engine == null ? "auto" : engine.trim().toLowerCase(Locale.ROOT);
+        if (!"sensevoice".equals(e) && !"parakeet".equals(e)) e = "auto";
+        engineSetting = e;
+    }
+
+    public String getEngineSetting() {
+        return engineSetting;
+    }
+
+    public void setLangHint(String lang) {
+        langHint = lang == null ? "" : lang.trim();
+    }
+
+    public String getLangHint() {
+        return langHint;
+    }
+
+    public String getRequestEngine() {
+        return requestEngine;
+    }
+
+    public String getRequestLang() {
+        return requestLang;
+    }
+
+    public boolean isSenseLoaded() {
+        return asrLoaded;
+    }
+
+    public boolean isParakeetLoaded() {
+        return parakeetLoaded;
+    }
+
+    public boolean isEngineLoaded(String engine) {
+        return "parakeet".equals(engine) ? parakeetLoaded : asrLoaded;
+    }
+
+    private boolean isParakeetLang(String lang) {
+        return lang != null && !lang.isEmpty() && PARAKEET_LANGS.contains("," + lang + ",");
+    }
+
+    private boolean isSenseLang(String lang) {
+        return lang != null && SENSE_LANGS.contains("," + lang + ",");
+    }
+
+    public String resolveEngine(String lang) {
+        boolean p = modelStore.parakeetReady();
+        boolean sVoice = modelStore.asrReady();
+        String mode = engineSetting == null ? "auto" : engineSetting;
+        String l = lang == null ? "" : lang;
+        boolean sSup = isSenseLang(l);
+        boolean pSup = isParakeetLang(l);
+        if ("parakeet".equals(mode)) {
+            if (p && pSup) return "parakeet";
+            if (sVoice && sSup) return "sensevoice";
+            return "none";
+        }
+        if ("sensevoice".equals(mode)) {
+            if (sVoice && sSup) return "sensevoice";
+            if (p && pSup) return "parakeet";
+            return "none";
+        }
+        if (l.isEmpty()) {
+            if (sVoice) return "sensevoice";
+            if (p) return "parakeet";
+            return "none";
+        }
+        if (sVoice && sSup) return "sensevoice";
+        if (p && pSup) return "parakeet";
+        return "none";
+    }
+
+    private String normalizeParakeetLang(String lang) {
+        return isParakeetLang(lang) ? lang : "";
+    }
+
+    public boolean prepareRoute() {
+        String eng = resolveEngine(langHint);
+        if ("none".equals(eng)) return false;
+        requestEngine = eng;
+        requestLang = "parakeet".equals(eng) ? normalizeParakeetLang(langHint) : "";
+        return true;
+    }
+
+    private boolean isQualcommPlatform() {
+        String hw = Build.HARDWARE == null ? "" : Build.HARDWARE.toLowerCase(Locale.ROOT);
+        if (hw.contains("qcom") || hw.contains("qualcomm")) return true;
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                String soc = Build.SOC_MANUFACTURER;
+                if (soc != null) {
+                    String sl = soc.toLowerCase(Locale.ROOT);
+                    if (sl.contains("qualcomm") || "qti".equals(sl)) return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        String mfr = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.toLowerCase(Locale.ROOT);
+        return mfr.contains("qualcomm");
+    }
+
+    private int parakeetThreads() {
+        int cores = Runtime.getRuntime().availableProcessors();
+        if (cores >= 8) {
+            // 骁龙大小核调度下 4 线程最稳；天玑等全性能核平台用 6 线程更快。
+            return isQualcommPlatform() ? 4 : 6;
+        }
+        if (cores >= 6) return 4;
+        return Math.max(2, Math.min(4, cores));
+    }
+
+    public int threadsFor(String engine) {
+        return "parakeet".equals(engine) ? parakeetThreads() : 4;
+    }
+
+    private static float[] pcm16ToFloat(byte[] pcm) {
+        int n = pcm.length / 2;
+        float[] samples = new float[n];
+        for (int i = 0; i < n; i++) {
+            short s = (short) ((pcm[2 * i] & 0xFF) | (pcm[2 * i + 1] << 8));
+            samples[i] = s / 32768.0f;
+        }
+        return samples;
+    }
+
+    /** 加载指定引擎；返回空字符串表示成功，否则为错误信息。 */
+    public synchronized String ensureEngineLoaded(String engine) {
+        try {
+            if ("parakeet".equals(engine)) {
+                if (!parakeetLoaded) {
+                    String err = ParakeetEngine.INSTANCE.init(modelStore.parakeetModelFile().getAbsolutePath(), parakeetThreads());
+                    if (err != null && !err.isEmpty()) return err;
+                    parakeetLoaded = true;
+                }
+            } else {
+                if (!asrLoaded) {
+                    SenseVoiceEngine.INSTANCE.init(modelStore.asrModelFile().getAbsolutePath(),
+                            modelStore.asrTokensFile().getAbsolutePath(), 4);
+                    asrLoaded = true;
+                }
+            }
+            return "";
+        } catch (Throwable t) {
+            return t.getMessage() == null ? t.toString() : t.getMessage();
+        }
+    }
+
+    public synchronized String recognizeLoaded(String engine, float[] samples, String lang) {
+        return "parakeet".equals(engine)
+                ? ParakeetEngine.INSTANCE.recognize(samples, lang)
+                : SenseVoiceEngine.INSTANCE.recognize(samples, SAMPLE_RATE);
+    }
+
+    public static float[] pcmToSamples(byte[] pcm) {
+        return pcm16ToFloat(pcm);
+    }
+
+    public synchronized void resetSenseVoice() {
+        asrLoaded = false;
+        try { SenseVoiceEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+    }
+
+    public synchronized void resetParakeet() {
+        parakeetLoaded = false;
+        try { ParakeetEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+    }
+
+    public void release() {
+        cancelStream();
+        resetSenseVoice();
+        resetParakeet();
+    }
+
+    // ---------------- 长语音分段流式 ----------------
+
+    private void emitPartial(String text, String side) {
+        if (text == null || text.isEmpty()) return;
+        listener.onPartial(text, side);
+    }
+
+    private void runStreamWorker(StreamSession s) {
+        try {
+            boolean useParakeet = "parakeet".equals(s.engine);
+            if (useParakeet) {
+                if (!parakeetLoaded) {
+                    String err = ParakeetEngine.INSTANCE.init(modelStore.parakeetModelFile().getAbsolutePath(), parakeetThreads());
+                    if (err != null && !err.isEmpty()) throw new IllegalStateException(err);
+                    parakeetLoaded = true;
+                }
+            } else {
+                if (!asrLoaded) {
+                    SenseVoiceEngine.INSTANCE.init(modelStore.asrModelFile().getAbsolutePath(),
+                            modelStore.asrTokensFile().getAbsolutePath(), 4);
+                    asrLoaded = true;
+                }
+            }
+            while (!s.cancelled) {
+                byte[] chunk = s.queue.take();
+                if (chunk.length == 0) break;
+                if (s.cancelled) break;
+                String text = "parakeet".equals(s.engine)
+                        ? ParakeetEngine.INSTANCE.recognize(pcm16ToFloat(chunk), s.lang)
+                        : SenseVoiceEngine.INSTANCE.recognize(pcm16ToFloat(chunk), SAMPLE_RATE);
+                if (s.cancelled) break;
+                if (text != null && !text.trim().isEmpty()) s.parts.add(text.trim());
+                if (!s.cancelled) emitPartial(s.fullText(), s.side);
+            }
+        } catch (Throwable e) {
+            if (!s.cancelled) s.error = e;
+        }
+    }
+
+    public void startStream(String side) {
+        cancelStream();
+        StreamSession s = new StreamSession(++streamGen, requestEngine, side, requestLang);
+        stream = s;
+        s.worker = new Thread(() -> runStreamWorker(s), "hytrans-asr-stream");
+        s.worker.start();
+    }
+
+    public boolean hasActiveStream() {
+        StreamSession s = stream;
+        return s != null && !s.cancelled;
+    }
+
+    /** 调用方需持有 pcmBuffer 锁；按当前帧更新分段状态并在达到切分条件时入队。 */
+    public void processFrame(ByteArrayOutputStream pcmBuffer, int total, double rms) {
+        StreamSession s = stream;
+        if (s == null || s.cancelled) return;
+        if (rms > 450.0) {
+            s.pSpeech = true;
+            s.pSilenceFrames = 0;
+        } else if (s.pSpeech) {
+            s.pSilenceFrames++;
+        }
+        int pending = total - s.cutBytes;
+        int minCut = SAMPLE_RATE * 2 * 5;
+        int maxCut = SAMPLE_RATE * 2 * 10;
+        boolean silentCut = pending >= minCut && s.pSpeech && s.pSilenceFrames >= 6;
+        boolean hardCut = pending >= maxCut;
+        if ((silentCut || hardCut) && pending >= SAMPLE_RATE * 2) {
+            byte[] all = pcmBuffer.toByteArray();
+            byte[] chunk = new byte[pending];
+            System.arraycopy(all, s.cutBytes, chunk, 0, pending);
+            s.cutBytes = total;
+            s.pSpeech = false;
+            s.pSilenceFrames = 0;
+            if (!s.cancelled) s.queue.offer(chunk);
+        }
+    }
+
+    /** 调用方需持有 pcmBuffer 锁；返回当前流已切走的字节偏移（无流时返回 fallback）。 */
+    public int streamCutBytes(int fallback) {
+        StreamSession s = stream;
+        return s != null ? s.cutBytes : fallback;
+    }
+
+    public void finishStream(byte[] pcm, int tailStart, long durMs, long waitStart) {
+        StreamSession s = stream;
+        if (s == null || s.cancelled) return;
+        int tailLen = pcm.length - tailStart;
+        if (tailLen >= 3200) {
+            byte[] tail = new byte[tailLen];
+            System.arraycopy(pcm, tailStart, tail, 0, tailLen);
+            s.queue.offer(tail);
+        }
+        s.queue.offer(new byte[0]);
+        final long finalDur = durMs;
+        final long finalWait = waitStart;
+        new Thread(() -> finishStreamWait(s, finalDur, finalWait), "hytrans-asr-final").start();
+    }
+
+    private void finishStreamWait(StreamSession s, long durMs, long waitStart) {
+        try {
+            if (s.worker != null) s.worker.join(120000);
+            if (s.cancelled) return;
+            if (s.error != null) throw s.error;
+            long elapsed = System.currentTimeMillis() - waitStart;
+            listener.onStreamResult(s.fullText().trim(), s.engine, s.side, elapsed, durMs, threadsFor(s.engine));
+        } catch (Throwable e) {
+            if (!s.cancelled) listener.onStreamError(e, s.side);
+        } finally {
+            if (stream == s) stream = null;
+        }
+    }
+
+    public void cancelStream() {
+        StreamSession s = stream;
+        stream = null;
+        if (s != null) {
+            s.cancelled = true;
+            s.queue.clear();
+            s.queue.offer(new byte[0]);
+            if (s.worker != null) {
+                try { s.worker.interrupt(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+}
