@@ -1,6 +1,6 @@
 # HyTrans / VoxTrans 架构与接口说明（定版）
 
-> 模型、推理引擎与硬件后端（NPU/CPU/GPU）的选型依据、否决方案、实测数据与重评估条件见 [ENGINE_SELECTION.md](ENGINE_SELECTION.md)。
+> 模型、推理引擎与硬件后端（NPU/CPU/GPU）的选型依据、否决方案、实测数据与重评估条件见 [ENGINE_SELECTION.md](ENGINE_SELECTION.md)；正常/降级/故障/冲突场景实测与防误设置见 [RUNTIME_TEST_MATRIX.md](RUNTIME_TEST_MATRIX.md)。
 
 ## 1. 总体结构
 
@@ -135,6 +135,7 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 - **目录与校验**：QNN 模型必须放在内部存储 `getFilesDir()/parakeet_qnn/`（linker namespace 不允许外部存储 dlopen）：`libencoder.so`（≥400 MB ELF）、`libdecoder.so`（≥10 MB ELF）、`libjoiner.so`（≥1 MB ELF）、`tokens.txt`（≥10 KB）；`parakeetQnnContextReady()` 检查首次生成的 `encoder.bin`（>10 MB）/`decoder.bin`（>1 MB）/`joiner.bin`（>100 KB）；`parakeetQnnSize()` 统计模型 + 缓存；`parakeetAvailable() = parakeetReady() || (qnnSupported && qnnReady)`。
 - **引擎**：`ParakeetQnnEngine.init(modelDir, nativeLibDir, debug=false)` 调 `OfflineRecognizer.prependAdspLibraryPath(libDir)`，配置 `FeatureConfig(16000,80)`、`OfflineTransducerModelConfig(encoder/decoder/joiner, QnnConfig(backendLib=libQnnHtp.so, systemLib=libQnnSystem.so, contextBinary="<dir>/encoder.bin,<dir>/decoder.bin,<dir>/joiner.bin", htpPerfMode=true))`、`tokens`、`provider="qnn"`、`modelType="nemo_transducer"`、`greedy_search`；`recognize()` 对 >10s 音频按 10s 分块（每块独立 stream，拼接去空白）；`reset()` 释放 recognizer。
 - **调度与兜底**（`AsrController`）：`loadParakeetEngine()` 在支持且模型就绪且未失败时先发 `onNotice`（首次提示生成 NPU 缓存约 30 秒）并初始化 QNN；若初始化抛错或 `recognize()` 抛错，置 `parakeetQnnFailed=true`、`ParakeetQnnEngine.reset()`、通知「已切换 CPU 兜底」，仅回退一次 CPU `ParakeetEngine`（要求 CPU GGUF 就绪）。`getParakeetBackend()` 返回 `"qnn"/"cpu"/""`，`threadsFor("parakeet")` 在 QNN 模式返回 0；`resolveEngine()` 使用 `modelStore.parakeetAvailable()`。`resetParakeet()` 同时重置 CPU/QNN 与失败标记（重新导入/删除后清除）。
+- **防误设置/冲突提醒（v1.4.1）**：QNN 模型导入前预检内部存储（已选文件体积 + 未生成 context 时 650 MB / 已有 context 时 16 MB 余量），不足直接报错不开始复制；QNN 详情在支持平台固定提示「勿与 HyTrans Hexagon 同用」；无 CPU 兜底模型时徽章显示「已就绪·无兜底」，详情与 `#asrEngineDetail` 均提示未装 CPU 兜底；首次 QNN 加载 Toast 提示不要同时运行 HyTrans Hexagon 翻译；`getDiagnostics()` 追加 `parakeetQnnSupported/qnnReady/qnnContextReady/qnnSize/parakeetBackend` 与 `ocrReady/ocrLoaded/ocrSize`。
 - **Bridge/事件**：`getParakeetStatus()` 返回 `ready/cpuReady/loaded/size/name` + `qnnSupported/qnnReady/qnnSize/qnnContextReady/qnnReason/qnnLoaded/backend`；`importParakeetQnnModel()` 打开 `ACTION_OPEN_DOCUMENT`（`*/*`、`EXTRA_ALLOW_MULTIPLE=true`），回调中按文件名匹配 4 个目标文件（`.so` 含 encoder/decoder/joiner，`.txt`/tokens），流式复制到 `.part` 临时文件 → ELF 校验（`.so`）→ 原子改名，缺文件报 `parakeetError`，齐全后删除旧 context、调用 `resetParakeet()` 并发 `parakeetReady`；`deleteParakeetQnnModel()` 后台重置 Parakeet 并清空内部 `parakeet_qnn/` 后发 `parakeetReady`。进度复用 `parakeetProgress {stage:"import",name,progress,copied,total}`；`asrResult`（单次/流式）新增 `backend` 字段。
 - **UI**：设置页语音识别卡新增 `#asrModelParakeetQnn`（`#parakeetQnnBadge/#parakeetQnnDetail/#btnParakeetQnnImport/#btnParakeetQnnDelete`），不支持时整体 `hidden`；支持时显示「导入 QNN / 重新导入」与二次确认「删除」，详情显示模型大小、首次加载约 30 秒或 NPU 缓存已生成；`parakeetQnnPreferred()` 仅在支持、QNN 已就绪且未实际回退 CPU（`loaded && backend==="cpu"`）时优先显示 QNN，路由徽章/对讲引擎标签/性能行/语音浮层随之显示「Parakeet QNN」或 CPU 兜底；`parakeetReady()` 兼容旧的 `ready` 与 `cpuReady`。
 - **限制**：首次加载生成约 617 MB context（约 12–28 秒），模型 596 MB，合计约 1.2 GB 内部存储；固定 10 秒窗口依赖现有 5s+静音/10s 硬切分段；VoxTrans APK 因 QNN 运行库由约 50 MB 增至约 135 MB；HyTrans 不启用 QNN，SenseVoice QNN 与 RapidOCRLite Vulkan 暂不落地。
@@ -230,11 +231,11 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 
 ## 11. 测试要点（改动后自测）
 1. HyTrans：中↔英文本、长文本流式、停止；文档 txt/md/docx 翻译/导出；语音输入/对讲/朗读；术语表/风格/历史；加速后端 auto/cpu/hexagon 切换与自动回退。
-2. VoxTrans：品牌/标题/关于版本（`VoxTrans` / `v1.4.0`）、语言下拉 33 项且无“自动识别”、术语/风格/加速/生成参数 UI 隐藏、中英互译、超长句切分、对讲与文档路径。
+2. VoxTrans：品牌/标题/关于版本（`VoxTrans` / `v1.4.1`）、语言下拉 33 项且无“自动识别”、术语/风格/加速/生成参数 UI 隐藏、中英互译、超长句切分、对讲与文档路径。
 3. 两版本首次启动无模型时提示正常；导入模型后加载成功；`Android/data/<包名>/files/models` 目录由 App 创建（避免 shell 预创建导致不可见）。
 4. Parakeet：安装 Q4 模型后设置页显示「已就绪」；源语言德语/法语自动路由 Parakeet，中文/英语自动走 SenseVoice；`asrResult.engine` 与 `voiceEngineLabel` 一致；英文/法/德/西转写正确；未安装时 parakeet chip 禁用。
 5. 长语音：Parakeet 说 15s 以上时 `asrPartial` 在录音期间更新预览；停止后很快返回合并结果；取消后无残留 worker 输出。
 6. OCR：设置页 OCR 模型显示「已就绪/已加载」；初始 OCR 页不显示破图预览占位；进入 OCR 页不自动卸载 ASR（已加载状态保持）；相册选图与拍照均可识别→自动翻译→保存 TXT/MD/DOCX（DOCX 可被 unzip/Word 打开）；拍照取消/完成均清理临时照片；无文字结果隐藏原文/译文卡并提示；离开 OCR 页后 `getOcrStatus().loaded=false`。
 7. 工程检查：`scripts/ci.sh` 或 `./gradlew test` 通过；`node scripts/smoke/run.js hymt ui|translate`、`node scripts/smoke/run.js vox ui` 自动冒烟通过；`scripts/build-ppocr-jni.sh` 固定提交 3ee105a；版本变更只需改 `version.properties`。
 8. 构建产物通过 `zipalign -c -P 16 4` 校验，Android 16 无 16KB 对齐弹窗。
-9. Parakeet QNN（仅 VoxTrans 骁龙 SM8650/SM8635/SM7675）：设置页出现「Parakeet QNN」行，多选导入 4 个文件后显示「已就绪」、删除按钮出现；首次识别提示生成 NPU 缓存约 30 秒并以 `backend:"qnn"` 返回；删除 QNN 模型后 `qnnReady=false` 且 CPU 兜底仍可用；HyTrans 上该行保持隐藏且 `qnnSupported=false`；天玑/其他骁龙显示原因并走 CPU。
+9. Parakeet QNN（仅 VoxTrans 骁龙 SM8650/SM8635/SM7675）：设置页出现「Parakeet QNN」行，多选导入 4 个文件后显示「已就绪」、删除按钮出现；首次识别提示生成 NPU 缓存约 30 秒并以 `backend:"qnn"` 返回；删除 QNN 模型后 `qnnReady=false` 且 CPU 兜底仍可用；HyTrans 上该行保持隐藏且 `qnnSupported=false`；天玑/其他骁龙显示原因并走 CPU；未装 CPU 兜底时显示「已就绪·无兜底」警告；QNN 详情提示勿与 HyTrans Hexagon 同用；导入前检查内部存储空间。

@@ -1950,12 +1950,16 @@ function renderParakeetUI() {
     const qDetail = $('#parakeetQnnDetail');
     if (qBadge) {
       qBadge.dataset.state = qReady ? 'ready' : 'stopped';
-      qBadge.textContent = qReady ? (parakeetStatus.qnnLoaded ? '已加载' : '已就绪') : '未就绪';
+      qBadge.textContent = qReady ? (parakeetStatus.qnnLoaded ? '已加载' : (cpuReady ? '已就绪' : '已就绪·无兜底')) : '未就绪';
     }
     if (qDetail) {
-      qDetail.textContent = qReady
-        ? `QNN · ${fmtSize(parakeetStatus.qnnSize)} · ${parakeetStatus.qnnContextReady ? 'NPU 缓存已生成' : '首次加载约 30 秒'}`
-        : `QNN · 约 596 MB · ${parakeetStatus.qnnReason || '导入 libencoder.so 等 4 个文件'}`;
+      if (qReady) {
+        const cache = parakeetStatus.qnnContextReady ? 'NPU 缓存已生成' : '首次加载约 30 秒';
+        const fb = cpuReady ? '' : ' · 未装 CPU 兜底模型';
+        qDetail.textContent = `QNN · ${fmtSize(parakeetStatus.qnnSize)} · ${cache}${fb} · 勿与 HyTrans Hexagon 同用`;
+      } else {
+        qDetail.textContent = `QNN · 约 596 MB · ${parakeetStatus.qnnReason || '导入 libencoder.so 等 4 个文件（建议保留 CPU 兜底模型）'}`;
+      }
     }
     const qi = $('#btnParakeetQnnImport'), qd = $('#btnParakeetQnnDelete');
     if (qi) { qi.disabled = parakeetTaskBusy; qi.textContent = parakeetTaskBusy ? '处理中…' : (qReady ? '重新导入' : '导入 QNN'); }
@@ -2006,7 +2010,9 @@ function renderParakeetUI() {
   }
   const engDetail = $('#asrEngineDetail');
   if (engDetail) {
-    const paraText = parakeetQnnPreferred() ? 'Parakeet（骁龙 QNN NPU 优先，CPU 兜底）' : (qnnSupported ? 'Parakeet（CPU，可导入 QNN 模型启用 NPU）' : 'Parakeet（CPU）');
+    const paraText = parakeetQnnPreferred()
+      ? (cpuReady ? 'Parakeet（骁龙 QNN NPU 优先，CPU 兜底）' : 'Parakeet（骁龙 QNN NPU，未装 CPU 兜底模型）')
+      : (qnnSupported ? 'Parakeet（CPU，可导入 QNN 模型启用 NPU）' : 'Parakeet（CPU）');
     engDetail.textContent = cur === 'auto'
       ? '自动：中/英/日韩粤 SenseVoice，其他欧洲语言 ' + paraText
       : cur === 'parakeet'

@@ -1353,6 +1353,26 @@ public class MainActivity extends Activity {
         parakeetQnnImporting = true;
         try {
             File dir = modelStore.parakeetQnnDir();
+            long incoming = 0;
+            int matched = 0;
+            for (Uri uri : uris) {
+                String display = queryDisplayName(uri);
+                if (parakeetQnnTargetName(display) == null) continue;
+                matched++;
+                long sz = querySize(uri);
+                if (sz > 0) incoming += sz;
+            }
+            if (matched == 0) {
+                emitParakeetError("请选择 QNN 模型文件：libencoder.so、libdecoder.so、libjoiner.so、tokens.txt（可多选）");
+                return;
+            }
+            long reserve = modelStore.parakeetQnnContextReady() ? 16_000_000L : 650_000_000L;
+            long required = incoming + reserve;
+            long usable = dir.getUsableSpace();
+            if (usable > 0 && usable < required) {
+                emitParakeetError("内部存储空间不足：QNN 模型与首次缓存约需 " + (required / 1_000_000L) + " MB，当前可用 " + (usable / 1_000_000L) + " MB，请先清理空间");
+                return;
+            }
             boolean any = false;
             for (Uri uri : uris) {
                 String display = queryDisplayName(uri);
@@ -2016,6 +2036,18 @@ public class MainActivity extends Activity {
                         .append(" senseLoaded=").append(asrController.isSenseLoaded())
                         .append(" parakeetReady=").append(modelStore.parakeetReady())
                         .append(" parakeetLoaded=").append(asrController.isParakeetLoaded()).append(nl);
+                sb.append("parakeetQnnSupported=").append(modelStore.parakeetQnnSupported())
+                        .append(" qnnReady=").append(modelStore.parakeetQnnReady())
+                        .append(" qnnContextReady=").append(modelStore.parakeetQnnContextReady())
+                        .append(" qnnSize=").append(modelStore.parakeetQnnSize())
+                        .append(" parakeetBackend=").append(asrController.getParakeetBackend()).append(nl);
+            }
+            try {
+                JSONObject oc = ocrJson();
+                sb.append("ocrReady=").append(oc.optBoolean("ready"))
+                        .append(" ocrLoaded=").append(oc.optBoolean("loaded"))
+                        .append(" ocrSize=").append(oc.optLong("size")).append(nl);
+            } catch (Exception ignored) {
             }
             sb.append("--- llama-server.log ---").append(nl).append(tailLogText(serverLog, 1800)).append(nl);
             sb.append("--- voxnexus.log ---").append(nl).append(tailLogText(new File(getFilesDir(), "voxnexus.log"), 1200)).append(nl);

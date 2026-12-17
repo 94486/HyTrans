@@ -204,7 +204,7 @@ public class AsrController {
         if (!parakeetQnnFailed && modelStore.parakeetQnnSupported() && modelStore.parakeetQnnReady()) {
             boolean firstRun = !modelStore.parakeetQnnContextReady();
             listener.onNotice(firstRun
-                    ? "首次加载 Parakeet QNN：正在生成 NPU 缓存，约需 30 秒…"
+                    ? "首次加载 Parakeet QNN：正在生成 NPU 缓存，约需 30 秒；请勿同时运行 HyTrans Hexagon 翻译…"
                     : "正在加载 Parakeet QNN…");
             String err = ParakeetQnnEngine.INSTANCE.init(
                     modelStore.parakeetQnnDir().getAbsolutePath(), modelStore.nativeLibDir(), false);
