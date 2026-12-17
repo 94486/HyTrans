@@ -11,7 +11,8 @@
 | **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.4.5 (versionCode 20) | 轻量 APK（含 QNN 运行库，无模型）；导入 `VoxTrans-FullPack-1.0.0.zip`（VoxNexus + SenseVoice + OCR + Parakeet CPU + Parakeet QNN 条件文件） | `dist/VoxTrans-1.4.5-debug.apk`（约 135 MiB） | `6c328045f7f20ae7e40e120589b1f46fe673fcfb8a0d7ec3ea5f0761c5d082b4` |
 
 - 两个 APK 均已通过 `zipalign -c -P 16 4` 校验，并使用同一 `keystore/debug.keystore` 调试签名，可同时安装在同一台设备。
-- 骁龙验证机已安装最终版本：`com.hytrans.app` 1.9.9、`com.hytrans.vox` 1.4.5；两个 App 均已通过「导入模型包」分别导入对应 FullPack（HyTrans 2.11 GB / VoxTrans 1.74 GB）：逐文件 SHA-256 校验通过，导入后模型/ASR/OCR/引擎就绪并完成翻译冒烟（VoxTrans 0.52–0.86s；HyTrans 0.29s / 37.9 tok/s）；完整模型包已放在设备 `/sdcard/Download/HyTrans-Packs/`。`dist/` 两个最终 APK 已推送到 `/sdcard/Download/`。天玑设备本次未连接，待连接后同步安装 `HyTrans 1.9.9` / `VoxTrans 1.4.5`。
+- 骁龙验证机已安装最终版本：`com.hytrans.app` 1.9.9、`com.hytrans.vox` 1.4.5；两个 App 均已通过「导入模型包」分别导入对应 FullPack（HyTrans 2.11 GB / VoxTrans 1.74 GB）：逐文件 SHA-256 校验通过，导入后模型/ASR/OCR/引擎就绪并完成翻译冒烟（VoxTrans 0.52–0.86s；HyTrans 0.29s / 37.9 tok/s）；完整模型包已放在设备 `/sdcard/Download/HyTrans-Packs/`。`dist/` 两个最终 APK 已推送到 `/sdcard/Download/`。
+- 天玑验证机（REDMI K80 Ultra / MT6991 / Android 17）已同步安装最终版本与两个 FullPack 并完成验收：VoxTrans 导入 VoxTrans-FullPack 成功且 QNN 4 文件按设备约束自动跳过（`skipped=4`，内部 `files/parakeet_qnn/` 为空），`qnnSupported=false`、QNN 行隐藏、推理走 CPU，翻译冒烟通过（0.75s / 46 字）；HyTrans 导入 HyTrans-FullPack 成功，`engineBinary=true`、Hexagon 不可用回退 KleidiAI CPU，翻译冒烟通过（0.53s / 27.4 tok/s）；两版本 `ui|translate` 通过。
 - 验证设备：
   - **骁龙**：Lenovo TB710FU（SM8650Q / 骁龙 8 Gen 3 / Adreno 750 / Hexagon v75 / Android 16）
   - **天玑**：REDMI K80 Ultra（MT6991 / 天玑 9400+ / Android 17）
@@ -169,7 +170,7 @@
 - **真机验收（骁龙 8 Gen 3，Android 16）**：
   - VoxTrans 通过系统文档选择器选择 `/sdcard/Download/HyTrans-Packs/VoxTrans-FullPack-1.0.0.zip` 导入成功：`modelPackImported`，`skipped=0`（QNN 4 文件装入内部 `files/parakeet_qnn/`），模型/ASR/OCR 就绪；VoxNexus/Parakeet CPU 文件 SHA-256 与 `resources/packs` 一致；翻译冒烟通过（0.52–0.86s）。
   - HyTrans 同法导入 `HyTrans-FullPack-1.0.0.zip` 成功：Hy-MT3/Parakeet CPU SHA-256 一致，模型列表/ASR/OCR 就绪；Hexagon 翻译冒烟通过（0.29s / 37.9 tok/s）。
-  - `hymt/vox ui|translate` 冒烟通过；`ci.sh`、`verify-release.sh`（检查 APK 不含 `assets/bundled/`、index 仅两个 FullPack）通过；天玑未连接（QNN 跳过逻辑为代码/设备约束路径，待天玑复测）。
+  - `hymt/vox ui|translate` 冒烟通过；`ci.sh`、`verify-release.sh`（检查 APK 不含 `assets/bundled/`、index 仅两个 FullPack）通过；天玑真机已复测：VoxTrans-FullPack 导入 `skipped=4`（QNN 文件全部跳过）、QNN 行隐藏、CPU 翻译 0.75s；HyTrans-FullPack 导入成功、CPU 翻译 0.53s / 27.4 tok/s，两版本 `ui|translate` 通过。
 - 模型包与构建：`scripts/build-model-packs.py` 可重复生成两个 FullPack、`index.json`、`manifests/*.json`、`SHA256SUMS`；`resources/packs/README.md` 记录格式、目录映射与后续在线下载复用方式。
 
 ## 5. 部署与模型目录注意事项
