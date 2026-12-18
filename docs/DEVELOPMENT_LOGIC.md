@@ -192,6 +192,7 @@ MainActivity（Java，按 variant_mode 区分 hymt / voxnexus）
 | 定版方案、真机验收与产物哈希 | `docs/FINAL_REPORT.md` |
 | 代码结构、Bridge API、事件协议、内置模型/HTP 广播实现 | `docs/ARCHITECTURE.md` |
 | 为什么选这些模型/引擎、否决方案、重评估条件 | `docs/ENGINE_SELECTION.md` |
+| 模型、量化、文件大小与内存占用清单 | `docs/MODEL_INVENTORY.md` |
 | 完整测试方案（用例/故障注入/发布验收） | `docs/TEST_PLAN.md` |
 | 正常/降级/故障/冲突实测矩阵与防错措施 | `docs/RUNTIME_TEST_MATRIX.md` |
 | 原生库清单、来源、16 KB 对齐 | `docs/NATIVE_LIBS.md` |
