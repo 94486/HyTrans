@@ -58,7 +58,51 @@
 
 ---
 
-## 4. 复现与维护
+## 4. 不同运行场景的内存占用与最低要求
+
+> 说明：模型按需加载并保留；以下为**保守估算**。`App+引擎总占用` 含 WebView/Java/系统开销约 0.3–0.5 GiB；“最低可用内存”指启动该场景前 Android 的 `MemAvailable` 建议下限（不是整机 RAM）。NPU/ION 共享内存可能与 PSS 统计不完全重合，8 GB 设备实测锚点见第 3 节。
+
+| 场景 | 已加载引擎/模型 | 估算运行时增量 RAM | App+引擎总占用（估算） | 最低可用内存要求 | 建议整机 RAM |
+|---|---|---:|---:|---:|---|
+| VoxTrans 纯文本翻译 | VoxNexus CPU | 0.5–0.8 GiB | 0.8–1.3 GiB | **≥1.2–1.5 GiB** | 4 GB 可尝试；建议 ≥6 GB |
+| VoxTrans 文本 + 常用语音/OCR | VoxNexus + SenseVoice + OCR | 0.9–1.5 GiB | 1.2–2.0 GiB | **≥1.8–2.2 GiB** | ≥6 GB |
+| VoxTrans + 欧洲语音（CPU） | VoxNexus + SenseVoice + OCR + Parakeet CPU | 1.6–2.5 GiB | 1.9–3.0 GiB | **≥2.5–3.0 GiB** | 推荐 ≥8 GB（6 GB 偏紧） |
+| VoxTrans + 欧洲语音（QNN，骁龙 HTP v75） | VoxNexus + SenseVoice + OCR + Parakeet QNN | 1.6–2.7 GiB（QNN RSS 待实测） | 1.9–3.2 GiB | **≥2.5–3.2 GiB** | 推荐 ≥8 GB（另需磁盘 1.2 GB 模型/context） |
+| HyTrans 纯文本翻译（Hexagon / CPU） | Hy-MT3 | 1.6–2.0 GiB（Hexagon 实测系统可用下降约 1.5–2.0 GiB） | 1.9–2.5 GiB | **≥2.2–2.5 GiB** | 推荐 ≥8 GB |
+| HyTrans 文本 + SenseVoice + OCR | Hy-MT3 + SenseVoice + OCR | 2.0–2.7 GiB | 2.3–3.2 GiB | **≥2.8–3.2 GiB** | ≥8 GB |
+| HyTrans + Parakeet CPU | 上述 + Parakeet CPU | 2.3–3.0 GiB | 2.6–3.5 GiB | **≥3.0–3.5 GiB** | ≥8 GB |
+| HyTrans 全模型常驻（最大） | Hy-MT3 + SenseVoice + OCR + Parakeet CPU | 2.7–3.7 GiB | 3.0–4.2 GiB | **≥3.5–4.0 GiB** | 8 GB 偏紧；12 GB+ 舒适 |
+| 双 App 同开（均只做翻译，不含 QNN） | Hy-MT3 + VoxNexus | 2.1–2.8 GiB | 2.7–3.8 GiB | **≥3.0–3.5 GiB** | 8 GB 可用；避免同时再加载多个 ASR |
+
+### 4.1 最低内存结论（按体验档位）
+
+| 档位 | 适用场景 | 最低可用内存（启动前） | 设备建议 |
+|---|---|---|---|
+| **最低可运行** | VoxTrans 纯文本翻译 | **1.2–1.5 GiB** | 4 GB 设备可尝试；建议 6 GB 起 |
+| **轻量完整** | VoxTrans 翻译 + SenseVoice + OCR（Parakeet 按需） | **1.8–2.2 GiB**（不含 Parakeet）；**2.5–3.0 GiB**（含 Parakeet） | 6 GB 可用；8 GB 推荐 |
+| **HyTrans 标准** | HyTrans 翻译 + SenseVoice + OCR（Parakeet 按需加载） | **2.8–3.2 GiB**；若常驻 Parakeet CPU 需 **3.0–3.5 GiB** | 8 GB 推荐 |
+| **重负载/全常驻** | HyTrans 全部模型常驻或双 App 并发加载 ASR | **3.5–4.0 GiB+** | 8 GB 偏紧，12 GB+ 舒适 |
+
+> 注意：
+> - 8 GB Android 设备的系统常占用约 3–4 GB，实际 `MemAvailable` 约 3.2–4.0 GB（空闲）；HyTrans 全模型常驻可能逼近上限，建议按需只启用一种外语 ASR、避免同时跑 OCR 大图/文档大任务。
+> - HyTrans 的 Hexagon 翻译与 VoxTrans 的 Parakeet QNN 不要同时使用（HTP 冲突/8 GB 风险），跨 App 时会自动互斥停止/释放。
+> - QNN 的 RSS 峰值是唯一仍待实测项（模型/context 磁盘约 1.2 GB，内存估 0.7–1.2 GiB）；完成实测后更新本表。
+
+---
+
+## 5. 存储空间最低要求（首次安装/导入）
+
+| App / 设备情况 | APK | FullPack zip | 导入后模型落盘 | 首次导入峰值占用（保守） | 导入后保留（删除 zip） |
+|---|---:|---:|---:|---:|---:|
+| HyTrans（骁龙/天玑） | 90.0 MiB | 2007.7 MiB | 2007.7 MiB | **约 4.1–4.5 GiB**（APK + zip + 解压模型） | **约 2.1 GiB**（另加历史/日志） |
+| VoxTrans（骁龙 HTP v75，含 QNN） | 134.8 MiB | 1663.2 MiB | 1663.2 MiB + QNN context 约 588 MiB（617 MB） | **约 4.5–5.0 GiB**（另需 QNN context 余量） | **约 2.4 GiB** |
+| VoxTrans（天玑/非 HTP v75，跳过 QNN） | 134.8 MiB | 1663.2 MiB | 1067.8 MiB（不含 QNN） | **约 2.9–3.3 GiB** | **约 1.2 GiB** |
+
+> 导入时 App 会在目标目录写 `.packpart` 临时文件，校验完成后原子替换；`FullPack zip` 导入成功后可在文件管理器删除，不影响已安装模型。QNN 模型与 context 存在内部存储（`files/parakeet_qnn/`），不能只放外部存储。
+
+---
+
+## 6. 复现与维护
 
 - 精确文件大小与 SHA-256：
   - `resources/SHA256SUMS`（原始模型文件）
