@@ -132,6 +132,7 @@ let lastStatusJson = '';
 let engineCaps = null;
 let engineFallbackTried = false;
 let activeTab = 'translate';
+let docSubTab = 'doc';
 let pendingPickTarget = 'translate';
 let translating = false;
 let translateAbort = null;
@@ -329,17 +330,46 @@ function ocrTargetLangInfo() {
 }
 
 /* ================= 页面切换 ================= */
-function switchTab(name) {
-  const prev = activeTab;
-  if (activeTab === 'intercom' && name !== 'intercom') icLeave();
-  if (prev === 'ocr' && name !== 'ocr') {
-    stopOcrTranslate();
-    if (window.Android && typeof Android.releaseOcrEngine === 'function') {
-      try { Android.releaseOcrEngine(); } catch (e) { /* ignore */ }
-    }
-    ocrStatus.loaded = false;
+function isOcrViewActive() {
+  return activeTab === 'doc' && docSubTab === 'ocr';
+}
+function leaveOcrView() {
+  stopOcrTranslate();
+  if (window.Android && typeof Android.releaseOcrEngine === 'function') {
+    try { Android.releaseOcrEngine(); } catch (e) { /* ignore */ }
+  }
+  ocrStatus.loaded = false;
+  renderOcrUI();
+}
+function setDocSubTab(sub, opts = {}) {
+  if (sub !== 'doc' && sub !== 'ocr') sub = 'doc';
+  if (docSubTab === 'ocr' && sub !== 'ocr') leaveOcrView();
+  docSubTab = sub;
+  $$('#docSubTabs .sub-tab').forEach(b => {
+    const on = b.dataset.subtab === sub;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  const dp = $('#docPane'), op = $('#ocrPane');
+  if (dp) dp.hidden = sub !== 'doc';
+  if (op) op.hidden = sub !== 'ocr';
+  if (sub === 'ocr' && activeTab === 'doc' && !opts.silent) {
+    refreshAsrStatus();
+    refreshParakeetStatus();
+    refreshOcrStatus();
+    syncOcrLangUI();
     renderOcrUI();
   }
+}
+function switchTab(name) {
+  if (name === 'ocr') {
+    if (activeTab !== 'doc') switchTab('doc');
+    setDocSubTab('ocr');
+    return;
+  }
+  const prev = activeTab;
+  if (activeTab === 'intercom' && name !== 'intercom') icLeave();
+  if (prev === 'doc' && docSubTab === 'ocr' && name !== 'doc') leaveOcrView();
   activeTab = name;
   $$('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + name));
   $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
@@ -348,13 +378,7 @@ function switchTab(name) {
   if (name === 'history') renderHistory();
   if (name === 'glossary') renderGlossary();
   if (name === 'settings') { renderModels(); setEngineUI(); renderEngineCapabilities(); refreshRuntimeInfo(); renderEnginePerf(); renderAsrPerf(); refreshOcrStatus(); renderOcrUI(); }
-  if (name === 'ocr') {
-    refreshAsrStatus();
-    refreshParakeetStatus();
-    refreshOcrStatus();
-    syncOcrLangUI();
-    renderOcrUI();
-  }
+  if (name === 'doc') setDocSubTab(docSubTab);
 }
 
 /* ================= 引擎状态 ================= */
@@ -384,7 +408,7 @@ function setEngineUI() {
     } else if (st === 'error') {
       detail.textContent = '启动失败：' + (engineStatus.error || '未知错误');
     } else {
-      detail.textContent = currentModel ? '模型尚未加载。点击“加载模型”启动本地推理引擎。' : '尚未选择模型，请先导入模型包或 GGUF 模型文件。';
+      detail.textContent = currentModel ? '模型尚未加载。点击“加载模型”启动本地推理引擎。' : '尚未选择模型，请先导入离线模型包或 GGUF 模型文件。';
     }
   }
   const btnStart = $('#btnEngineStart');
@@ -736,8 +760,8 @@ function renderModels() {
     if (empty) {
       empty.hidden = false;
       empty.textContent = isVoxVariant()
-        ? '尚未导入模型（请点击「导入模型包」选择 VoxTrans-FullPack）'
-        : '尚未导入模型（请点击「导入模型包」选择 HyTrans-FullPack）';
+        ? '尚未导入模型（请点击上方「导入离线模型包」选择 VoxTrans-FullPack）'
+        : '尚未导入模型（请点击上方「导入离线模型包」选择 HyTrans-FullPack）';
     }
     return;
   }
@@ -1858,7 +1882,7 @@ window.onNativeEvent = function (e) {
       {
         let msg = e.error || 'OCR 处理失败';
         if (msg.includes('模型下载失败')) msg += '（可改用「导入模型文件」）';
-        if (ocrPicking || ($('#tab-ocr') && $('#tab-ocr').classList.contains('active'))) handleOcrError(msg);
+        if (ocrPicking || isOcrViewActive()) handleOcrError(msg);
         else toast(msg, 3800);
       }
       break;
@@ -2317,6 +2341,7 @@ function handleFileText(e) {
     pendingPickTarget = 'translate';
     setDocFile(e.name || '文档', text);
     switchTab('doc');
+    setDocSubTab('doc');
     if (text) toast('已读取：' + (e.name || '文档') + '，共 ' + text.length + ' 字');
     return;
   }
@@ -2327,7 +2352,7 @@ function handleFileText(e) {
   updateCharCount();
   switchTab('translate');
   if (window.Android && Android.setKeepAwake) { /* noop */ }
-  if (text.length > 5000) toast('文本较长（' + text.length + ' 字），建议改用「文档」页分段翻译', 3000);
+  if (text.length > 5000) toast('文本较长（' + text.length + ' 字），建议改用「文档/OCR」页分段翻译', 3000);
   else toast('已导入：' + (e.name || '文本'));
 }
 
@@ -2337,6 +2362,12 @@ function bindEvents() {
   $('#bottomNav').addEventListener('click', ev => {
     const btn = ev.target.closest('.nav-item');
     if (btn && btn.dataset.tab) switchTab(btn.dataset.tab);
+  });
+  const docSubTabs = $('#docSubTabs');
+  if (docSubTabs) docSubTabs.addEventListener('click', ev => {
+    const btn = ev.target.closest('.sub-tab');
+    if (!btn) return;
+    setDocSubTab(btn.dataset.subtab);
   });
   // 引擎 pill 点击跳到设置
   $('#enginePill').addEventListener('click', () => switchTab('settings'));
@@ -2628,7 +2659,7 @@ function bindEvents() {
   });
 
   $('#btnEngineStart').addEventListener('click', () => {
-    if (!currentModel) { toast('请先导入模型包或 GGUF 模型文件'); return; }
+    if (!currentModel) { toast('请先导入离线模型包或 GGUF 模型文件'); return; }
     startEngine(currentModel);
   });
   $('#btnEngineStop').addEventListener('click', () => {

@@ -1,7 +1,7 @@
 # 开发逻辑与核心数据总览（阶段总结）
 
-> 适用版本：HyTrans **1.9.14**（versionCode 35） / VoxTrans **1.4.10**（versionCode 25）
-> 更新日期：2026-12-17
+> 适用版本：HyTrans **1.9.15**（versionCode 36） / VoxTrans **1.4.11**（versionCode 26）
+> 更新日期：2026-12-18
 > 作者：**略懂的大龙猫**
 
 本文把整个阶段的开发主线、架构、模型/引擎/硬件取舍、核心实测数据和防错逻辑串起来，作为后续维护、对比测试和迭代的总入口。更细的内容见文末“文档地图”。
@@ -15,14 +15,14 @@
    - **HyTrans（`com.hytrans.app`）**：质量优先，Hy-MT3-1.8B，78 语种、术语表/风格、文档翻译、对讲、OCR、语音输入，骁龙用 Hexagon NPU、天玑用 KleidiAI CPU。
    - **VoxTrans（`com.hytrans.vox`）**：轻量快速，VoxNexus-MT-0.6B，33 语种，CPU 翻译；骁龙 HTP v75 可选 Parakeet QNN NPU 语音识别，CPU 自动兜底。
 2. **完全离线**：推理全在本机；唯一联网行为是用户主动点击的模型下载。
-3. **模型包一次导入**：APK 轻量不含模型（HyTrans 约 90 MiB / VoxTrans 约 135 MiB）；每个 App 只需在设置页「导入模型包」导入一个对应 FullPack（HyTrans-FullPack / VoxTrans-FullPack），一次安装全部模型；后续可平滑切换在线下载同一安装器。
+3. **模型包一次导入**：APK 轻量不含模型（HyTrans 约 90 MiB / VoxTrans 约 135 MiB）；每个 App 只需在设置页顶部「导入离线模型包」导入一个对应 FullPack（HyTrans-FullPack / VoxTrans-FullPack），一次安装全部模型；后续可平滑切换在线下载同一安装器。
 4. **可靠防错**：模型校验、QNN 失败回退、无 CPU 兜底警告、跨 App HTP 互斥、导入空间预检、诊断日志、崩溃日志、16 KB 对齐发布校验。
 
 阶段产物：
-- `dist/HyTrans-1.9.14-debug.apk`（94,416,954 B ≈ 90 MiB）
-  SHA-256 `895f93a4d55f9b6f2fa76b3a717c38c3eb7e274f6c88a4bc65874f85024cb03f`
-- `dist/VoxTrans-1.4.10-debug.apk`（141,307,435 B ≈ 135 MiB）
-  SHA-256 `5d2a84237a1197bd32a1cb106f2761b5d041b443590cc917a0313ab357811513`
+- `dist/HyTrans-1.9.15-debug.apk`（94,416,954 B ≈ 90 MiB）
+  SHA-256 `27159a77b15d764b766cd31af3d39706b4e819b6d96eb67eebd4674a01ea9062`
+- `dist/VoxTrans-1.4.11-debug.apk`（141,307,435 B ≈ 135 MiB）
+  SHA-256 `9582d17c35fc2db5a29230da6c09e1fb78c1c59cb2df730180d48bd6156405e1`
 
 ---
 
@@ -94,7 +94,7 @@ MainActivity（Java，按 variant_mode 区分 hymt / voxnexus）
 - **设备适配**：骁龙 HTP v75 设备安装 QNN 文件到内部 `files/parakeet_qnn/`（首次 QNN 加载生成约 617 MB 缓存，12–28 秒，仅首次；Parakeet CPU 兜底）；天玑/其他骁龙导入时自动跳过 QNN 文件，不占内部存储，CPU 翻译/SenseVoice/OCR/Parakeet CPU 正常。
 - **落盘路径**：`models/asr/ocr/parakeet` → `Android/data/<pkg>/files/...`；`parakeet_qnn_internal` → 内部 `files/parakeet_qnn/`（Android linker 要求内部存储）。
 - **导入器**（`MainActivity.importModelPackFromUri`）：流式 ZipInputStream；校验 manifest/变体/路径安全（防 Zip Slip）/设备约束/空间（安装字节 + extraRequiredBytes + 32 MB 余量）；逐文件边写 `.packpart` 边算 SHA-256 并严格校验大小；全部通过后原子替换，失败清理临时文件不破坏旧模型；导入成功后清理旧 QNN context、重置 ASR/OCR/引擎并刷新 UI。
-- **备用**：单文件 GGUF「＋ 导入 GGUF」、ASR/OCR/QNN 单独导入/下载按钮仍保留；Huihui 等额外模型不再单独出包，可手动导入。
+- **备用**：单文件「导入 GGUF（备用）」、ASR/OCR/QNN 单独导入/下载按钮仍保留；Huihui 等额外模型不再单独出包，可手动导入。
 - **构建与校验**：`python scripts/build-model-packs.py` 生成两个 zip + `manifest` + `index.json` + `SHA256SUMS` + `README.md`；zip 用 `ZIP_STORED`（模型本身高熵，仅作容器/完整性单元）；`verify-release.sh` 检查 APK 不含 `assets/bundled/` 且 index 仅含两个 FullPack。
 - **许可证**：组件许可清单、QNN NOTICE/LICENSE、VoxNexus/PP-OCRv6/SenseVoice 上游许可说明见 `THIRD_PARTY_NOTICES.md` 与 `resources/licenses/`；对外分发模型包/APK 前请随附对应许可文本。
 

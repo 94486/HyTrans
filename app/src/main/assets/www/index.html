@@ -171,106 +171,112 @@
       </div>
     </div>
 
-    <!-- ================= 文档 ================= -->
+    <!-- ================= 文档 / OCR ================= -->
     <section id="tab-doc" class="tab">
-      <div class="card">
-        <div class="card-head">
-          <span class="card-title">文档翻译</span>
-          <span class="muted small">txt / md / docx</span>
-        </div>
-        <div class="doc-pick-row">
-          <button id="btnDocPick" class="primary-btn slim" type="button">选择文档</button>
-          <span id="docFileName" class="file-name">尚未选择</span>
-        </div>
-        <div id="docInfo" class="doc-info" hidden>
-          <div class="doc-meta">
-            <span id="docCharCount"></span>
-            <span id="docChunkCount"></span>
+      <div class="sub-tabs" id="docSubTabs" role="tablist" aria-label="文档与 OCR">
+        <button class="sub-tab active" data-subtab="doc" type="button" role="tab" aria-selected="true">文档翻译</button>
+        <button class="sub-tab" data-subtab="ocr" type="button" role="tab" aria-selected="false">图片 OCR</button>
+      </div>
+
+      <div id="docPane" class="sub-pane">
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">文档翻译</span>
+            <span class="muted small">txt / md / docx</span>
           </div>
-          <div id="docProgressWrap" class="progress-wrap" hidden>
-            <div class="progress-bar"><div id="docProgress" class="progress-fill"></div></div>
-            <span id="docProgressText"></span>
+          <div class="doc-pick-row">
+            <button id="btnDocPick" class="primary-btn slim" type="button">选择文档</button>
+            <span id="docFileName" class="file-name">尚未选择</span>
           </div>
+          <div id="docInfo" class="doc-info" hidden>
+            <div class="doc-meta">
+              <span id="docCharCount"></span>
+              <span id="docChunkCount"></span>
+            </div>
+            <div id="docProgressWrap" class="progress-wrap" hidden>
+              <div class="progress-bar"><div id="docProgress" class="progress-fill"></div></div>
+              <span id="docProgressText"></span>
+            </div>
+            <div class="action-row tight">
+              <button id="btnDocTranslate" class="primary-btn slim" type="button">开始翻译文档</button>
+              <button id="btnDocStop" class="danger-btn slim" type="button" hidden>停止</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" id="docResultCard" hidden>
+          <div class="card-head">
+            <span class="card-title">译文</span>
+            <button id="btnDocClear" class="text-btn" type="button">清空</button>
+          </div>
+          <div id="docOutput" class="output-text doc-output"></div>
+          <div class="output-jump-row"><button id="btnDocBottom" class="text-btn" type="button" hidden>回到底部 ↓</button></div>
+          <div class="output-actions">
+            <button class="icon-btn" id="btnDocCopy" type="button">复制</button>
+            <button class="icon-btn" id="btnDocExport" type="button">导出 txt</button>
+            <button class="icon-btn" id="btnDocShare" type="button">分享</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="ocrPane" class="sub-pane" hidden>
+        <div class="lang-card card">
+          <div class="lang-col">
+            <label for="ocrSourceLang">源语言</label>
+            <select id="ocrSourceLang"></select>
+          </div>
+          <div class="lang-col">
+            <label for="ocrTargetLang">目标语言</label>
+            <select id="ocrTargetLang"></select>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">图片 OCR 翻译</span>
+            <span id="ocrMeta" class="muted small"></span>
+          </div>
+          <div class="doc-pick-row">
+            <button id="btnOcrPick" class="primary-btn slim" type="button">选择图片</button>
+            <button id="btnOcrCamera" class="secondary-btn slim" type="button">拍照</button>
+            <span id="ocrFileName" class="file-name">尚未选择</span>
+          </div>
+          <div class="hint-line">支持从相册选择或直接拍照，识别后自动翻译</div>
+          <div id="ocrProgressWrap" class="progress-wrap" hidden>
+            <div class="progress-bar"><div id="ocrProgressBar" class="progress-fill"></div></div>
+            <span id="ocrProgressText"></span>
+          </div>
+          <div id="ocrPreviewWrap" class="ocr-preview-wrap" hidden>
+            <img id="ocrPreview" class="ocr-preview" alt="OCR 原图预览" />
+          </div>
+        </div>
+
+        <div class="card" id="ocrSourceCard" hidden>
+          <div class="card-head">
+            <span class="card-title">识别文本</span>
+            <span id="ocrSourceMeta" class="muted small"></span>
+          </div>
+          <textarea id="ocrSourceText" rows="5" placeholder="识别出的文字，可编辑后重新翻译…"></textarea>
           <div class="action-row tight">
-            <button id="btnDocTranslate" class="primary-btn slim" type="button">开始翻译文档</button>
-            <button id="btnDocStop" class="danger-btn slim" type="button" hidden>停止</button>
+            <button id="btnOcrTranslate" class="primary-btn slim" type="button">开始翻译</button>
+            <button id="btnOcrStop" class="danger-btn slim" type="button" hidden>停止</button>
           </div>
         </div>
-      </div>
 
-      <div class="card" id="docResultCard" hidden>
-        <div class="card-head">
-          <span class="card-title">译文</span>
-          <button id="btnDocClear" class="text-btn" type="button">清空</button>
-        </div>
-        <div id="docOutput" class="output-text doc-output"></div>
-        <div class="output-jump-row"><button id="btnDocBottom" class="text-btn" type="button" hidden>回到底部 ↓</button></div>
-        <div class="output-actions">
-          <button class="icon-btn" id="btnDocCopy" type="button">复制</button>
-          <button class="icon-btn" id="btnDocExport" type="button">导出 txt</button>
-          <button class="icon-btn" id="btnDocShare" type="button">分享</button>
-        </div>
-      </div>
-    </section>
-
-    <!-- ================= OCR ================= -->
-    <section id="tab-ocr" class="tab">
-      <div class="lang-card card">
-        <div class="lang-col">
-          <label for="ocrSourceLang">源语言</label>
-          <select id="ocrSourceLang"></select>
-        </div>
-        <div class="lang-col">
-          <label for="ocrTargetLang">目标语言</label>
-          <select id="ocrTargetLang"></select>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <span class="card-title">图片 OCR 翻译</span>
-          <span id="ocrMeta" class="muted small"></span>
-        </div>
-        <div class="doc-pick-row">
-          <button id="btnOcrPick" class="primary-btn slim" type="button">选择图片</button>
-          <button id="btnOcrCamera" class="secondary-btn slim" type="button">拍照</button>
-          <span id="ocrFileName" class="file-name">尚未选择</span>
-        </div>
-        <div class="hint-line">支持从相册选择或直接拍照，识别后自动翻译</div>
-        <div id="ocrProgressWrap" class="progress-wrap" hidden>
-          <div class="progress-bar"><div id="ocrProgressBar" class="progress-fill"></div></div>
-          <span id="ocrProgressText"></span>
-        </div>
-        <div id="ocrPreviewWrap" class="ocr-preview-wrap" hidden>
-          <img id="ocrPreview" class="ocr-preview" alt="OCR 原图预览" />
-        </div>
-      </div>
-
-      <div class="card" id="ocrSourceCard" hidden>
-        <div class="card-head">
-          <span class="card-title">识别文本</span>
-          <span id="ocrSourceMeta" class="muted small"></span>
-        </div>
-        <textarea id="ocrSourceText" rows="5" placeholder="识别出的文字，可编辑后重新翻译…"></textarea>
-        <div class="action-row tight">
-          <button id="btnOcrTranslate" class="primary-btn slim" type="button">开始翻译</button>
-          <button id="btnOcrStop" class="danger-btn slim" type="button" hidden>停止</button>
-        </div>
-      </div>
-
-      <div class="card output-card" id="ocrResultCard" hidden>
-        <div class="card-head">
-          <span class="card-title">译文</span>
-          <span id="ocrOutputMeta" class="muted small"></span>
-        </div>
-        <div id="ocrOutputText" class="output-text"></div>
-        <div class="output-jump-row"><button id="btnOcrBottom" class="text-btn" type="button" hidden>回到底部 ↓</button></div>
-        <div class="output-actions">
-          <button class="icon-btn" data-ocr-out="copy" type="button">复制</button>
-          <button class="icon-btn" data-ocr-out="speak" type="button">朗读</button>
-          <button class="icon-btn" id="btnOcrSaveTxt" type="button">保存TXT</button>
-          <button class="icon-btn" id="btnOcrSaveMd" type="button">保存MD</button>
-          <button class="icon-btn" id="btnOcrSaveDocx" type="button">保存DOCX</button>
+        <div class="card output-card" id="ocrResultCard" hidden>
+          <div class="card-head">
+            <span class="card-title">译文</span>
+            <span id="ocrOutputMeta" class="muted small"></span>
+          </div>
+          <div id="ocrOutputText" class="output-text"></div>
+          <div class="output-jump-row"><button id="btnOcrBottom" class="text-btn" type="button" hidden>回到底部 ↓</button></div>
+          <div class="output-actions">
+            <button class="icon-btn" data-ocr-out="copy" type="button">复制</button>
+            <button class="icon-btn" data-ocr-out="speak" type="button">朗读</button>
+            <button class="icon-btn" id="btnOcrSaveTxt" type="button">保存TXT</button>
+            <button class="icon-btn" id="btnOcrSaveMd" type="button">保存MD</button>
+            <button class="icon-btn" id="btnOcrSaveDocx" type="button">保存DOCX</button>
+          </div>
         </div>
       </div>
     </section>
@@ -311,15 +317,24 @@
 
     <!-- ================= 设置 ================= -->
     <section id="tab-settings" class="tab">
+      <div class="card pack-import-card">
+        <div class="card-head">
+          <span class="card-title">离线模型包</span>
+          <span class="badge" data-state="ready">推荐</span>
+        </div>
+        <div id="modelPackHint" class="engine-detail">一次导入对应 App 的完整模型包，自动安装翻译、语音识别与 OCR 模型。</div>
+        <button id="btnImportModelPack" class="primary-btn pack-import-btn" type="button">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/></svg>
+          <span>导入离线模型包</span>
+        </button>
+        <div class="hint-line pack-import-note">请选择当前 App 对应的 FullPack；导入成功后 zip 可删除。</div>
+      </div>
+
       <div class="card">
         <div class="card-head">
           <span class="card-title">模型</span>
-          <div class="model-head-actions">
-            <button id="btnImportModelPack" class="text-btn" type="button">导入模型包</button>
-            <button id="btnImportModel" class="text-btn" type="button">＋ 导入 GGUF</button>
-          </div>
+          <button id="btnImportModel" class="icon-btn" type="button">导入 GGUF（备用）</button>
         </div>
-        <div id="modelPackHint" class="engine-detail">首次使用请导入对应 App 的完整模型包（一次安装全部模型；单文件导入仅作备用）</div>
         <div id="modelList" class="model-list"></div>
         <div id="modelEmpty" class="empty-inline">尚未导入模型</div>
         <div id="importProgress" class="progress-wrap" hidden>
@@ -464,11 +479,7 @@
     </button>
     <button class="nav-item" data-tab="doc" type="button">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5M9 13h7M9 17h5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <span>文档</span>
-    </button>
-    <button class="nav-item" data-tab="ocr" type="button">
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 16l-5-5-9 8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <span>OCR</span>
+      <span>文档/OCR</span>
     </button>
     <button class="nav-item" data-tab="glossary" type="button">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3V4zM5 17a3 3 0 0 1 3-3h11M9 8h6" stroke-linecap="round" stroke-linejoin="round"/></svg>

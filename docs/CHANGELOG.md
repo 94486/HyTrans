@@ -1,3 +1,10 @@
+## HyTrans v1.9.15 (versionCode 36) / VoxTrans v1.4.11 (versionCode 26)
+- **标签页合并与模型包入口优化**：
+  - 底部导航「文档」「OCR」合并为「文档/OCR」（底部导航 7→6 项），页内以「文档翻译 / 图片 OCR」分段切换；保留 `switchTab('ocr')` 兼容映射，文档选择后自动切回文档翻译，切换离开 OCR 分段或退出页面释放 OCR 引擎并保留已加载 ASR 模型。
+  - 设置页顶部新增独立「离线模型包」主卡片与全宽主按钮「导入离线模型包」；「模型」卡仅保留右上角次要按钮「导入 GGUF（备用）」，空模型列表提示同步指向顶部入口。
+  - 验证：`node --check` 通过；Headless Chrome 390×844 页面级测试（底部 6 项、子页切换、OCR 视图状态、独立模型包卡片）通过；`./gradlew test`、双 flavor debug 构建与签名、`zipalign -c -P 16 4`、`scripts/verify-release.sh` 通过；真机本次未连接。
+- 产物：`dist/HyTrans-1.9.15-debug.apk`（SHA-256 `27159a77b15d764b766cd31af3d39706b4e819b6d96eb67eebd4674a01ea9062`，94,416,954 字节 ≈ 90 MiB）、`dist/VoxTrans-1.4.11-debug.apk`（SHA-256 `9582d17c35fc2db5a29230da6c09e1fb78c1c59cb2df730180d48bd6156405e1`，141,307,435 字节 ≈ 135 MiB），通过 16KB 对齐与模型包索引检查。
+
 ## HyTrans v1.9.14 (versionCode 35) / VoxTrans v1.4.10 (versionCode 25)
 - **开源发布前 CI/Lint 修正**：为动态注册跨 App TTS/HTP 广播接收器的 Android 13 以下兼容分支补充 `@SuppressLint("UnspecifiedRegisterReceiverFlag")`，Android 13+ 仍使用 `RECEIVER_EXPORTED`；`./gradlew test lint` 通过。
 - **仓库准备**：新增根目录 MIT `LICENSE`，README 增加许可证/第三方许可说明；脱敏测试文档中的真机序列号；模型/APK/模型包 zip 保持 Git 忽略，不入库。
