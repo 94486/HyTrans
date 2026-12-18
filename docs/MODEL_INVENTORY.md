@@ -74,6 +74,17 @@
 | HyTrans 全模型常驻（最大） | Hy-MT3 + SenseVoice + OCR + Parakeet CPU | 2.7–3.7 GiB | 3.0–4.2 GiB | **≥3.5–4.0 GiB** | 8 GB 偏紧；12 GB+ 舒适 |
 | 双 App 同开（均只做翻译，不含 QNN） | Hy-MT3 + VoxNexus | 2.1–2.8 GiB | 2.7–3.8 GiB | **≥3.0–3.5 GiB** | 8 GB 可用；避免同时再加载多个 ASR |
 
+### 4.0 引擎加载与互斥说明（避免误算内存）
+
+- **SenseVoice 与 Parakeet 可以同时驻留**：`AsrController` 分别维护 `asrLoaded` 与 `parakeetLoaded`/`parakeetViaQnn`，按源语言与路由按需加载并保留。中英日韩粤 → SenseVoice；法语/德语/西语等非英语欧洲语种 → Parakeet。
+  - 只使用中文/英语/日韩粤：只加载 SenseVoice，不会额外加载 Parakeet（上表“+SenseVoice”的内存即够）。
+  - 一旦本次进程内用过欧洲语种（或手动切到 Parakeet），Parakeet 会被加载并保留；之后再用中文/英语时 SenseVoice 也会保留 → 两者同时驻留，内存约为 **SenseVoice 0.3–0.5 GiB + Parakeet（CPU 0.7–1.0 / QNN 0.7–1.2）GiB**，上表已按“同时加载 SenseVoice + Parakeet”取上限。
+  - 切换 OCR 页不会卸载 ASR（v1.9.1 起），因此两者驻留状态会保持到导入/重载模型或 `releaseAsrEngines()`/应用销毁。
+- **Parakeet CPU 与 Parakeet QNN 运行时互斥，不会同时加载**：
+  - `AsrController` 只有一份 Parakeet 状态（`parakeetLoaded` + `parakeetViaQnn`）：支持 QNN 且 QNN 模型就绪时只初始化 `ParakeetQnnEngine`；不支持的设备（如天玑）或 QNN 不可用/失败时只初始化 CPU `ParakeetEngine`。
+  - QNN 初始化/识别失败时会先 `ParakeetQnnEngine.reset()` 释放 QNN，再加载 CPU Parakeet 作为兜底，不会让两个引擎同时驻留。
+  - 注意：VoxTrans-FullPack **磁盘上同时包含** Parakeet CPU GGUF 与 QNN 模型/context（用于兜底/设备变体），但运行时只实例化其中一个；Snapdragon QNN 模式不额外占用 CPU Parakeet 的运行内存，天玑模式不加载 QNN。
+
 ### 4.1 最低内存结论（按体验档位）
 
 | 档位 | 适用场景 | 最低可用内存（启动前） | 设备建议 |
