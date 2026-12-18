@@ -2,6 +2,12 @@
 
 > 作者：**略懂的大龙猫**
 
+安装包网盘下载：
+
+网盘分享： https://pan.baidu.com/s/10k8QCgFwbJYz-HnPtkClFg?pwd=kzcp
+
+网盘分享： https://pan.quark.cn/s/6f149e2bad33
+
 面向 Android 的**完全离线翻译应用**：文本翻译、文档翻译、语音输入翻译、面对面「对讲」、系统 TTS 朗读、术语表与历史记录；全部在本机完成推理。
 
 **当前定版（2026-12-17）**：
