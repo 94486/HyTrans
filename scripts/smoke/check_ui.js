@@ -26,16 +26,24 @@ ws.onopen = async () => {
       hasAsrPerf: !!document.querySelector('#asrPerf'),
       hasEnginePerf: !!document.querySelector('#enginePerf'),
       hasAboutMem: !!document.querySelector('#aboutMem'),
-      ocrTab: !!document.querySelector('#tab-ocr'),
-      ocrNav: !!document.querySelector('.nav-item[data-tab="ocr"]'),
+      docOcrTab: !!document.querySelector('#tab-doc'),
+      docOcrNav: !!document.querySelector('.nav-item[data-tab="doc"]'),
+      docOcrNavLabel: (document.querySelector('.nav-item[data-tab="doc"]') || {}).textContent || '',
+      ocrNavGone: !document.querySelector('.nav-item[data-tab="ocr"]'),
+      navCount: document.querySelectorAll('.nav-item').length,
+      docPane: !!document.querySelector('#tab-doc #docPane'),
+      ocrPane: !!document.querySelector('#tab-doc #ocrPane'),
+      docSubTabs: document.querySelectorAll('#docSubTabs .sub-tab').length,
       ocrCard: !!document.querySelector('#ocrBadge') && !!document.querySelector('#btnOcrDownload'),
       ocrLangs: document.querySelectorAll('#ocrSourceLang option').length,
       ocrSave: !!document.querySelector('#btnOcrSaveTxt') && !!document.querySelector('#btnOcrSaveMd') && !!document.querySelector('#btnOcrSaveDocx'),
       ocrCam: !!document.querySelector('#btnOcrCamera') && typeof Android.captureOcrImage === 'function',
       qnnRow: !!document.querySelector('#asrModelParakeetQnn') && !!document.querySelector('#btnParakeetQnnImport') && !!document.querySelector('#btnParakeetQnnDelete'),
       qnnRowHidden: document.querySelector('#asrModelParakeetQnn') ? document.querySelector('#asrModelParakeetQnn').hidden : null,
-      modelPackBtn: !!document.querySelector('#btnImportModelPack') && typeof Android.importModelPack === 'function',
-      ocrFn: typeof handleOcrResult === 'function' && typeof doOcrTranslate === 'function',
+      modelPackBtn: !!document.querySelector('.pack-import-card #btnImportModelPack') && typeof Android.importModelPack === 'function',
+      modelPackStandalone: !!document.querySelector('.pack-import-card #btnImportModelPack') && !document.querySelector('.pack-import-card #btnImportModel'),
+      ggufBackupBtn: !!document.querySelector('#btnImportModel'),
+      ocrFn: typeof handleOcrResult === 'function' && typeof doOcrTranslate === 'function' && typeof isOcrViewActive === 'function',
       routes: {
         zh: resolveAsrRoute('zh-CN'), en: resolveAsrRoute('en'),
         fr: resolveAsrRoute('fr'), auto: resolveAsrRoute('')
@@ -45,7 +53,10 @@ ws.onopen = async () => {
     console.log(JSON.stringify(state, null, 2));
     ok = state.asrCards === 1 && state.chips === 3 && state.hasVoicePartial && state.hasAsrPerf &&
       state.hasEnginePerf && state.hasAboutMem && state.author && state.author.includes('略懂的大龙猫') &&
-      state.ocrTab && state.ocrNav && state.ocrCard && state.ocrLangs > 0 && state.ocrSave && state.ocrCam && state.ocrFn && state.qnnRow && state.modelPackBtn &&
+      state.docOcrTab && state.docOcrNav && state.docOcrNavLabel.includes('OCR') && state.ocrNavGone &&
+      state.navCount === 6 && state.docPane && state.ocrPane && state.docSubTabs === 2 &&
+      state.ocrCard && state.ocrLangs > 0 && state.ocrSave && state.ocrCam && state.ocrFn &&
+      state.qnnRow && state.modelPackBtn && state.modelPackStandalone && state.ggufBackupBtn &&
       state.routes.fr === 'parakeet';
   } catch (e) { console.log('ERR', e.message); }
   ws.close();
