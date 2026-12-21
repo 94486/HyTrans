@@ -39,6 +39,19 @@ if [ -z "$ZIPALIGN" ] || [ -z "$APKSIGNER" ]; then
   exit 1
 fi
 
+KEYSTORE="${HYTRANS_KEYSTORE:-keystore/debug.keystore}"
+KEYSTORE_PASS="${HYTRANS_KEYSTORE_PASS:-android}"
+KEY_ALIAS="${HYTRANS_KEY_ALIAS:-androiddebugkey}"
+if [ ! -f "$KEYSTORE" ]; then
+  mkdir -p "$(dirname "$KEYSTORE")"
+  KEYTOOL="$JAVA_HOME/bin/keytool"
+  if [ ! -x "$KEYTOOL" ] && [ -x "$KEYTOOL.exe" ]; then KEYTOOL="$KEYTOOL.exe"; fi
+  "$KEYTOOL" -genkeypair -keystore "$KEYSTORE" -storepass "$KEYSTORE_PASS" -keypass "$KEYSTORE_PASS" \
+    -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
+    -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+  echo "created local debug keystore: $KEYSTORE (untracked)"
+fi
+
 if [ ! -f local.properties ]; then
   printf 'sdk.dir=%s\n' "$(printf '%s' "$SDK" | sed 's#\\#/#g')" > local.properties
   echo "created local.properties -> $SDK"
@@ -69,7 +82,7 @@ mkdir -p "$OUT_DIR"
 sign_apk() {
   local src="$1" out="$2" tmp="$3"
   "$ZIPALIGN" -f -P 16 4 "$src" "$tmp"
-  "$APKSIGNER" sign     --ks keystore/debug.keystore     --ks-pass pass:android     --key-pass pass:android     --ks-key-alias androiddebugkey     --out "$out" "$tmp"
+  "$APKSIGNER" sign     --ks "$KEYSTORE"     --ks-pass "pass:$KEYSTORE_PASS"     --key-pass "pass:$KEYSTORE_PASS"     --ks-key-alias "$KEY_ALIAS"     --out "$out" "$tmp"
   rm -f "$tmp" 2>/dev/null || true
   "$ZIPALIGN" -c -P 16 4 "$out"
   echo "OK: $out"

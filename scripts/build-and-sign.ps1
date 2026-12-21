@@ -50,15 +50,27 @@ if (-not $hyVer -or -not $voxVer) { throw "version.properties missing version en
 $outDir = "dist"
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
+$keystore = if ($env:HYTRANS_KEYSTORE) { $env:HYTRANS_KEYSTORE } else { "keystore\debug.keystore" }
+$keystorePass = if ($env:HYTRANS_KEYSTORE_PASS) { $env:HYTRANS_KEYSTORE_PASS } else { "android" }
+$keyAlias = if ($env:HYTRANS_KEY_ALIAS) { $env:HYTRANS_KEY_ALIAS } else { "androiddebugkey" }
+if (-not (Test-Path $keystore)) {
+  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $keystore) | Out-Null
+  & (Join-Path $env:JAVA_HOME "bin\keytool.exe") -genkeypair -keystore $keystore -storepass $keystorePass `
+    -keypass $keystorePass -alias $keyAlias -keyalg RSA -keysize 2048 -validity 10000 `
+    -dname "CN=Android Debug,O=Android,C=US" | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "failed to create local debug keystore" }
+  Write-Output "created local debug keystore: $keystore (untracked)"
+}
+
 function Sign-Apk([string]$src, [string]$out) {
   $tmp = Join-Path $env:TEMP ("hytrans-align-" + [guid]::NewGuid().ToString("N") + ".apk")
   & (Join-Path $bt "zipalign.exe") -f -P 16 4 $src $tmp
   if ($LASTEXITCODE -ne 0) { throw "zipalign failed: $src" }
   & (Join-Path $bt "apksigner.bat") sign `
-    --ks "keystore\debug.keystore" `
-    --ks-pass pass:android `
-    --key-pass pass:android `
-    --ks-key-alias androiddebugkey `
+    --ks $keystore `
+    --ks-pass "pass:$keystorePass" `
+    --key-pass "pass:$keystorePass" `
+    --ks-key-alias $keyAlias `
     --out $out $tmp
   if ($LASTEXITCODE -ne 0) { Remove-Item $tmp -Force -ErrorAction SilentlyContinue; throw "apksigner failed: $src" }
   Remove-Item $tmp -Force -ErrorAction SilentlyContinue

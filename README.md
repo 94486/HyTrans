@@ -29,7 +29,7 @@ HyTrans/
 ├─ README.md                       # 本文件
 ├─ THIRD_PARTY_NOTICES.md          # 第三方组件与许可证说明
 ├─ gradlew / gradlew.bat / gradle/ # Gradle Wrapper 8.9（国内镜像）
-├─ keystore/debug.keystore         # 开发调试签名（与手机已装版本同签名）
+├─ keystore/                       # 本地调试签名目录（.gitignore 忽略，不入库；首次构建自动生成）
 ├─ version.properties              # 单一版本来源（Gradle / 构建 / 发布校验统一读取）
 ├─ docs/github-actions-ci.yml      # GitHub Actions CI 模板（本地用 scripts/ci.sh；需要时复制到 .github/workflows/ci.yml）
 ├─ scripts/build-and-sign.sh|ps1   # 构建两个 flavor + 16KB 对齐 + 重签（双平台功能对齐）
@@ -123,17 +123,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-and-sign.ps1
 
 **不要直接安装 Gradle 的未对齐中间包**：`.so` 不压缩打包且保留 `extractNativeLibs=true`，必须经 `zipalign -P 16` + 重签，否则 Android 16 会弹出 16 KB 对齐警告。
 
-### 3.2 手动等价命令（Git Bash）
-```bash
-./gradlew --no-daemon --console=plain assembleHymtDebug assembleVoxnexusDebug
-BT="$ANDROID_HOME/build-tools/36.0.0"
-"$BT/zipalign" -f -P 16 4 app/build/outputs/apk/hymt/debug/app-hymt-debug.apk /tmp/hy.apk
-"$BT/apksigner" sign --ks keystore/debug.keystore --ks-pass pass:android \
-  --key-pass pass:android --ks-key-alias androiddebugkey \
-  --out dist/HyTrans-1.9.16-debug.apk /tmp/hy.apk
-"$BT/zipalign" -c -P 16 4 dist/HyTrans-1.9.16-debug.apk
-# VoxTrans 同理：app/build/outputs/apk/voxnexus/debug/app-voxnexus-debug.apk -> dist/VoxTrans-1.4.12-debug.apk
-```
+### 3.2 本地调试签名
+- 调试签名默认位于 `keystore/debug.keystore`，该目录已加入 `.gitignore`，**不会提交到仓库**；首次运行 `scripts/build-and-sign.sh` 或 `.ps1` 时若文件不存在会自动生成本机调试签名。
+- 可通过环境变量 `HYTRANS_KEYSTORE`、`HYTRANS_KEYSTORE_PASS`、`HYTRANS_KEY_ALIAS` 指定其他本地调试签名。
+- 调试签名仅用于内部测试，不可用于正式发布；正式分发请使用独立 release keystore。
 
 ### 3.3 安装与调试
 ```bash
@@ -141,7 +134,7 @@ adb install -r dist/HyTrans-1.9.16-debug.apk
 adb install -r dist/VoxTrans-1.4.12-debug.apk
 adb logcat -s HyTrans:* AndroidRuntime:E
 ```
-- 当前为 debug 签名（`keystore/debug.keystore`，alias `androiddebugkey`，密码 `android`），不可用于正式发布。
+- 当前为本地 debug 签名（`keystore/debug.keystore` 不入库），不可用于正式发布。
 - 小米/红米若拦截 ADB 安装：开发者选项开启「USB 安装」。
 - WebView 调试：`adb forward tcp:19222 localabstract:webview_devtools_remote_<pid>` 后访问 `http://127.0.0.1:19222/json`。
 

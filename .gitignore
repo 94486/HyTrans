@@ -9,6 +9,11 @@ local.properties
 *.log
 dist/*.idsig
 
+# Local signing keys must never be committed
+keystore/
+*.keystore
+*.jks
+
 # Large downloaded resources (in folder/zip, not tracked by git)
 resources/models/
 resources/engine/**/*.tgz
