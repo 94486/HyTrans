@@ -1,6 +1,6 @@
 # 模型与内存占用清单（Model Inventory）
 
-> 适用版本：HyTrans **1.9.15**（versionCode 36） / VoxTrans **1.4.11**（versionCode 26）
+> 适用版本：HyTrans **1.9.16**（versionCode 37） / VoxTrans **1.4.12**（versionCode 27）
 > 更新日期：2026-12-17
 > 数据来源：`resources/models/` 实际文件大小、`resources/packs/manifests/*.json`、`docs/RUNTIME_TEST_MATRIX.md`、`docs/FINAL_REPORT.md`
 > 说明：**文件大小/磁盘占用为精确值；运行时内存为“估算/实测锚点”混合，已在列中标注**（mmap 共享、NPU/ION 内存不一定计入 App PSS，故不能简单相加）。
@@ -36,8 +36,8 @@
 
 | App（当前版本） | 轻量 APK | 对应离线完整包（zip） | 导入后落盘模型 | 典型运行时内存预估 |
 |---|---:|---|---|---:|
-| **HyTrans 1.9.15** | 94,416,954 B ≈ **90.0 MiB** | `HyTrans-FullPack-1.0.0.zip`：2,105,234,151 B ≈ **2007.7 MiB** / 2.11 GB | Hy-MT3 + SenseVoice + OCR + Parakeet CPU = 2,105,231,855 B ≈ **2007.7 MiB** | 纯翻译约 1.9–2.5 GiB；含 SenseVoice+OCR 约 2.3–3.2 GiB；全部常驻（再加 Parakeet CPU）约 3.0–4.2 GiB；建议纯翻译可用 ≥2.2–2.5 GiB、全常驻 ≥3.5–4.0 GiB |
-| **VoxTrans 1.4.11** | 141,307,435 B ≈ **134.8 MiB**（含 QNN v75 运行库约 85.6 MiB，不含模型） | `VoxTrans-FullPack-1.0.0.zip`：1,743,962,645 B ≈ **1663.2 MiB** / 1.74 GB | 支持 HTP v75：VoxNexus + SenseVoice + OCR + Parakeet CPU + QNN = 1,743,959,346 B ≈ **1663.2 MiB**，首次 QNN 加载另加 context 约 617 MB → 约 **2.2 GiB**；非支持设备跳过 QNN 后 = 1,119,650,543 B ≈ **1067.8 MiB** | 纯翻译约 0.8–1.3 GiB；仅 SenseVoice+OCR 约 1.2–2.0 GiB；仅 Parakeet（欧洲语音）约 1.5–2.5 GiB；中欧混合全常驻约 1.9–3.2 GiB；建议纯翻译可用 ≥1.2–1.5 GiB、全常驻 ≥2.5–3.2 GiB |
+| **HyTrans 1.9.16** | 94,416,954 B ≈ **90.0 MiB** | `HyTrans-FullPack-1.0.0.zip`：2,105,234,151 B ≈ **2007.7 MiB** / 2.11 GB | Hy-MT3 + SenseVoice + OCR + Parakeet CPU = 2,105,231,855 B ≈ **2007.7 MiB** | 纯翻译约 1.9–2.5 GiB；含 SenseVoice+OCR 约 2.3–3.2 GiB；全部常驻（再加 Parakeet CPU）约 3.0–4.2 GiB；建议纯翻译可用 ≥2.2–2.5 GiB、全常驻 ≥3.5–4.0 GiB |
+| **VoxTrans 1.4.12** | 141,307,435 B ≈ **134.8 MiB**（含 QNN v75 运行库约 85.6 MiB，不含模型） | `VoxTrans-FullPack-1.0.0.zip`：1,743,962,645 B ≈ **1663.2 MiB** / 1.74 GB | 支持 HTP v75：VoxNexus + SenseVoice + OCR + Parakeet CPU + QNN = 1,743,959,346 B ≈ **1663.2 MiB**，首次 QNN 加载另加 context 约 617 MB → 约 **2.2 GiB**；非支持设备跳过 QNN 后 = 1,119,650,543 B ≈ **1067.8 MiB** | 纯翻译约 0.8–1.3 GiB；仅 SenseVoice+OCR 约 1.2–2.0 GiB；仅 Parakeet（欧洲语音）约 1.5–2.5 GiB；中欧混合全常驻约 1.9–3.2 GiB；建议纯翻译可用 ≥1.2–1.5 GiB、全常驻 ≥2.5–3.2 GiB |
 
 > 提示：
 > - **FullPack zip 导入成功后可以删除**（节省 1.74–2.11 GB）；App 实际使用已释放到应用目录的模型文件。

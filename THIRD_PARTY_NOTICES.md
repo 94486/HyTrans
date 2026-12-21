@@ -1,5 +1,7 @@
 # Third-Party Notices
 
+HyTrans / VoxTrans 原创代码采用 **MITNC-1.0（MIT + NO CLAUDE License，SPDX：`LicenseRef-MITNC-1.0`）**，见根目录 `LICENSE`。
+
 HyTrans / VoxTrans 包含或依赖以下第三方组件。分发本应用或其二进制时请保留本说明，并遵守对应许可证原文。
 
 ## Native libraries

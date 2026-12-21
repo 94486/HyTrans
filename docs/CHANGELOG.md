@@ -1,3 +1,11 @@
+## HyTrans v1.9.16 (versionCode 37) / VoxTrans v1.4.12 (versionCode 27)
+- **开源协议切换为 MITNC-1.0（MIT + NO CLAUDE License）**：
+  - 根目录 `LICENSE` 更新为官方 MITNC-1.0 条款（SPDX：`LicenseRef-MITNC-1.0`），版权人“略懂的大龙猫”；除 Anthropic, PBC 及其关联方、员工/代理、爬虫与训练/评测管线及 Claude 等产品外保留 MIT 式使用、修改、分发与商用授权。
+  - README 第 9 节与 `THIRD_PARTY_NOTICES.md` 明确 MITNC-1.0 属于 source-available（源代码可用）许可、非 OSI 开源许可；第三方组件仍适用各自上游许可。
+- **开源大模型生成说明**：README 底部强调“本项目代码与说明文档使用开源大模型辅助生成”；App 内许可弹窗改名为“许可与开源说明”，新增原创代码 MITNC-1.0 与开源大模型辅助生成说明。
+- 验证：`node --check`、`./gradlew test`、双 flavor debug 构建与签名、`zipalign -c -P 16 4`、`scripts/verify-release.sh` 通过；真机本次未连接。
+- 产物：`dist/HyTrans-1.9.16-debug.apk`（SHA-256 `c18badbfc84c805b67185cd3eb854008fcf3a77171df4c002a21136d380583ff`，94,416,954 字节 ≈ 90 MiB）、`dist/VoxTrans-1.4.12-debug.apk`（SHA-256 `21e183fd8b21856e59af4e09ee811ab830ed488b9b68b36a1f709493d1c063f6`，141,307,435 字节 ≈ 135 MiB），通过 16KB 对齐与模型包索引检查。
+
 ## HyTrans v1.9.15 (versionCode 36) / VoxTrans v1.4.11 (versionCode 26)
 - **标签页合并与模型包入口优化**：
   - 底部导航「文档」「OCR」合并为「文档/OCR」（底部导航 7→6 项），页内以「文档翻译 / 图片 OCR」分段切换；保留 `switchTab('ocr')` 兼容映射，文档选择后自动切回文档翻译，切换离开 OCR 分段或退出页面释放 OCR 引擎并保留已加载 ASR 模型。

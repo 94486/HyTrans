@@ -1,7 +1,7 @@
 # 开发逻辑与核心数据总览（阶段总结）
 
-> 适用版本：HyTrans **1.9.15**（versionCode 36） / VoxTrans **1.4.11**（versionCode 26）
-> 更新日期：2026-12-18
+> 适用版本：HyTrans **1.9.16**（versionCode 37） / VoxTrans **1.4.12**（versionCode 27）
+> 更新日期：2026-12-21
 > 作者：**略懂的大龙猫**
 
 本文把整个阶段的开发主线、架构、模型/引擎/硬件取舍、核心实测数据和防错逻辑串起来，作为后续维护、对比测试和迭代的总入口。更细的内容见文末“文档地图”。
@@ -19,10 +19,10 @@
 4. **可靠防错**：模型校验、QNN 失败回退、无 CPU 兜底警告、跨 App HTP 互斥、导入空间预检、诊断日志、崩溃日志、16 KB 对齐发布校验。
 
 阶段产物：
-- `dist/HyTrans-1.9.15-debug.apk`（94,416,954 B ≈ 90 MiB）
-  SHA-256 `27159a77b15d764b766cd31af3d39706b4e819b6d96eb67eebd4674a01ea9062`
-- `dist/VoxTrans-1.4.11-debug.apk`（141,307,435 B ≈ 135 MiB）
-  SHA-256 `9582d17c35fc2db5a29230da6c09e1fb78c1c59cb2df730180d48bd6156405e1`
+- `dist/HyTrans-1.9.16-debug.apk`（94,416,954 B ≈ 90 MiB）
+  SHA-256 `c18badbfc84c805b67185cd3eb854008fcf3a77171df4c002a21136d380583ff`
+- `dist/VoxTrans-1.4.12-debug.apk`（141,307,435 B ≈ 135 MiB）
+  SHA-256 `21e183fd8b21856e59af4e09ee811ab830ed488b9b68b36a1f709493d1c063f6`
 
 ---
 
