@@ -8,6 +8,8 @@ node --check app/src/main/assets/www/app.js
 node --check app/src/main/assets/www/ocr.js
 node --check scripts/smoke/check_ui.js
 node --check scripts/smoke/check_translate.js
+node --check scripts/smoke/check_intercom.js
+node --check scripts/smoke/check_runtime.js
 node --check scripts/smoke/run.js
 echo "JS syntax OK"
 

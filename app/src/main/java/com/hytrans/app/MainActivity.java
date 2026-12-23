@@ -493,11 +493,10 @@ public class MainActivity extends Activity {
         }
     }
 
-    private boolean memoryAllowsPrewarm(long needMb) {
-        return MemoryBudget.canPrewarm(availableMemMb(), needMb);
-    }
-
+    
     private volatile String lastPrewarmLang = "";
+    /** 最近一次预热结果（诊断用）：如 "asr lang=zh-CN engine=sensevoice result=ok" / "result=skip-mem avail=..."。 */
+    private volatile String lastPrewarm = "";
 
     private String currentRouteEngine() {
         if (asrController == null) return "none";
@@ -601,36 +600,89 @@ public class MainActivity extends Activity {
 
     /** 进入语音/对讲页时的 ASR 预热：按语种独立解析路由，不修改请求路由与 langHint。 */
     private void prewarmAsrInternal(String lang) {
-        if (asrController == null || recording || asrBusy || asrImporting || modelPackImporting || parakeetDownloading) return;
+        String langTag = lang == null ? "" : lang.trim().replace('\n', ' ').replace('\r', ' ');
+        if (asrController == null) {
+            lastPrewarm = "asr lang=" + langTag + " result=skip-no-controller";
+            return;
+        }
         if (lang != null && !lang.isEmpty()) lastPrewarmLang = lang;
         String engine = asrController.resolveEngineForLang(lang);
-        if ("none".equals(engine) || asrController.isEngineLoaded(engine)) return;
+        if ("none".equals(engine)) {
+            lastPrewarm = "asr lang=" + langTag + " engine=none result=skip-none";
+            return;
+        }
+        if (recording || asrBusy || asrImporting || modelPackImporting || parakeetDownloading) {
+            lastPrewarm = "asr lang=" + langTag + " engine=" + engine + " result=skip-busy";
+            return;
+        }
+        if (asrController.isEngineLoaded(engine)) {
+            lastPrewarm = "asr lang=" + langTag + " engine=" + engine + " result=skip-loaded";
+            return;
+        }
         boolean parakeet = "parakeet".equals(engine);
         boolean qnn = parakeet && asrController.willUseQnn();
+        String backend = parakeet ? (qnn ? "/qnn" : "/cpu") : "";
         // QNN 首次需要 12–28s 编译 NPU context，且加载前会请求停止 HyTrans Hexagon：不在后台预热
-        if (qnn && !modelStore.parakeetQnnContextReady()) return;
+        if (qnn && !modelStore.parakeetQnnContextReady()) {
+            lastPrewarm = "asr lang=" + langTag + " engine=" + engine + backend + " result=skip-qnn-first";
+            return;
+        }
         long need = MemoryBudget.estimateAsrMb(parakeet, qnn);
-        if (!memoryAllowsPrewarm(need)) return;
+        long avail = availableMemMb();
+        if (!MemoryBudget.canPrewarm(avail, need)) {
+            lastPrewarm = "asr lang=" + langTag + " engine=" + engine + backend
+                    + " result=skip-mem avail=" + avail + " required=" + (need + MemoryBudget.PREWARM_RESERVE_MB);
+            return;
+        }
         String err = asrController.prewarmEngine(engine);
-        if (err != null && !err.isEmpty()) return;
-        if (recording || asrBusy) return;
+        if (err != null && !err.isEmpty()) {
+            lastPrewarm = "asr lang=" + langTag + " engine=" + engine + backend + " result=error " + err.replace('\n', ' ');
+            return;
+        }
+        if (recording || asrBusy) {
+            lastPrewarm = "asr lang=" + langTag + " engine=" + engine + backend + " result=skip-busy-after";
+            return;
+        }
+        lastPrewarm = "asr lang=" + langTag + " engine=" + engine + backend + " result=ok";
         emitAsrReady(true);
         emitParakeetReady(true);
     }
 
     /** 进入 OCR 子页时的预热（后台线程调用）。 */
     private void prewarmOcrInternal() {
-        if (!ocrViewActive || ocrLoaded || ocrRunning || ocrDownloading || modelPackImporting) return;
-        if (recording || asrBusy) return;
-        if (modelStore == null || !modelStore.ocrReady()) return;
-        if (!memoryAllowsPrewarm(MemoryBudget.OCR_MB)) return;
+        if (!ocrViewActive) {
+            lastPrewarm = "ocr result=skip-inactive";
+            return;
+        }
+        if (ocrLoaded) {
+            lastPrewarm = "ocr result=skip-loaded";
+            return;
+        }
+        if (ocrRunning || ocrDownloading || modelPackImporting || recording || asrBusy) {
+            lastPrewarm = "ocr result=skip-busy";
+            return;
+        }
+        if (modelStore == null || !modelStore.ocrReady()) {
+            lastPrewarm = "ocr result=skip-not-ready";
+            return;
+        }
+        long avail = availableMemMb();
+        if (!MemoryBudget.canPrewarm(avail, MemoryBudget.OCR_MB)) {
+            lastPrewarm = "ocr result=skip-mem avail=" + avail + " required=" + (MemoryBudget.OCR_MB + MemoryBudget.PREWARM_RESERVE_MB);
+            return;
+        }
         String err = ensureOcrLoaded();
-        if (err != null && !err.isEmpty()) return;
+        if (err != null && !err.isEmpty()) {
+            lastPrewarm = "ocr result=error " + err.replace('\n', ' ');
+            return;
+        }
         if (!ocrViewActive) {
             // 预热期间用户已离开 OCR 页：立刻释放，避免驻留
             releaseOcrInternal();
+            lastPrewarm = "ocr result=released-left";
             return;
         }
+        lastPrewarm = "ocr result=ok";
         emitOcrReady(true);
     }
 
@@ -2574,6 +2626,7 @@ public class MainActivity extends Activity {
                         .append(" asrThreadsParakeet=").append(asrController.threadsFor("parakeet"))
                         .append(" cpuTranslationOverlap=").append(asrController.isCpuTranslationOverlap())
                         .append(" ocrViewActive=").append(ocrViewActive).append(nl);
+                sb.append("lastPrewarm=").append(lastPrewarm).append(nl);
             }
             try {
                 JSONObject oc = ocrJson();

@@ -1,3 +1,9 @@
+## HyTrans v1.9.18 (versionCode 39) / VoxTrans v1.4.14 (versionCode 29)
+- **预热可观测性**：`getDiagnostics()` 新增 `lastPrewarm`，记录最近一次预热结果：`asr lang=zh-CN engine=sensevoice result=ok`、`result=skip-loaded`、`skip-busy`、`skip-qnn-first`、`skip-mem avail=... required=...`、`engine=none result=skip-none`、`ocr result=skip-inactive/skip-loaded/skip-busy/skip-not-ready/skip-mem/error/released-left` 等；无结果时为空。
+- **真机 runtime 冒烟固化**：新增 `scripts/smoke/check_runtime.js`，`scripts/smoke/run.js` 增加 `runtime` 检查并自动 force-stop 冷启动；校验 `getDiagnostics()` 新字段、ASR 预热结果与 `getAsrStatus().loaded` 一致（`ok` 必须已加载，`skip-mem` 必须未加载）、OCR 预热与离开释放、`translationBusy` 上报后的 `cpuTranslationOverlap`（Hexagon=false，CPU/Vox=true）及释放后复位；`scripts/ci.sh` 加入 `check_intercom.js`/`check_runtime.js` 语法检查。
+- **真机验证**：两台设备（骁龙 SM8650 TB710FU / 天玑 MT6991 25060RK16C）安装 1.9.18 / 1.4.14 后，`hymt|vox` × `runtime` 4/4 通过：天玑 HyTrans（8 核 CPU）ASR/OCR 预热均 `result=ok`、`overlapOk=true`；骁龙 HyTrans（6 核 Hexagon）ASR 预热 `ok`、OCR `skip-mem avail=710 required=768`、Hexagon `cpuTranslationOverlap=false`；骁龙 VoxTrans ASR `skip-mem avail=967 required=1024`、OCR `ok`；天玑 VoxTrans ASR/OCR 均 `ok`。两台设备 `hymt|vox` × `ui|translate|intercom` 12/12 通过（骁龙 HyTrans 34.8 tok/s、天玑 HyTrans 24.9 tok/s；对讲 0.3–0.8s），无 `crash.log`；`node --check`、`./gradlew test`、`build-and-sign.ps1`、`verify-release` 的对齐/哈希/文档一致性检查通过（WSL 缺 `unzip`，APK 无 `assets/bundled/` 已单独核对为 0）。
+- 产物：`dist/HyTrans-1.9.18-debug.apk`（SHA-256 `ba7e23023f557f723cb799e579eb947dfefbcf7d918bb5ef26b6f461a519a2b3`，94,433,338 字节 ≈ 90 MiB）、`dist/VoxTrans-1.4.14-debug.apk`（SHA-256 `a34e04a52af5a6ac783cdfc4598b21cf314500809cdf29558158bf13d605862b`，141,323,819 字节 ≈ 135 MiB）。
+
 ## HyTrans v1.9.17 (versionCode 38) / VoxTrans v1.4.13 (versionCode 28)
 - **预热策略（按页面/语种）**：
   - 进入语音浮层、切换到对讲页、对讲切换语种/交换语种/开始录音、进入 OCR 子页时后台预热对应引擎；ASR 按当前语种路由（不改 `langHint`），对讲预热双方语种；识别/录音/导入/模型包安装中跳过。

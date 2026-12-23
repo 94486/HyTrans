@@ -1,5 +1,5 @@
 // 真机 CDP 冒烟入口：自动启动/查找 App、adb forward、解析 WebView DevTools URL 并运行检查脚本。
-// Usage: node scripts/smoke/run.js <hymt|vox|com.hytrans.app|com.hytrans.vox> [ui|translate]
+// Usage: node scripts/smoke/run.js <hymt|vox|com.hytrans.app|com.hytrans.vox> [ui|translate|intercom|runtime]
 const { spawnSync, spawn } = require('child_process');
 const fs = require('fs');
 const net = require('net');
@@ -23,10 +23,11 @@ const CHECK_SCRIPTS = {
   ui: 'check_ui.js',
   translate: 'check_translate.js',
   intercom: 'check_intercom.js',
+  runtime: 'check_runtime.js',
 };
 const checkFile = CHECK_SCRIPTS[checkArg];
 if (!checkFile) {
-  console.error('Unknown check:', checkArg, 'expected ui|translate|intercom');
+  console.error('Unknown check:', checkArg, 'expected ui|translate|intercom|runtime');
   process.exit(2);
 }
 
@@ -72,6 +73,11 @@ async function fetchWsUrl(port) {
 (async () => {
   let forwardPort = null;
   try {
+    if (checkArg === 'runtime') {
+      // 运行时探针需从冷启动开始，确保能观察到预热加载/跳过原因
+      sh(['shell', 'am', 'force-stop', target.pkg]);
+      await sleep(600);
+    }
     sh(['shell', 'am', 'start', '-n', `${target.pkg}/${target.activity}`]);
     await sleep(800);
     let pid = '';

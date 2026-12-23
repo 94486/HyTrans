@@ -63,6 +63,7 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 | `assets/asr_routes.txt` | ASR 语言与路由单一配置（`sense=`/`parakeet=`）；Java 读取、JS 通过 `getAsrRoutingConfig()` 加载，默认值仅作离线兜底 |
 | `version.properties` | 单一版本来源；Gradle、构建脚本、发布校验读取，`getDeviceInfo().versionName` 注入关于页 |
 | `src/test/java/com/hytrans/app/*Test.java` | JVM 单测：`AsrRoutingTest`、`OcrDocxWriterTest`、`AppLoggerTest`、`ThreadBudgetTest`、`MemoryBudgetTest` |
+| `scripts/smoke/check_runtime.js` | 真机运行时探针：`lastPrewarm` 一致性、OCR 预热/释放、`translationBusy` 并发预算开关（配合 `run.js <hymt\|vox> runtime`） |
 | `src/hymt/res/values/strings.xml` | `variant_mode=hymt`、品牌名/副标题 |
 | `src/voxnexus/res/values/strings.xml` | `variant_mode=voxnexus`、品牌名/副标题/关于标题 |
 | `src/hymt/jniLibs/arm64-v8a/` | 30 个 .so：llama.cpp CPU+Hexagon HTP、KleidiAI 7 变体、sherpa-onnx/ORT、parakeet_jni、ppocr_jni、OpenSSL、libc++ 等 |
@@ -156,7 +157,8 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 
 ### 5.3 预热、内存准入与并发线程预算（v1.9.17 / v1.4.13 新增）
 - **预热**：JS 在进入语音浮层、切到对讲页/对讲切语种/开始对讲录音、OCR 子页时调用 `Android.prewarmAsr(lang)` / `Android.prewarmOcr()`；原生后台线程判断路由（`resolveEngineForLang`，不修改 `langHint`）、跳过录音/识别/导入/模型包安装中，QNN 仅在已有 NPU context 时预热（首次 12–28s 编译不在后台做），内存门槛 `MemoryBudget.canPrewarm`（预留 512 MB）通过后加载；预热成功发 silent 的 `asrReady/parakeetReady/ocrReady`，前端只更新状态不弹 toast。离开 OCR 页或预热期间已离开时释放，不驻留。
-- **`onTrimMemory` 与加载前准入**：`RUNNING_CRITICAL/COMPLETE` 触发激进驱逐（OCR → 非当前 ASR → Vox worker 保留 1 个；不碰翻译引擎、不打断录音/识别/OCR 识别中），其余级别触发常规驱逐（OCR、非目标 ASR、多余 worker）；引擎加载前经 `onBeforeEngineLoad` 回调 `ensureAdmission`，可用内存 < 估算需求 + 256 MB 时按同样顺序驱逐但不阻断用户加载；可用内存读取失败（-1）时放行。`getDiagnostics()` 输出 `cores/lastTrimLevel/translationBusy/asrThreadsSense/asrThreadsParakeet/cpuTranslationOverlap/ocrViewActive`。
+- **`onTrimMemory` 与加载前准入**：`RUNNING_CRITICAL/COMPLETE` 触发激进驱逐（OCR → 非当前 ASR → Vox worker 保留 1 个；不碰翻译引擎、不打断录音/识别/OCR 识别中），其余级别触发常规驱逐（OCR、非目标 ASR、多余 worker）；引擎加载前经 `onBeforeEngineLoad` 回调 `ensureAdmission`，可用内存 < 估算需求 + 256 MB 时按同样顺序驱逐但不阻断用户加载；可用内存读取失败（-1）时放行。`getDiagnostics()` 输出 `cores/lastTrimLevel/translationBusy/asrThreadsSense/asrThreadsParakeet/cpuTranslationOverlap/ocrViewActive/lastPrewarm`；`lastPrewarm` 记录最近一次预热的语种/引擎/结果（`ok`、`skip-loaded`、`skip-busy`、`skip-qnn-first`、`skip-mem avail=... required=...`、`skip-inactive`、`skip-not-ready`、`error ...`、`released-left`），供真机冒烟与排查。
+- **真机 runtime 冒烟**：`scripts/smoke/check_runtime.js` + `run.js <hymt|vox> runtime`（冷启动）验证上述诊断字段、ASR/OCR 预热结果与 OCR 离开释放、`translationBusy` 上报后的 `cpuTranslationOverlap`（Hexagon=false，CPU/Vox=true）。
 - **线程预算**：翻译线程 `ThreadBudget.translationThreads(cores,desired)`（≥8 核最多 4、6 核最多 3、更少 c-2）；ASR 串行取期望值（不扣核），CPU 翻译并发（HyTrans 非 Hexagon / VoxTrans）时 `ThreadBudget.asrThreads` 从总核数扣除翻译线程并为 ≥6 核预留 1 核；Hexagon NPU 翻译不占 CPU 核，不扣减；Parakeet QNN 为 HTP，`threadsFor` 返回 0。翻译忙碌由 JS 经 `Android.setTranslationBusy` 上报（引用计数成对）；已加载 CPU ASR 线程数超过并发预算时，在该引擎下一次识别前重载为低线程（只降不升，避免抖动）。
 
 ## 6. TTS / 对讲 / 文档

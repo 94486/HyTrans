@@ -49,7 +49,7 @@
 | 层级 | 内容 | 工具/脚本 | 何时跑 |
 |---|---|---|---|
 | L0 静态/构建 | JS 语法、JVM 单测、lint、双 flavor 构建、16 KB 对齐、APK 不含内置模型、pack 索引/校验 | `scripts/ci.sh`、`scripts/verify-release.sh`、`sha256sum -c`、`unzip -t` | 每次提交/发布前 |
-| L1 真机 CDP 冒烟 | 启动/UI 元素/版本作者、主翻译、对讲英语→中文 | `node scripts/smoke/run.js <hymt\|vox> ui\|translate\|intercom` | 每台真机每次发布前 |
+| L1 真机 CDP 冒烟 | 启动/UI 元素/版本作者、主翻译、对讲英语→中文、预热与线程预算探针 | `node scripts/smoke/run.js <hymt\|vox> ui\|translate\|intercom\|runtime` | 每台真机每次发布前 |
 | L2 功能测试 | 模型包/文本/文档/语音/对讲/OCR/设置/故障注入（见第 4 节） | 手工 + CDP 辅助 | 版本验收/改动关联模块回归 |
 | L3 专项/性能/稳定性 | RTF/tok/s、加载耗时、内存、连续对话、温升、故障恢复 | 手工/日志/CDP 查询 | 大版本或引擎/模型改动后 |
 | L4 兼容/边界 | 不同 OEM 文件选择器、权限、语言列表、无网络、TTS 缺失 | 真机矩阵 | 发布前抽样 |
@@ -61,10 +61,13 @@ adb devices -l
 node scripts/smoke/run.js hymt ui
 node scripts/smoke/run.js hymt translate
 node scripts/smoke/run.js hymt intercom
+node scripts/smoke/run.js hymt runtime
 node scripts/smoke/run.js vox ui
 node scripts/smoke/run.js vox translate
 node scripts/smoke/run.js vox intercom
+node scripts/smoke/run.js vox runtime
 ```
+> `runtime` 会先 force-stop 冷启动应用，验证 `getDiagnostics()` 新字段、ASR/OCR 预热结果（`lastPrewarm`：`result=ok` 或 `result=skip-mem avail=... required=...`）、OCR 离开释放，以及 `translationBusy` 上报后的 `cpuTranslationOverlap`（Hexagon 后端为 false，CPU/Vox 为 true）。
 > 两台设备同时连接时给 `adb`/`node scripts/smoke/run.js` 设置 `ANDROID_SERIAL=<serial>`，避免命令落到错误的设备。
 
 ---

@@ -1,14 +1,14 @@
 # 最终方案与真机验收报告（定版）
 
 > 定版日期：2026-12-21　｜　作者：**略懂的大龙猫**
-> 结论：主应用 **HyTrans 1.9.14**、备选 **VoxTrans 1.4.10**；语音识别默认 **SenseVoice-Small**（中/英/日/韩/粤），可选 **Parakeet TDT 0.6B v3 Q4_K_M** 外语引擎（25 种欧洲语言，自动路由）；**离线模型包策略（APK 轻量不含模型，每个 App 导入一个 FullPack 一次安装全部模型；HyTrans-FullPack / VoxTrans-FullPack）**；**VoxTrans 1.4.x 新增可选 Parakeet QNN（骁龙 HTP v75，CPU 自动兜底），HyTrans 保持原方案不启用 QNN**；**OCR 图片翻译模式（PP-OCRv6 small，RapidOCRLite CPU）** 结果可保存 TXT/MD/DOCX；Qwen3-ASR 经实测后放弃；SenseVoice QNN、RapidOCRLite Vulkan 暂不落地。
+> 结论：主应用 **HyTrans 1.9.18**、备选 **VoxTrans 1.4.14**；语音识别默认 **SenseVoice-Small**（中/英/日/韩/粤），可选 **Parakeet TDT 0.6B v3 Q4_K_M** 外语引擎（25 种欧洲语言，自动路由）；**离线模型包策略（APK 轻量不含模型，每个 App 导入一个 FullPack 一次安装全部模型；HyTrans-FullPack / VoxTrans-FullPack）**；**VoxTrans 1.4.x 新增可选 Parakeet QNN（骁龙 HTP v75，CPU 自动兜底），HyTrans 保持原方案不启用 QNN**；**OCR 图片翻译模式（PP-OCRv6 small，RapidOCRLite CPU）** 结果可保存 TXT/MD/DOCX；Qwen3-ASR 经实测后放弃；SenseVoice QNN、RapidOCRLite Vulkan 暂不落地。
 
 ## 1. 定版产物
 
 | 应用 | 包名 | 版本 | 模型 | APK | SHA-256 |
 |---|---|---|---|---|---|
-| **HyTrans 离线翻译** | `com.hytrans.app` | 1.9.16 (versionCode 37) | 轻量 APK（无模型）；导入 `HyTrans-FullPack-1.0.0.zip`（Hy-MT3 + SenseVoice + OCR + Parakeet CPU） | `dist/HyTrans-1.9.16-debug.apk`（约 90 MiB） | `c18badbfc84c805b67185cd3eb854008fcf3a77171df4c002a21136d380583ff` |
-| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.4.12 (versionCode 27) | 轻量 APK（含 QNN 运行库，无模型）；导入 `VoxTrans-FullPack-1.0.0.zip`（VoxNexus + SenseVoice + OCR + Parakeet CPU + Parakeet QNN 条件文件） | `dist/VoxTrans-1.4.12-debug.apk`（约 135 MiB） | `21e183fd8b21856e59af4e09ee811ab830ed488b9b68b36a1f709493d1c063f6` |
+| **HyTrans 离线翻译** | `com.hytrans.app` | 1.9.18 (versionCode 39) | 轻量 APK（无模型）；导入 `HyTrans-FullPack-1.0.0.zip`（Hy-MT3 + SenseVoice + OCR + Parakeet CPU） | `dist/HyTrans-1.9.18-debug.apk`（约 90 MiB） | `ba7e23023f557f723cb799e579eb947dfefbcf7d918bb5ef26b6f461a519a2b3` |
+| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.4.14 (versionCode 29) | 轻量 APK（含 QNN 运行库，无模型）；导入 `VoxTrans-FullPack-1.0.0.zip`（VoxNexus + SenseVoice + OCR + Parakeet CPU + Parakeet QNN 条件文件） | `dist/VoxTrans-1.4.14-debug.apk`（约 135 MiB） | `a34e04a52af5a6ac783cdfc4598b21cf314500809cdf29558158bf13d605862b` |
 
 - 两个 APK 均已通过 `zipalign -c -P 16 4` 校验，并使用同一 `keystore/debug.keystore` 调试签名，可同时安装在同一台设备。
 - 真机验收记录基于上一验收版本 1.9.14 / 1.4.10（骁龙验证机已安装：`com.hytrans.app` 1.9.14、`com.hytrans.vox` 1.4.10；两个 App 均已通过「导入模型包」分别导入对应 FullPack（HyTrans 2.11 GB / VoxTrans 1.74 GB）：逐文件 SHA-256 校验通过，导入后模型/ASR/OCR/引擎就绪并完成翻译冒烟（VoxTrans 0.52–0.86s；HyTrans 0.29s / 37.9 tok/s）；完整模型包已放在设备 `/sdcard/Download/HyTrans-Packs/`。`dist/` 上一版本 APK 已推送到 `/sdcard/Download/`。v1.9.15 / v1.4.11 为标签页合并与模型包入口 UI 调整版本；v1.9.16 / v1.4.12 为 MITNC-1.0 许可证与“开源大模型辅助生成”说明更新版本；两者均通过构建、页面级/发布校验，本次未连接真机复测。
