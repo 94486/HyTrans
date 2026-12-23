@@ -1,3 +1,25 @@
+## HyTrans v1.9.17 (versionCode 38) / VoxTrans v1.4.13 (versionCode 28)
+- **预热策略（按页面/语种）**：
+  - 进入语音浮层、切换到对讲页、对讲切换语种/交换语种/开始录音、进入 OCR 子页时后台预热对应引擎；ASR 按当前语种路由（不改 `langHint`），对讲预热双方语种；识别/录音/导入/模型包安装中跳过。
+  - Parakeet QNN 首次需 12–28 秒编译 NPU 缓存，仅在已有 context 时参与预热，后台不触发首次编译；VoxTrans 启动不预热 QNN。
+  - 预热前经内存门槛 `MemoryBudget.canPrewarm`（预留 512 MB）；可用内存读取失败（-1）放行。
+  - 预热成功发 silent 的 `asrReady/parakeetReady/ocrReady`，前端只刷新状态与渲染，不弹 toast、不打断进行中的任务；离开 OCR 页或预热期间已离开则释放，不驻留。
+- **`onTrimMemory` 驱逐与加载前内存准入**：
+  - `onTrimMemory` 在后台线程执行：`RUNNING_CRITICAL/COMPLETE` 激进驱逐（OCR → 非当前 ASR → 多余 Vox worker，保留 1 个）；其余级别常规驱逐（OCR、非目标 ASR、多余 worker）。不触碰翻译引擎，不打断录音/识别/进行中的 OCR。
+  - 新增 `MemoryBudget`（SenseVoice 512 / Parakeet CPU 800 / Parakeet QNN 1200 / OCR 256 MB，加载余量 256 MB）；`onBeforeEngineLoad` 回调 `ensureAdmission`，可用内存 < 估算需求 + 256 MB 时按同顺序驱逐但不阻断用户加载。
+  - `getDiagnostics()` 增加 `cores/lastTrimLevel/translationBusy/asrThreadsSense/asrThreadsParakeet/cpuTranslationOverlap/ocrViewActive`。
+- **并发阶段线程预算**：
+  - 新增 `ThreadBudget`：翻译线程按可见核心分配（≥8 核最多 4、6 核最多 3、更少 c-2）；ASR 串行取期望值不扣核，CPU 翻译并发（HyTrans 非 Hexagon / VoxTrans）时扣除翻译线程并为 ≥6 核预留 1 核（如 8 核 4+3+1、6 核 3+2+1）；Hexagon NPU 翻译不占 CPU 核不扣减；Parakeet QNN 记 0。
+  - JS 在 `voxTranslateText/streamChat` 以引用计数经 `Android.setTranslationBusy` 上报，`try/finally` 成对释放；`EngineCapabilities.tuned.threads` 改用 `ThreadBudget` 并新增 `cores`。
+  - 已加载 CPU ASR 线程数超过并发预算时，在该引擎下一次识别前重载为低线程（只降不升，QNN 不受影响，避免反复重载抖动）。
+- **综合审查修复**：
+  - Vox worker 池并发：`vxWorkers` 改访问序 LinkedHashMap 实现 LRU；翻译不再持全局锁做进程 I/O，worker 加独立锁与 closed 状态，驱逐/停止改为锁内摘除、锁外销毁并 `waitFor(500ms)` 后强杀。
+  - OCR 生命周期：`ensureOcrLoaded`/`runOcrImage`/延迟释放加 `ocrLock` 与状态原子化；下载/导入/模型包重置 OCR 统一走 `resetOcrEngineLocked()`；JS OCR 翻译在 `ensureEngineReady` 后与结果回调中检查是否仍在 OCR 页，避免离开后仍启动翻译。
+  - 语音：录音线程捕获本轮 `AudioRecord`/缓冲区局部引用并加 `recordGen` 代际校验；`asrImporting`/`modelPackImporting` 互斥覆盖 ASR/Parakeet/QNN 导入、下载与删除，下载 busy 标志改 `finally` 复位；关闭语音面板后迟到的 `asrError` 不再弹 toast/进入 error 态。
+  - 其他：release 包关闭 WebView 远程调试（仅 `FLAG_DEBUGGABLE` 开启）；`getExternalFilesDir` 为 null 时回退 `filesDir`；TTS 状态字段改 `volatile`；`STOP_ENGINE` 广播改后台执行避免 ANR；`readDocx` 限制 `word/document.xml` ≤32 MB 防压缩炸弹；下载 User-Agent 改用实际版本号。
+- **测试**：新增 `ThreadBudgetTest`、`MemoryBudgetTest`；`node --check`（app.js/ocr.js）、`./gradlew test`、双 flavor debug 构建与签名（`scripts/build-and-sign.ps1`）通过；真机本次未连接。
+- 产物：`dist/HyTrans-1.9.17-debug.apk`（SHA-256 `d9aab8af511f7ef602a21d153cbe0e3f1a616e83eb6c86339230d752c8ce566e`，94,433,338 字节 ≈ 90 MiB）、`dist/VoxTrans-1.4.13-debug.apk`（SHA-256 `166ca9ac73c963c6fbbec98c9f0350d56f355f7059cb9d09957fbaab0f3b1d34`，141,323,819 字节 ≈ 135 MiB）。
+
 ## HyTrans v1.9.16 (versionCode 37) / VoxTrans v1.4.12 (versionCode 27)
 - **开源协议切换为 MITNC-1.0（MIT + NO CLAUDE License）**：
   - 根目录 `LICENSE` 更新为官方 MITNC-1.0 条款（SPDX：`LicenseRef-MITNC-1.0`），版权人“略懂的大龙猫”；除 Anthropic, PBC 及其关联方、员工/代理、爬虫与训练/评测管线及 Claude 等产品外保留 MIT 式使用、修改、分发与商用授权。

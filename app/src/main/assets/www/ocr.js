@@ -104,6 +104,8 @@ function handleOcrResult(e) {
   }
   if (sc) sc.hidden = false;
   renderOcrUI();
+  // 用户已离开 OCR 页时不再自动启动翻译，避免后台空跑并占用 ocrTranslateAbort
+  if (typeof isOcrViewActive === 'function' && !isOcrViewActive()) return;
   doOcrTranslate();
 }
 function handleOcrError(msg) {
@@ -128,7 +130,10 @@ async function doOcrTranslate() {
     toast(e.message || '引擎尚未就绪');
     return;
   }
-  ocrTranslateAbort = new AbortController();
+  if (ocrTranslating) return;
+  if (typeof isOcrViewActive === 'function' && !isOcrViewActive()) return;
+  const abort = new AbortController();
+  ocrTranslateAbort = abort;
   ocrTranslating = true;
   ocrResult.source = source;
   ocrResult.translation = '';
@@ -144,7 +149,7 @@ async function doOcrTranslate() {
   try {
     const res = await translateText(source, {
       srcCode, tgtCode,
-      signal: ocrTranslateAbort.signal,
+      signal: abort.signal,
       onDelta: (piece, full) => {
         current = full;
         if (outText) { outText.textContent = full; followScrollBottom(outText); }
@@ -177,7 +182,7 @@ async function doOcrTranslate() {
     }
   } finally {
     ocrTranslating = false;
-    ocrTranslateAbort = null;
+    if (ocrTranslateAbort === abort) ocrTranslateAbort = null;
     if (outText) outText.classList.remove('streaming');
     renderOcrUI();
   }

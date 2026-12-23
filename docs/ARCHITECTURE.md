@@ -41,11 +41,13 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 |---|---|
 | `MainActivity.java` | Activity/WebView 初始化、Bridge、HyTrans llama-server 管理（CPU/Hexagon）、VoxTrans worker 池管理、ASR 录音与识别调度、模型包导入（v1.9.9）、Parakeet QNN 模型导入/删除、对讲事件、TTS、文件 IO、权限（v1.9.3 起统一 `hytrans-io` 线程池并接入崩溃日志） |
 | `ModelStore.java` | 模型目录/收集/复制、GGUF/ELF 校验、SHA-256 校验支持；Parakeet QNN 内部目录与能力探测（`parakeetQnnSupported/parakeetQnnReady/parakeetQnnContextReady/parakeetAvailable`）；模型 `bundled` 标记与跨 App HTP 广播请求 |
-| `AsrController.java` | 双 ASR 路由、懒加载/保留、长语音分段流式、Parakeet QNN 优先与 CPU 一次性回退（`loadParakeetEngine/recognizeParakeet`） |
+| `AsrController.java` | 双 ASR 路由、懒加载/保留、长语音分段流式、Parakeet QNN 优先与 CPU 一次性回退（`loadParakeetEngine/recognizeParakeet`）；`resolveEngineForLang` / `prewarmEngine` / `releaseExcept`；并发线程预算接入（CPU 翻译重叠时已加载引擎按新预算降线程重载） |
+| `ThreadBudget.java` | 纯逻辑线程预算：`translationThreads(cores,desired)`、`asrThreads(cores,translationThreads,desired,cpuTranslationOverlap)`；串行不扣核、CPU 并发时为 UI 预留 1 核（≥6 核） |
+| `MemoryBudget.java` | 纯逻辑内存估算与准入门槛：SenseVoice 512 / Parakeet CPU 800 / Parakeet QNN 1200 / OCR 256 MB；预热预留 512 MB、加载余量 256 MB |
 | `AsrRouting.java` | ASR 语言能力/路由纯逻辑（从 `assets/asr_routes.txt` 读取配置），供 `AsrController` 与 JVM 单测使用 |
 | `OcrDocxWriter.java` | OCR 译文 DOCX（OOXML ZIP）生成，纯 Java、可单测 |
 | `AppLogger.java` | 应用日志追加/轮转/尾部读取与崩溃堆栈格式化（`files/crash.log`） |
-| `EngineCapabilities.java` | SoC/加速能力探测（`hytrans.engine.v2`）：`hexagon{available,packaged,htpLib,reason}`、`backends:[cpu,hexagon]`、`tuned{threads:4,ctx:2048,temperature:0.7,topP:0.6,topK:20,repeatPenalty:1.05,maxTokens:2048}` |
+| `EngineCapabilities.java` | SoC/加速能力探测（`hytrans.engine.v2`）：`hexagon{available,packaged,htpLib,reason}`、`backends:[cpu,hexagon]`、`cores`、`tuned{threads(经 ThreadBudget),ctx:2048,temperature:0.7,topP:0.6,topK:20,repeatPenalty:1.05,maxTokens:2048}` |
 | `HexagonBackend.java` | 骁龙 Hexagon NPU 就绪检查：骁龙 SoC + `libggml-hexagon.so` + `libggml-htp-v*.so` 是否打包 |
 | `kotlin/com/hytrans/app/SenseVoiceEngine.kt` | SenseVoice `OfflineRecognizer` 单例封装（init / recognize / reset） |
 | `kotlin/com/hytrans/app/ParakeetEngine.kt` | Parakeet TDT 0.6B v3 CPU 封装（nativeOpen/nativeRun/nativeClose，串行调用；模型 16kHz float PCM） |
@@ -60,7 +62,7 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 | `assets/www/ocr.js` | OCR 页状态与逻辑：模型状态/下载进度、选图/拍照结果、识别文本、自动流式翻译、历史写入、TXT/MD/DOCX 导出 |
 | `assets/asr_routes.txt` | ASR 语言与路由单一配置（`sense=`/`parakeet=`）；Java 读取、JS 通过 `getAsrRoutingConfig()` 加载，默认值仅作离线兜底 |
 | `version.properties` | 单一版本来源；Gradle、构建脚本、发布校验读取，`getDeviceInfo().versionName` 注入关于页 |
-| `src/test/java/com/hytrans/app/*Test.java` | JVM 单测：`AsrRoutingTest`、`OcrDocxWriterTest`、`AppLoggerTest` |
+| `src/test/java/com/hytrans/app/*Test.java` | JVM 单测：`AsrRoutingTest`、`OcrDocxWriterTest`、`AppLoggerTest`、`ThreadBudgetTest`、`MemoryBudgetTest` |
 | `src/hymt/res/values/strings.xml` | `variant_mode=hymt`、品牌名/副标题 |
 | `src/voxnexus/res/values/strings.xml` | `variant_mode=voxnexus`、品牌名/副标题/关于标题 |
 | `src/hymt/jniLibs/arm64-v8a/` | 30 个 .so：llama.cpp CPU+Hexagon HTP、KleidiAI 7 变体、sherpa-onnx/ORT、parakeet_jni、ppocr_jni、OpenSSL、libc++ 等 |
@@ -151,6 +153,11 @@ MainActivity (Java，按 R.string.variant_mode 分支)
 - 模式隔离：`switchTab('ocr')` 兼容映射到「文档/OCR」并选中图片 OCR 子页；切换离开 OCR 子页时调用 `leaveOcrView()` 释放 OCR 引擎，**不再自动卸载** SenseVoice/Parakeet（v1.9.1 调整：性能够用，保留已加载 ASR 模型；`Android.releaseAsrEngines()` 仍保留为手动接口）；离开 OCR 页调用 `Android.releaseOcrEngine()` 释放 OCR 引擎（识别中跳过）。
 - 初始界面（v1.9.2）：修复 `.ocr-preview-wrap` 的 `display:flex` 覆盖 `hidden` 导致未选图时显示破图占位框的问题（新增 `.ocr-preview-wrap[hidden]{display:none}`）；选择区新增「拍照」按钮 `#btnOcrCamera` 与提示文案。
 - 模型管理：设置页「OCR 模型」卡 `#ocrBadge/#ocrDetail/#btnOcrDownload/#btnOcrImport`；`downloadOcrModel()` 从 ModelScope 顺序下载 4 个文件并发送 `ocrProgress {stage:'download',...}`；`importOcrModel()` 多选 SAF 文件按文件名归位（cls/textline_ori、rec、det、dict/.txt），进度事件 `stage:'import'`，完成发 `ocrReady`；错误发 `ocrError`。
+
+### 5.3 预热、内存准入与并发线程预算（v1.9.17 / v1.4.13 新增）
+- **预热**：JS 在进入语音浮层、切到对讲页/对讲切语种/开始对讲录音、OCR 子页时调用 `Android.prewarmAsr(lang)` / `Android.prewarmOcr()`；原生后台线程判断路由（`resolveEngineForLang`，不修改 `langHint`）、跳过录音/识别/导入/模型包安装中，QNN 仅在已有 NPU context 时预热（首次 12–28s 编译不在后台做），内存门槛 `MemoryBudget.canPrewarm`（预留 512 MB）通过后加载；预热成功发 silent 的 `asrReady/parakeetReady/ocrReady`，前端只更新状态不弹 toast。离开 OCR 页或预热期间已离开时释放，不驻留。
+- **`onTrimMemory` 与加载前准入**：`RUNNING_CRITICAL/COMPLETE` 触发激进驱逐（OCR → 非当前 ASR → Vox worker 保留 1 个；不碰翻译引擎、不打断录音/识别/OCR 识别中），其余级别触发常规驱逐（OCR、非目标 ASR、多余 worker）；引擎加载前经 `onBeforeEngineLoad` 回调 `ensureAdmission`，可用内存 < 估算需求 + 256 MB 时按同样顺序驱逐但不阻断用户加载；可用内存读取失败（-1）时放行。`getDiagnostics()` 输出 `cores/lastTrimLevel/translationBusy/asrThreadsSense/asrThreadsParakeet/cpuTranslationOverlap/ocrViewActive`。
+- **线程预算**：翻译线程 `ThreadBudget.translationThreads(cores,desired)`（≥8 核最多 4、6 核最多 3、更少 c-2）；ASR 串行取期望值（不扣核），CPU 翻译并发（HyTrans 非 Hexagon / VoxTrans）时 `ThreadBudget.asrThreads` 从总核数扣除翻译线程并为 ≥6 核预留 1 核；Hexagon NPU 翻译不占 CPU 核，不扣减；Parakeet QNN 为 HTP，`threadsFor` 返回 0。翻译忙碌由 JS 经 `Android.setTranslationBusy` 上报（引用计数成对）；已加载 CPU ASR 线程数超过并发预算时，在该引擎下一次识别前重载为低线程（只降不升，避免抖动）。
 
 ## 6. TTS / 对讲 / 文档
 

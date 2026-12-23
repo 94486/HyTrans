@@ -74,8 +74,11 @@ public final class EngineCapabilities {
             o.put("isQualcomm", isQualcomm());
             o.put("isMediaTek", isMediaTek());
 
+            int cores = Runtime.getRuntime().availableProcessors();
+            o.put("cores", cores);
             JSONObject tuned = new JSONObject();
-            tuned.put("threads", 4);
+            // 按可见核心预算下发翻译线程（8 核 4 / 6 核 3），与并发 ASR 预算配套
+            tuned.put("threads", ThreadBudget.translationThreads(cores, 4));
             tuned.put("ctx", 2048);
             tuned.put("temperature", 0.7);
             tuned.put("topP", 0.6);

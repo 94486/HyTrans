@@ -359,6 +359,9 @@ function setDocSubTab(sub, opts = {}) {
     refreshOcrStatus();
     syncOcrLangUI();
     renderOcrUI();
+    if (window.Android && typeof Android.prewarmOcr === 'function') {
+      try { Android.prewarmOcr(); } catch (e) { /* ignore */ }
+    }
   }
 }
 function switchTab(name) {
@@ -371,6 +374,7 @@ function switchTab(name) {
   if (activeTab === 'intercom' && name !== 'intercom') icLeave();
   if (prev === 'doc' && docSubTab === 'ocr' && name !== 'doc') leaveOcrView();
   activeTab = name;
+  if (name === 'intercom') prewarmIntercomLangs();
   $$('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + name));
   $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   const main = $('#main');
@@ -826,6 +830,28 @@ function makeAbortError() {
   e.name = 'AbortError';
   return e;
 }
+function prewarmAsrLang(lang) {
+  if (!window.Android || typeof Android.prewarmAsr !== 'function') return;
+  try { Android.prewarmAsr(lang || ''); } catch (e) { /* ignore */ }
+}
+function prewarmIntercomLangs() {
+  syncAsrEngineNative();
+  prewarmAsrLang(settings.icLangA);
+  prewarmAsrLang(settings.icLangB);
+}
+let translationBusyDepth = 0;
+function translationBusyEnter() {
+  translationBusyDepth++;
+  if (translationBusyDepth === 1 && window.Android && typeof Android.setTranslationBusy === 'function') {
+    try { Android.setTranslationBusy(true); } catch (e) { /* ignore */ }
+  }
+}
+function translationBusyLeave() {
+  translationBusyDepth = Math.max(0, translationBusyDepth - 1);
+  if (translationBusyDepth === 0 && window.Android && typeof Android.setTranslationBusy === 'function') {
+    try { Android.setTranslationBusy(false); } catch (e) { /* ignore */ }
+  }
+}
 async function voxTranslateText(text, opts = {}) {
   await ensureEngineReady();
   if (!window.Android || typeof Android.voxTranslate !== 'function') {
@@ -834,6 +860,8 @@ async function voxTranslateText(text, opts = {}) {
   const srcCode = opts.srcCode || (settings.source !== 'auto' ? settings.source : 'zh-CN');
   const tgtCode = opts.tgtCode || settings.target;
   const vs = voxCode(srcCode), vt = voxCode(tgtCode);
+  translationBusyEnter();
+  try {
   const join = ['zh-CN', 'zh-TW', 'yue', 'ja'].includes(tgtCode) ? '' : ' ';
   const signal = opts.signal;
   const checkAbort = () => { if (signal && signal.aborted) throw makeAbortError(); };
@@ -880,6 +908,9 @@ async function voxTranslateText(text, opts = {}) {
     }
   }
   return { text: full, timings: null, usage: null };
+  } finally {
+    translationBusyLeave();
+  }
 }
 async function translateText(text, opts = {}) {
   if (isVoxVariant()) return voxTranslateText(text, opts);
@@ -901,56 +932,61 @@ async function streamChat(prompt, opts = {}) {
     stream_options: { include_usage: true }
   };
   let resp;
+  translationBusyEnter();
   try {
-    resp = await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: opts.signal
-    });
-  } catch (e) {
-    if (e && e.name === 'AbortError') throw e;
-    throw new Error('无法连接本地推理引擎：' + (e && e.message ? e.message : e));
-  }
-  if (!resp.ok) {
-    let detail = '';
-    try { detail = (await resp.text()).slice(0, 240); } catch (e2) { /* ignore */ }
-    throw new Error(`推理请求失败（HTTP ${resp.status}）${detail ? '：' + detail : ''}`);
-  }
-  if (!resp.body) throw new Error('当前 WebView 不支持流式响应');
-  const reader = resp.body.getReader();
-  const decoder = new TextDecoder('utf-8');
-  let buffer = '';
-  let full = '';
-  let timings = null;
-  let usage = null;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let idx;
-    while ((idx = buffer.indexOf('\n')) >= 0) {
-      const line = buffer.slice(0, idx).trim();
-      buffer = buffer.slice(idx + 1);
-      if (!line.startsWith('data:')) continue;
-      const data = line.slice(5).trim();
-      if (!data || data === '[DONE]') continue;
-      let j;
-      try { j = JSON.parse(data); } catch (e) { continue; }
-      if (j.timings) timings = j.timings;
-      if (j.usage) usage = j.usage;
-      const choice = j.choices && j.choices[0];
-      if (choice) {
-        const delta = choice.delta || {};
-        const piece = (typeof delta.content === 'string') ? delta.content : '';
-        if (piece) {
-          full += piece;
-          if (opts.onDelta) opts.onDelta(piece, full);
+    try {
+      resp = await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: opts.signal
+      });
+    } catch (e) {
+      if (e && e.name === 'AbortError') throw e;
+      throw new Error('无法连接本地推理引擎：' + (e && e.message ? e.message : e));
+    }
+    if (!resp.ok) {
+      let detail = '';
+      try { detail = (await resp.text()).slice(0, 240); } catch (e2) { /* ignore */ }
+      throw new Error(`推理请求失败（HTTP ${resp.status}）${detail ? '：' + detail : ''}`);
+    }
+    if (!resp.body) throw new Error('当前 WebView 不支持流式响应');
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let full = '';
+    let timings = null;
+    let usage = null;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, idx).trim();
+        buffer = buffer.slice(idx + 1);
+        if (!line.startsWith('data:')) continue;
+        const data = line.slice(5).trim();
+        if (!data || data === '[DONE]') continue;
+        let j;
+        try { j = JSON.parse(data); } catch (e) { continue; }
+        if (j.timings) timings = j.timings;
+        if (j.usage) usage = j.usage;
+        const choice = j.choices && j.choices[0];
+        if (choice) {
+          const delta = choice.delta || {};
+          const piece = (typeof delta.content === 'string') ? delta.content : '';
+          if (piece) {
+            full += piece;
+            if (opts.onDelta) opts.onDelta(piece, full);
+          }
         }
       }
     }
+    return { text: full, timings, usage };
+  } finally {
+    translationBusyLeave();
   }
-  return { text: full, timings, usage };
 }
 
 /* ================= 文本翻译 ================= */
@@ -1481,6 +1517,7 @@ function icSetLang(side, code) {
   icInterrupt();
   icResetPanels();
   icSyncLangUI();
+  if (activeTab === 'intercom') prewarmIntercomLangs();
   toast(`我：${icLang(settings.icLangA).zh} ↔ 对方：${icLang(settings.icLangB).zh}`);
 }
 function icSwapLangs() {
@@ -1491,6 +1528,7 @@ function icSwapLangs() {
   icInterrupt();
   icResetPanels();
   icSyncLangUI();
+  if (activeTab === 'intercom') prewarmIntercomLangs();
   toast('已交换双方语言');
 }
 function icLeave() {
@@ -1522,6 +1560,7 @@ function icStartRecording(side) {
   try {
     if (typeof Android.setAsrEngine === 'function') Android.setAsrEngine(settings.asrEngine || 'auto');
     if (typeof Android.setAsrLang === 'function') Android.setAsrLang(langHint);
+    prewarmAsrLang(langHint);
     Android.startIntercomInput(side);
   } catch (e) { icFail(side, String(e)); }
 }
@@ -1825,6 +1864,10 @@ window.onNativeEvent = function (e) {
       updateAsrProgress(e);
       break;
     case 'asrReady':
+      if (e.silent) {
+        if (e.status) { asrStatus = { ...asrStatus, ...e.status }; renderAsrUI(); }
+        break;
+      }
       asrTaskBusy = false;
       transferState.asr = null;
       hideAsrProgress();
@@ -1841,6 +1884,11 @@ window.onNativeEvent = function (e) {
       updateParakeetProgress(e);
       break;
     case 'parakeetReady':
+      if (e.silent) {
+        if (e.status) { parakeetStatus = { ...parakeetStatus, ...e.status }; }
+        renderParakeetUI();
+        break;
+      }
       parakeetTaskBusy = false;
       transferState.parakeet = null;
       hideParakeetProgress();
@@ -1866,6 +1914,11 @@ window.onNativeEvent = function (e) {
       updateOcrProgress(e);
       break;
     case 'ocrReady':
+      if (e.silent) {
+        if (e.status) { ocrStatus = { ...ocrStatus, ...e.status }; }
+        renderOcrUI();
+        break;
+      }
       ocrTaskBusy = false;
       transferState.ocr = null;
       hideOcrModelProgress();
@@ -2230,6 +2283,7 @@ function openVoicePanel() {
   try {
     if (typeof Android.setAsrEngine === 'function') Android.setAsrEngine(settings.asrEngine || 'auto');
     if (typeof Android.setAsrLang === 'function') Android.setAsrLang(langHint);
+    prewarmAsrLang(langHint);
     Android.startVoiceInput();
   } catch (e) { handleAsrError(String(e)); }
 }
@@ -2324,15 +2378,22 @@ function handleAsrResult(e) {
 }
 function handleAsrError(msg) {
   clearVoiceTimer();
+  let text = msg || '语音识别失败';
+  if (text.includes('模型下载失败')) text += '（可改用「导入」本地导入）';
+  if (!voicePanelOpen) {
+    // 语音面板已关闭（取消/已离开）时迟到的错误：只复位状态，不弹 toast、不进入 error 态
+    voiceIgnoreResult = false;
+    voiceUiState = 'idle';
+    setVoicePartial('');
+    setMicClass('');
+    return;
+  }
+  if (voiceIgnoreResult) { voiceIgnoreResult = false; return; }
   voiceUiState = 'error';
   setVoicePartial('');
   setMicClass('');
-  let text = msg || '语音识别失败';
-  if (text.includes('模型下载失败')) text += '（可改用「导入」本地导入）';
-  if (voicePanelOpen) {
-    setVoiceStatus('未能完成识别');
-    showVoiceError(text);
-  }
+  setVoiceStatus('未能完成识别');
+  showVoiceError(text);
   toast(text, 3200);
 }
 function handleFileText(e) {

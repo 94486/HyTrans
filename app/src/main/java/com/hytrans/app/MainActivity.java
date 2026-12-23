@@ -9,6 +9,7 @@ import android.content.ClipData;
 import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.ClipboardManager;
+import android.content.ComponentCallbacks2;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -159,13 +160,16 @@ public class MainActivity extends Activity {
     private File serverLog;
 
     private final Object vxLock = new Object();
-    private final LinkedHashMap<String, VxWorker> vxWorkers = new LinkedHashMap<>();
+    // accessOrder=true：按最近使用排序，容量超限时头部即 LRU（最久未用）
+    private final LinkedHashMap<String, VxWorker> vxWorkers = new LinkedHashMap<>(8, 0.75f, true);
 
     private static class VxWorker {
         Process process;
         BufferedWriter stdin;
         BufferedReader stdout;
         volatile String lastError = "";
+        final Object lock = new Object();
+        volatile boolean closed = false;
     }
 
     private static class ModelPackFile {
@@ -194,13 +198,18 @@ public class MainActivity extends Activity {
     private volatile boolean ocrLoaded = false;
     private volatile boolean ocrRunning = false;
     private volatile boolean ocrDownloading = false;
+    private final Object ocrLock = new Object();
+    private volatile boolean ocrViewActive = false;
+    private volatile boolean pendingOcrRelease = false;
+    private volatile boolean translationBusy = false;
+    private volatile int lastTrimLevel = 0;
     private Uri pendingOcrCameraUri;
 
     private TextToSpeech tts;
-    private boolean ttsReady = false;
-    private boolean ttsInitFailed = false;
-    private String pendingSpeakText;
-    private String pendingSpeakLang;
+    private volatile boolean ttsReady = false;
+    private volatile boolean ttsInitFailed = false;
+    private volatile String pendingSpeakText;
+    private volatile String pendingSpeakLang;
     private PowerManager.WakeLock wakeLock;
 
     private AudioRecord audioRecord;
@@ -210,6 +219,8 @@ public class MainActivity extends Activity {
     private ByteArrayOutputStream pcmBuffer;
     private volatile boolean asrBusy = false;
     private volatile boolean parakeetDownloading = false;
+    private volatile boolean asrImporting = false;
+    private volatile int recordGen = 0;
     private volatile boolean parakeetQnnImporting = false;
     private volatile boolean modelPackImporting = false;
     private volatile String asrStateStr = "idle";
@@ -229,6 +240,11 @@ public class MainActivity extends Activity {
             if (message != null && !message.isEmpty()) {
                 mainHandler.post(() -> toast(message));
             }
+        }
+
+        @Override
+        public void onBeforeEngineLoad(String engine, long estimatedMb) {
+            ensureAdmission(estimatedMb, engine);
         }
 
         @Override
@@ -296,7 +312,10 @@ public class MainActivity extends Activity {
             s.setAlgorithmicDarkeningAllowed(false);
         }
         if (Build.VERSION.SDK_INT >= 30) {
-            WebView.setWebContentsDebuggingEnabled(true);
+            // 仅调试包开启 WebView 远程调试；release 包关闭，避免本地页面被外部调试
+            if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+                WebView.setWebContentsDebuggingEnabled(true);
+            }
         }
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.setWebViewClient(new WebViewClient());
@@ -322,6 +341,15 @@ public class MainActivity extends Activity {
     }
 
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
+    private String appVersionName() {
+        try {
+            String v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return v == null ? "" : v;
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
     private void registerHtpPeerReceiver() {
         if (htpPeerReceiver != null) return;
         htpPeerReceiver = new BroadcastReceiver() {
@@ -333,9 +361,12 @@ public class MainActivity extends Activity {
                     if (asrController != null) asrController.releaseParakeetQnn();
                 } else if ("com.hytrans.app.action.STOP_ENGINE".equals(action)) {
                     if (!isVoxVariant() && EngineCapabilities.BACKEND_HEXAGON.equals(activeBackend)) {
-                        serverGen.incrementAndGet();
-                        stopServerInternal();
-                        emitStatus();
+                        // stopServerInternal 内部会 waitFor 等待服务退出，放后台线程避免阻塞广播主线程（ANR）
+                        runIo(() -> {
+                            serverGen.incrementAndGet();
+                            stopServerInternal();
+                            emitStatus();
+                        });
                     }
                 }
             }
@@ -429,6 +460,188 @@ public class MainActivity extends Activity {
             ioExecutor.execute(task);
         } catch (Throwable ignored) {
         }
+    }
+
+    // ---------------- 多模型内存准入 / 驱逐 / 预热 ----------------
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        lastTrimLevel = level;
+        if (level == ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+                || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+            // 极高压力 / 后台清理：释放全部可驱逐 ASR（非录音态）+ OCR + 多余 worker
+            runIo(() -> evictEvictable(true));
+        } else if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+                || level == ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+                || level == ComponentCallbacks2.TRIM_MEMORY_MODERATE
+                || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+                || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE) {
+            runIo(() -> evictEvictable(false));
+        }
+    }
+
+    /** 当前可用内存（MB）；读取失败返回 -1。 */
+    private long availableMemMb() {
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            return mi.availMem / (1024L * 1024L);
+        } catch (Throwable e) {
+            return -1;
+        }
+    }
+
+    private boolean memoryAllowsPrewarm(long needMb) {
+        return MemoryBudget.canPrewarm(availableMemMb(), needMb);
+    }
+
+    private volatile String lastPrewarmLang = "";
+
+    private String currentRouteEngine() {
+        if (asrController == null) return "none";
+        String hint = lastPrewarmLang;
+        if (hint == null || hint.isEmpty()) hint = asrController.getLangHint();
+        return asrController.resolveEngineForLang(hint);
+    }
+
+    /** 释放 OCR 引擎并通知前端 loaded 状态；识别中则延迟到识别结束。 */
+    private void releaseOcrInternal() {
+        synchronized (ocrLock) {
+            if (ocrRunning) {
+                pendingOcrRelease = true;
+                return;
+            }
+            try { OcrEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+            ocrLoaded = false;
+            pendingOcrRelease = false;
+        }
+        emitOcrReady(true);
+    }
+
+    /** 只保留最近使用的 keep 个 VoxNexus worker（vxWorkers 为 accessOrder LRU）。 */
+    private void trimVoxWorkers(int keep) {
+        int k = Math.max(0, keep);
+        List<VxWorker> victims = new ArrayList<>();
+        synchronized (vxLock) {
+            while (vxWorkers.size() > k) {
+                java.util.Iterator<java.util.Map.Entry<String, VxWorker>> it = vxWorkers.entrySet().iterator();
+                if (!it.hasNext()) break;
+                java.util.Map.Entry<String, VxWorker> e = it.next();
+                victims.add(e.getValue());
+                it.remove();
+            }
+        }
+        // 锁外销毁：等待该 worker 上在途翻译结束后再关闭，不阻塞其他 worker
+        for (VxWorker w : victims) destroyVoxWorker(w);
+    }
+
+    private void destroyVoxWorker(VxWorker w) {
+        if (w == null) return;
+        synchronized (w.lock) {
+            w.closed = true;
+            try { w.stdin.close(); } catch (Exception ignored) {}
+            try { w.process.destroy(); } catch (Exception ignored) {}
+        }
+        try {
+            if (!w.process.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS)) w.process.destroyForcibly();
+        } catch (Exception ignored) {
+            try { w.process.destroyForcibly(); } catch (Exception ignored2) {}
+        }
+    }
+
+    /**
+     * 驱逐可驱逐档：OCR → 非当前语种 ASR → 多余 Vox worker；翻译引擎（llama-server / 1 个 vox worker）不动。
+     * aggressive=true 时释放全部 ASR（仅空闲态生效，录音/识别中不打断）。
+     */
+    private void evictEvictable(boolean aggressive) {
+        if (ocrLoaded || pendingOcrRelease) releaseOcrInternal();
+        boolean asrEvicted = false;
+        if (asrController != null && !recording && !asrBusy) {
+            if (aggressive) {
+                asrController.release();
+                asrEvicted = true;
+            } else {
+                String keep = currentRouteEngine();
+                if ("none".equals(keep)) keep = "";
+                asrController.releaseExcept(keep);
+                asrEvicted = true;
+            }
+        }
+        trimVoxWorkers(1);
+        if (asrEvicted) {
+            emitAsrReady(true);
+            emitParakeetReady(true);
+        }
+    }
+
+    /**
+     * 加载模型前的内存准入：可用内存 < 需求 + 余量时按可驱逐顺序释放，直到满足。
+     * 不阻断用户主动加载（驱逐后仍继续），仅避免不必要的双模型同时驻留。
+     */
+    private void ensureAdmission(long needMb, String keepEngine) {
+        if (needMb <= 0 || !MemoryBudget.needEvictBeforeLoad(availableMemMb(), needMb)) return;
+        if (ocrLoaded && !"ocr".equals(keepEngine)) {
+            releaseOcrInternal();
+            if (!MemoryBudget.needEvictBeforeLoad(availableMemMb(), needMb)) return;
+        }
+        if (asrController != null && !recording && !asrBusy) {
+            if (!"sensevoice".equals(keepEngine) && asrController.isSenseLoaded()) {
+                asrController.resetSenseVoice();
+                if (!MemoryBudget.needEvictBeforeLoad(availableMemMb(), needMb)) return;
+            }
+            if (!"parakeet".equals(keepEngine) && asrController.isParakeetLoaded()) {
+                asrController.resetParakeet();
+                if (!MemoryBudget.needEvictBeforeLoad(availableMemMb(), needMb)) return;
+            }
+        }
+        if (MemoryBudget.needEvictBeforeLoad(availableMemMb(), needMb)) trimVoxWorkers(1);
+    }
+
+    /** 进入语音/对讲页时的 ASR 预热：按语种独立解析路由，不修改请求路由与 langHint。 */
+    private void prewarmAsrInternal(String lang) {
+        if (asrController == null || recording || asrBusy || asrImporting || modelPackImporting || parakeetDownloading) return;
+        if (lang != null && !lang.isEmpty()) lastPrewarmLang = lang;
+        String engine = asrController.resolveEngineForLang(lang);
+        if ("none".equals(engine) || asrController.isEngineLoaded(engine)) return;
+        boolean parakeet = "parakeet".equals(engine);
+        boolean qnn = parakeet && asrController.willUseQnn();
+        // QNN 首次需要 12–28s 编译 NPU context，且加载前会请求停止 HyTrans Hexagon：不在后台预热
+        if (qnn && !modelStore.parakeetQnnContextReady()) return;
+        long need = MemoryBudget.estimateAsrMb(parakeet, qnn);
+        if (!memoryAllowsPrewarm(need)) return;
+        String err = asrController.prewarmEngine(engine);
+        if (err != null && !err.isEmpty()) return;
+        if (recording || asrBusy) return;
+        emitAsrReady(true);
+        emitParakeetReady(true);
+    }
+
+    /** 进入 OCR 子页时的预热（后台线程调用）。 */
+    private void prewarmOcrInternal() {
+        if (!ocrViewActive || ocrLoaded || ocrRunning || ocrDownloading || modelPackImporting) return;
+        if (recording || asrBusy) return;
+        if (modelStore == null || !modelStore.ocrReady()) return;
+        if (!memoryAllowsPrewarm(MemoryBudget.OCR_MB)) return;
+        String err = ensureOcrLoaded();
+        if (err != null && !err.isEmpty()) return;
+        if (!ocrViewActive) {
+            // 预热期间用户已离开 OCR 页：立刻释放，避免驻留
+            releaseOcrInternal();
+            return;
+        }
+        emitOcrReady(true);
+    }
+
+    /** 翻译请求忙碌状态 → 更新 ASR 并发线程预算（仅 CPU 翻译并发时扣核）。 */
+    private void updateAsrThreadBudget() {
+        if (asrController == null) return;
+        boolean vox = isVoxVariant();
+        boolean cpuTranslation = vox || !EngineCapabilities.BACKEND_HEXAGON.equals(activeBackend);
+        boolean overlap = translationBusy && cpuTranslation;
+        int transThreads = vox ? 1 : Math.max(1, activeThreads);
+        asrController.setTranslationOverlap(overlap, transThreads);
     }
 
     private void installCrashHandler() {
@@ -889,6 +1102,8 @@ public class MainActivity extends Activity {
     }
 
     private void stopServerInternal() {
+        translationBusy = false;
+        updateAsrThreadBudget();
         stopVoxWorkers();
         Process p = serverProcess;
         serverProcess = null;
@@ -950,20 +1165,39 @@ public class MainActivity extends Activity {
     }
 
     private void stopVoxWorkers() {
+        List<VxWorker> victims;
         synchronized (vxLock) {
-            for (VxWorker w : vxWorkers.values()) {
-                try {
-                    w.stdin.close();
-                } catch (Exception ignored) {
-                }
-                try {
-                    w.process.destroy();
-                    if (!w.process.waitFor(800, java.util.concurrent.TimeUnit.MILLISECONDS)) w.process.destroyForcibly();
-                } catch (Exception ignored) {
-                }
-            }
+            victims = new ArrayList<>(vxWorkers.values());
             vxWorkers.clear();
         }
+        for (VxWorker w : victims) destroyVoxWorker(w);
+    }
+
+    /** 取/建对应语言对的 worker；超限时按 LRU 移出映射并在锁外销毁被驱逐者。 */
+    private VxWorker acquireVoxWorker(String key, String src, String tgt) throws Exception {
+        List<VxWorker> victims = new ArrayList<>();
+        VxWorker w;
+        synchronized (vxLock) {
+            w = vxWorkers.get(key);
+            if (w != null && !w.process.isAlive()) {
+                vxWorkers.remove(key);
+                victims.add(w);
+                w = null;
+            }
+            if (w == null) {
+                while (vxWorkers.size() >= 4) {
+                    Iterator<Map.Entry<String, VxWorker>> it = vxWorkers.entrySet().iterator();
+                    if (!it.hasNext()) break;
+                    Map.Entry<String, VxWorker> e = it.next();
+                    victims.add(e.getValue());
+                    it.remove();
+                }
+                w = startVoxWorker(src, tgt);
+                vxWorkers.put(key, w);
+            }
+        }
+        for (VxWorker v : victims) destroyVoxWorker(v);
+        return w;
     }
 
     private String voxTranslateInternal(String text, String src, String tgt) {
@@ -976,55 +1210,42 @@ public class MainActivity extends Activity {
                 return o.toString();
             }
             String key = src + "->" + tgt;
-            synchronized (vxLock) {
-                VxWorker w = vxWorkers.get(key);
-                if (w != null && !w.process.isAlive()) {
+            // 不在全局 vxLock 内做进程 I/O：仅按 worker 加锁串行化，避免单个慢请求阻塞其他语言对与内存裁剪
+            for (int attempt = 0; attempt < 2; attempt++) {
+                VxWorker w = acquireVoxWorker(key, src, tgt);
+                synchronized (w.lock) {
+                    if (w.closed) continue;
                     try {
-                        w.process.destroyForcibly();
-                    } catch (Exception ignored) {
-                    }
-                    vxWorkers.remove(key);
-                    w = null;
-                }
-                if (w == null) {
-                    while (vxWorkers.size() >= 4) {
-                        Iterator<Map.Entry<String, VxWorker>> it = vxWorkers.entrySet().iterator();
-                        if (!it.hasNext()) break;
-                        Map.Entry<String, VxWorker> e = it.next();
-                        try {
-                            e.getValue().stdin.close();
-                        } catch (Exception ignored) {
+                        w.lastError = "";
+                        w.stdin.write(line);
+                        w.stdin.write('\n');
+                        w.stdin.flush();
+                        String out = w.stdout.readLine();
+                        if (out == null || (out.isEmpty() && !line.isEmpty())) {
+                            Thread.sleep(80);
+                            String err = w.lastError == null ? "" : w.lastError;
+                            w.closed = true;
+                            synchronized (vxLock) { vxWorkers.remove(key, w); }
+                            try { w.stdin.close(); } catch (Exception ignored) {}
+                            try { w.process.destroyForcibly(); } catch (Exception ignored) {}
+                            o.put("ok", false);
+                            o.put("error", err.isEmpty() ? (out == null ? "VoxNexus 引擎已退出" : "VoxNexus 翻译失败") : err);
+                            return o.toString();
                         }
-                        try {
-                            e.getValue().process.destroy();
-                        } catch (Exception ignored) {
-                        }
-                        it.remove();
+                        o.put("ok", true);
+                        o.put("text", out);
+                        return o.toString();
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        o.put("ok", false);
+                        o.put("error", "VoxNexus 翻译被中断");
+                        return o.toString();
                     }
-                    w = startVoxWorker(src, tgt);
-                    vxWorkers.put(key, w);
                 }
-                w.lastError = "";
-                w.stdin.write(line);
-                w.stdin.write('\n');
-                w.stdin.flush();
-                String out = w.stdout.readLine();
-                if (out == null || (out.isEmpty() && !line.isEmpty())) {
-                    Thread.sleep(80);
-                    String err = w.lastError == null ? "" : w.lastError;
-                    vxWorkers.remove(key);
-                    try {
-                        w.process.destroyForcibly();
-                    } catch (Exception ignored) {
-                    }
-                    o.put("ok", false);
-                    o.put("error", err.isEmpty() ? (out == null ? "VoxNexus 引擎已退出" : "VoxNexus 翻译失败") : err);
-                    return o.toString();
-                }
-                o.put("ok", true);
-                o.put("text", out);
-                return o.toString();
             }
+            o.put("ok", false);
+            o.put("error", "VoxNexus 引擎正在重启，请重试");
+            return o.toString();
         } catch (Exception e) {
             try {
                 o.put("ok", false);
@@ -1073,9 +1294,14 @@ public class MainActivity extends Activity {
     }
 
     private void emitParakeetReady() {
+        emitParakeetReady(false);
+    }
+
+    private void emitParakeetReady(boolean silent) {
         try {
             JSONObject o = new JSONObject();
             o.put("type", "parakeetReady");
+            if (silent) o.put("silent", true);
             o.put("status", parakeetJson());
             emit(o);
         } catch (Exception ignored) {
@@ -1145,9 +1371,14 @@ public class MainActivity extends Activity {
     }
 
     private void emitAsrReady() {
+        emitAsrReady(false);
+    }
+
+    private void emitAsrReady(boolean silent) {
         try {
             JSONObject o = new JSONObject();
             o.put("type", "asrReady");
+            if (silent) o.put("silent", true);
             o.put("status", asrJson());
             emit(o);
         } catch (Exception ignored) {
@@ -1188,6 +1419,12 @@ public class MainActivity extends Activity {
             emitAsrError("未获得麦克风权限", ic);
             return;
         }
+        if (asrImporting || modelPackImporting) {
+            String ic = intercomSide;
+            intercomSide = null;
+            emitAsrError("正在处理语音模型，请稍候再试", ic);
+            return;
+        }
         try {
             int minBuf = AudioRecord.getMinBufferSize(ASR_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
             int bufSize = Math.max(minBuf * 2, 3200);
@@ -1210,21 +1447,27 @@ public class MainActivity extends Activity {
             recordStartedAt = System.currentTimeMillis();
             asrStateStr = "recording";
             audioRecord.startRecording();
+            // 捕获本轮录音的局部引用与代次：即使旧线程在 stop() 后滞留，也不会读新录音或写到新缓冲
+            final AudioRecord rec = audioRecord;
+            final ByteArrayOutputStream recBuf = pcmBuffer;
+            final String recSide = intercomSide;
+            final int gen = ++recordGen;
             recordThread = new Thread(() -> {
                 byte[] buf = new byte[3200];
                 int total = 0;
                 boolean speech = false;
                 int silenceFrames = 0;
-                while (recording && total < ASR_SAMPLE_RATE * 2 * 60) {
+                while (recording && gen == recordGen && total < ASR_SAMPLE_RATE * 2 * 60) {
                     int n;
                     try {
-                        n = audioRecord.read(buf, 0, buf.length);
+                        n = rec.read(buf, 0, buf.length);
                     } catch (Exception ex) {
                         break;
                     }
                     if (n <= 0) continue;
+                    if (gen != recordGen) break;
                     double rms = 0;
-                    if (asrController.hasActiveStream() || intercomSide != null) {
+                    if (gen == recordGen && asrController.hasActiveStream()) {
                         double sum = 0;
                         int cnt = n / 2;
                         for (int i = 0; i + 1 < n; i += 2) {
@@ -1233,14 +1476,14 @@ public class MainActivity extends Activity {
                         }
                         rms = cnt > 0 ? Math.sqrt(sum / cnt) : 0;
                     }
-                    synchronized (pcmBuffer) {
-                        pcmBuffer.write(buf, 0, n);
+                    synchronized (recBuf) {
+                        recBuf.write(buf, 0, n);
                         total += n;
-                        if (asrController.hasActiveStream()) {
-                            asrController.processFrame(pcmBuffer, total, rms);
+                        if (gen == recordGen && asrController.hasActiveStream()) {
+                            asrController.processFrame(recBuf, total, rms);
                         }
                     }
-                    if (intercomSide != null) {
+                    if (recSide != null) {
                         if (rms > 450.0) {
                             speech = true;
                             silenceFrames = 0;
@@ -1250,14 +1493,14 @@ public class MainActivity extends Activity {
                         // 对讲模式：说完停顿约 1.1 秒自动结束；单句最长 20 秒
                         if ((speech && silenceFrames >= 11) || total >= ASR_SAMPLE_RATE * 2 * 20) {
                             mainHandler.post(() -> {
-                                if (recording) stopVoiceInputInternal();
+                                if (recording && gen == recordGen) stopVoiceInputInternal();
                             });
                             break;
                         }
                     }
                     if (total >= ASR_SAMPLE_RATE * 2 * 60) {
                         mainHandler.post(() -> {
-                            if (recording) stopVoiceInputInternal();
+                            if (recording && gen == recordGen) stopVoiceInputInternal();
                         });
                         break;
                     }
@@ -1340,7 +1583,7 @@ public class MainActivity extends Activity {
         String lang = asrController.getRequestLang();
         try {
             float[] samples = AsrController.pcmToSamples(pcm);
-            if (!asrController.isEngineLoaded(engine)) {
+            if (!asrController.isEngineLoaded(engine) || asrController.needsThreadReload(engine)) {
                 asrStateStr = "loading";
                 emitAsrState("loading", icSide);
                 String err = asrController.ensureEngineLoaded(engine);
@@ -1383,10 +1626,11 @@ public class MainActivity extends Activity {
     }
 
     private void importAsrFiles(List<Uri> uris) {
-        if (recording || asrBusy || parakeetDownloading || parakeetQnnImporting) {
+        if (recording || asrBusy || parakeetDownloading || parakeetQnnImporting || asrImporting || modelPackImporting) {
             emitAsrError("正在处理语音或模型，请稍候");
             return;
         }
+        asrImporting = true;
         try {
             boolean any = false;
             for (Uri uri : uris) {
@@ -1453,14 +1697,17 @@ public class MainActivity extends Activity {
             emitAsrReady();
         } catch (Exception e) {
             emitAsrError("导入语音模型失败：" + e.getMessage());
+        } finally {
+            asrImporting = false;
         }
     }
 
     private void importParakeetUri(Uri uri) {
-        if (recording || asrBusy || parakeetDownloading || parakeetQnnImporting) {
+        if (recording || asrBusy || parakeetDownloading || parakeetQnnImporting || asrImporting || modelPackImporting) {
             emitParakeetError("正在处理语音或模型，请稍候");
             return;
         }
+        asrImporting = true;
         File tmp = null;
         try {
             String display = queryDisplayName(uri);
@@ -1516,6 +1763,7 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             emitParakeetError("导入外语语音模型失败：" + e.getMessage());
         } finally {
+            asrImporting = false;
             if (tmp != null && tmp.exists()) tmp.delete();
         }
     }
@@ -1530,7 +1778,7 @@ public class MainActivity extends Activity {
             conn.setInstanceFollowRedirects(true);
             conn.setConnectTimeout(20_000);
             conn.setReadTimeout(60_000);
-            conn.setRequestProperty("User-Agent", "HyTrans/1.1 Android");
+            conn.setRequestProperty("User-Agent", "HyTrans/" + appVersionName() + " Android");
             int code = conn.getResponseCode();
             if (code != 200) throw new IOException("HTTP " + code);
             long total = conn.getContentLengthLong();
@@ -1596,10 +1844,11 @@ public class MainActivity extends Activity {
     }
 
     private void importParakeetQnnFiles(List<Uri> uris) {
-        if (recording || asrBusy || parakeetDownloading || parakeetQnnImporting) {
+        if (recording || asrBusy || parakeetDownloading || parakeetQnnImporting || asrImporting || modelPackImporting) {
             emitParakeetError("正在处理语音或模型，请稍候");
             return;
         }
+        asrImporting = true;
         parakeetQnnImporting = true;
         try {
             File dir = modelStore.parakeetQnnDir();
@@ -1694,13 +1943,14 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             emitParakeetError("导入 Parakeet QNN 模型失败：" + e.getMessage());
         } finally {
+            asrImporting = false;
             parakeetQnnImporting = false;
         }
     }
 
     private void downloadParakeetInternal() {
-        if (parakeetDownloading || parakeetQnnImporting) {
-            emitParakeetError("正在下载外语语音模型，请稍候");
+        if (parakeetDownloading || parakeetQnnImporting || asrImporting || modelPackImporting) {
+            emitParakeetError("正在处理语音模型，请稍候");
             return;
         }
         if (recording || asrBusy) {
@@ -1708,15 +1958,17 @@ public class MainActivity extends Activity {
             return;
         }
         parakeetDownloading = true;
+        boolean ok = false;
         try {
             downloadParakeetFile(PARAKEET_MODEL_URL, modelStore.parakeetModelFile(), PARAKEET_MODEL_NAME, PARAKEET_MODEL_SIZE);
             if (asrController != null) asrController.resetParakeet();
-            parakeetDownloading = false;
-            emitParakeetReady();
+            ok = true;
         } catch (Exception e) {
-            parakeetDownloading = false;
             emitParakeetError("外语语音模型下载失败：" + e.getMessage());
+        } finally {
+            parakeetDownloading = false;
         }
+        if (ok) emitParakeetReady();
     }
 
     private void downloadAsrFile(String url, File dst, String displayName, long expectedSize) throws Exception {
@@ -1729,7 +1981,7 @@ public class MainActivity extends Activity {
             conn.setInstanceFollowRedirects(true);
             conn.setConnectTimeout(20_000);
             conn.setReadTimeout(60_000);
-            conn.setRequestProperty("User-Agent", "HyTrans/1.1 Android");
+            conn.setRequestProperty("User-Agent", "HyTrans/" + appVersionName() + " Android");
             int code = conn.getResponseCode();
             if (code != 200) throw new IOException("HTTP " + code);
             long total = conn.getContentLengthLong();
@@ -1773,21 +2025,23 @@ public class MainActivity extends Activity {
     }
 
     private void downloadAsrInternal() {
-        if (recording || asrBusy || parakeetDownloading || parakeetQnnImporting) {
+        if (recording || asrBusy || parakeetDownloading || parakeetQnnImporting || asrImporting || modelPackImporting) {
             emitAsrError("正在处理语音或模型，请稍候");
             return;
         }
         asrBusy = true;
+        boolean ok = false;
         try {
             downloadAsrFile(ASR_MODEL_URL, modelStore.asrModelFile(), ASR_MODEL_NAME, 239_233_841L);
             downloadAsrFile(ASR_TOKENS_URL, modelStore.asrTokensFile(), "tokens.txt", 315_894L);
             if (asrController != null) asrController.resetSenseVoice();
-            asrBusy = false;
-            emitAsrReady();
+            ok = true;
         } catch (Exception e) {
-            asrBusy = false;
             emitAsrError("语音模型下载失败：" + e.getMessage());
+        } finally {
+            asrBusy = false;
         }
+        if (ok) emitAsrReady();
     }
 
     @Override
@@ -1824,9 +2078,14 @@ public class MainActivity extends Activity {
     }
 
     private void emitOcrReady() {
+        emitOcrReady(false);
+    }
+
+    private void emitOcrReady(boolean silent) {
         try {
             JSONObject o = new JSONObject();
             o.put("type", "ocrReady");
+            if (silent) o.put("silent", true);
             o.put("status", ocrJson());
             emit(o);
         } catch (Exception ignored) {
@@ -1859,21 +2118,23 @@ public class MainActivity extends Activity {
     }
 
     private String ensureOcrLoaded() {
-        if (ocrLoaded) return "";
-        if (!modelStore.ocrReady()) return "OCR 模型未就绪，请先到设置页下载或导入 PP-OCRv6 模型";
-        File cls = modelStore.ocrClsFile();
-        String clsPath = cls.isFile() ? cls.getAbsolutePath() : "";
-        String err = OcrEngine.INSTANCE.init(
-                modelStore.ocrDetFile().getAbsolutePath(),
-                modelStore.ocrRecFile().getAbsolutePath(),
-                modelStore.ocrDictFile().getAbsolutePath(),
-                clsPath,
-                ocrThreads());
-        if (err == null || err.isEmpty()) {
-            ocrLoaded = true;
-            return "";
+        synchronized (ocrLock) {
+            if (ocrLoaded) return "";
+            if (!modelStore.ocrReady()) return "OCR 模型未就绪，请先到设置页下载或导入 PP-OCRv6 模型";
+            File cls = modelStore.ocrClsFile();
+            String clsPath = cls.isFile() ? cls.getAbsolutePath() : "";
+            String err = OcrEngine.INSTANCE.init(
+                    modelStore.ocrDetFile().getAbsolutePath(),
+                    modelStore.ocrRecFile().getAbsolutePath(),
+                    modelStore.ocrDictFile().getAbsolutePath(),
+                    clsPath,
+                    ocrThreads());
+            if (err == null || err.isEmpty()) {
+                ocrLoaded = true;
+                return "";
+            }
+            return err;
         }
-        return err;
     }
 
     private Bitmap decodeOcrBitmap(Uri uri, int maxSide) throws IOException {
@@ -1948,19 +2209,21 @@ public class MainActivity extends Activity {
     }
 
     private void runOcrImage(Uri uri) {
-        if (ocrRunning) {
-            emitOcrError("正在识别上一张图片，请稍候");
-            return;
+        synchronized (ocrLock) {
+            if (ocrRunning) {
+                emitOcrError("正在识别上一张图片，请稍候");
+                return;
+            }
+            if (recording || asrBusy) {
+                emitOcrError("正在处理语音，请稍候");
+                return;
+            }
+            if (!modelStore.ocrReady()) {
+                emitOcrError("OCR 模型未就绪，请先到设置页下载或导入 PP-OCRv6 模型");
+                return;
+            }
+            ocrRunning = true;
         }
-        if (recording || asrBusy) {
-            emitOcrError("正在处理语音，请稍候");
-            return;
-        }
-        if (!modelStore.ocrReady()) {
-            emitOcrError("OCR 模型未就绪，请先到设置页下载或导入 PP-OCRv6 模型");
-            return;
-        }
-        ocrRunning = true;
         Bitmap bitmap = null;
         try {
             emitOcrState("loading");
@@ -2016,16 +2279,20 @@ public class MainActivity extends Activity {
             o.put("width", w);
             o.put("height", h);
             o.put("preview", preview);
-            ocrRunning = false;
+            synchronized (ocrLock) { ocrRunning = false; }
             emit(o);
             emitOcrState("idle");
+            if (pendingOcrRelease) releaseOcrInternal();
         } catch (Throwable e) {
-            ocrRunning = false;
+            synchronized (ocrLock) { ocrRunning = false; }
             String msg = e.getMessage() == null ? e.toString() : e.getMessage();
             emitOcrError("OCR 识别失败：" + msg);
             emitOcrState("idle");
+            if (pendingOcrRelease) releaseOcrInternal();
         } finally {
             if (bitmap != null) bitmap.recycle();
+            // 识别期间离页/内存裁剪被延迟的释放，在此兜底执行
+            if (pendingOcrRelease && !ocrRunning) releaseOcrInternal();
         }
     }
 
@@ -2061,7 +2328,7 @@ public class MainActivity extends Activity {
             conn.setInstanceFollowRedirects(true);
             conn.setConnectTimeout(20_000);
             conn.setReadTimeout(60_000);
-            conn.setRequestProperty("User-Agent", "HyTrans/1.8 Android");
+            conn.setRequestProperty("User-Agent", "HyTrans/" + appVersionName() + " Android");
             int code = conn.getResponseCode();
             if (code != 200) throw new IOException("HTTP " + code);
             long total = conn.getContentLengthLong();
@@ -2105,28 +2372,37 @@ public class MainActivity extends Activity {
     }
 
     private void downloadOcrInternal() {
-        if (recording || asrBusy || ocrRunning || ocrDownloading) {
+        if (recording || asrBusy || ocrRunning || ocrDownloading || asrImporting || modelPackImporting || parakeetDownloading) {
             emitOcrError("正在处理其他任务，请稍候");
             return;
         }
         ocrDownloading = true;
+        boolean ok = false;
         try {
             downloadOcrFile(OCR_DET_URL, modelStore.ocrDetFile(), OCR_DET_NAME, OCR_DET_SIZE);
             downloadOcrFile(OCR_REC_URL, modelStore.ocrRecFile(), OCR_REC_NAME, OCR_REC_SIZE);
             downloadOcrFile(OCR_DICT_URL, modelStore.ocrDictFile(), OCR_DICT_NAME, OCR_DICT_SIZE);
             downloadOcrFile(OCR_CLS_URL, modelStore.ocrClsFile(), OCR_CLS_NAME, OCR_CLS_SIZE);
+            resetOcrEngineLocked();
+            ok = true;
+        } catch (Exception e) {
+            emitOcrError("OCR 模型下载失败：" + e.getMessage());
+        } finally {
+            ocrDownloading = false;
+        }
+        if (ok) emitOcrReady();
+    }
+
+    /** 重置 OCR 引擎（持 ocrLock，避免与 ensureOcrLoaded / prewarmOcrInternal 并发）。 */
+    private void resetOcrEngineLocked() {
+        synchronized (ocrLock) {
             ocrLoaded = false;
             try { OcrEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
-            ocrDownloading = false;
-            emitOcrReady();
-        } catch (Exception e) {
-            ocrDownloading = false;
-            emitOcrError("OCR 模型下载失败：" + e.getMessage());
         }
     }
 
     private void importOcrFiles(List<Uri> uris) {
-        if (recording || asrBusy || ocrRunning || ocrDownloading) {
+        if (recording || asrBusy || ocrRunning || ocrDownloading || asrImporting || modelPackImporting) {
             emitOcrError("正在处理其他任务，请稍候");
             return;
         }
@@ -2195,8 +2471,7 @@ public class MainActivity extends Activity {
                 emitOcrError("OCR 模型不完整：需要检测模型、识别模型与字典文件");
                 return;
             }
-            ocrLoaded = false;
-            try { OcrEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+            resetOcrEngineLocked();
             emitOcrReady();
         } catch (Exception e) {
             emitOcrError("导入 OCR 模型失败：" + e.getMessage());
@@ -2226,7 +2501,8 @@ public class MainActivity extends Activity {
                 o.put("status", statusJson());
                 Runtime rt = Runtime.getRuntime();
                 o.put("maxMemoryMb", rt.maxMemory() / (1024 * 1024));
-                o.put("availMemMb", getAvailableMemMb());
+                o.put("availMemMb", availableMemMb());
+                o.put("cores", Runtime.getRuntime().availableProcessors());
                 try {
                     android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
                     o.put("versionName", pi.versionName == null ? "" : pi.versionName);
@@ -2259,7 +2535,10 @@ public class MainActivity extends Activity {
                 Debug.MemoryInfo mi = new Debug.MemoryInfo();
                 Debug.getMemoryInfo(mi);
                 sb.append("memoryPssMb=").append(mi.getTotalPss() / 1024)
-                        .append(" availMemMb=").append(getAvailableMemMb()).append(nl);
+                        .append(" availMemMb=").append(availableMemMb())
+                        .append(" cores=").append(Runtime.getRuntime().availableProcessors())
+                        .append(" lastTrimLevel=").append(lastTrimLevel)
+                        .append(" translationBusy=").append(translationBusy).append(nl);
             } catch (Throwable ignored) {
             }
             try {
@@ -2291,6 +2570,10 @@ public class MainActivity extends Activity {
                         .append(" qnnContextReady=").append(modelStore.parakeetQnnContextReady())
                         .append(" qnnSize=").append(modelStore.parakeetQnnSize())
                         .append(" parakeetBackend=").append(asrController.getParakeetBackend()).append(nl);
+                sb.append("asrThreadsSense=").append(asrController.threadsFor("sensevoice"))
+                        .append(" asrThreadsParakeet=").append(asrController.threadsFor("parakeet"))
+                        .append(" cpuTranslationOverlap=").append(asrController.isCpuTranslationOverlap())
+                        .append(" ocrViewActive=").append(ocrViewActive).append(nl);
             }
             try {
                 JSONObject oc = ocrJson();
@@ -2401,15 +2684,41 @@ public class MainActivity extends Activity {
         public void releaseAsrEngines() {
             mainHandler.post(() -> {
                 if (recording || asrBusy) cancelVoiceInternal(false);
+                if (asrController != null) asrController.release();
+                emitAsrReady(true);
+                emitParakeetReady(true);
             });
-            if (asrController != null) asrController.release();
         }
 
         @JavascriptInterface
         public void releaseOcrEngine() {
-            if (ocrRunning) return;
-            try { OcrEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
-            ocrLoaded = false;
+            ocrViewActive = false;
+            if (ocrRunning) {
+                pendingOcrRelease = true;
+                return;
+            }
+            releaseOcrInternal();
+        }
+
+        /** 进入语音/对讲页时按语种预热 ASR（后台线程，不阻塞 UI）。 */
+        @JavascriptInterface
+        public void prewarmAsr(String lang) {
+            final String l = lang == null ? "" : lang.trim();
+            runIo(() -> prewarmAsrInternal(l));
+        }
+
+        /** 进入 OCR 子页时预热 OCR 引擎。 */
+        @JavascriptInterface
+        public void prewarmOcr() {
+            ocrViewActive = true;
+            runIo(MainActivity.this::prewarmOcrInternal);
+        }
+
+        /** 前端翻译请求忙碌状态，用于 CPU 并发阶段的 ASR 线程预算。 */
+        @JavascriptInterface
+        public void setTranslationBusy(boolean busy) {
+            translationBusy = busy;
+            updateAsrThreadBudget();
         }
 
         @JavascriptInterface
@@ -2419,7 +2728,7 @@ public class MainActivity extends Activity {
                 Debug.MemoryInfo mi = new Debug.MemoryInfo();
                 Debug.getMemoryInfo(mi);
                 o.put("pssMb", mi.getTotalPss() / 1024);
-                o.put("availMemMb", getAvailableMemMb());
+                o.put("availMemMb", availableMemMb());
                 Runtime rt = Runtime.getRuntime();
                 o.put("maxHeapMb", rt.maxMemory() / 1048576);
             } catch (Throwable e) {
@@ -2444,17 +2753,6 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String getEngineCapabilities() {
             return EngineCapabilities.toJson(MainActivity.this).toString();
-        }
-
-        private long getAvailableMemMb() {
-            try {
-                android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
-                android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
-                am.getMemoryInfo(mi);
-                return mi.availMem / (1024 * 1024);
-            } catch (Exception e) {
-                return -1;
-            }
         }
 
         @JavascriptInterface
@@ -2519,17 +2817,22 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void deleteParakeetQnnModel() {
             runIo(() -> {
-                if (recording || asrBusy || parakeetDownloading || parakeetQnnImporting) {
+                if (recording || asrBusy || parakeetDownloading || parakeetQnnImporting || asrImporting || modelPackImporting) {
                     emitParakeetError("正在处理语音或模型，请稍候");
                     return;
                 }
-                if (asrController != null) asrController.resetParakeet();
-                File dir = modelStore.parakeetQnnDir();
-                File[] files = dir.listFiles();
-                if (files != null) {
-                    for (File f : files) {
-                        try { f.delete(); } catch (Throwable ignored) {}
+                asrImporting = true;
+                try {
+                    if (asrController != null) asrController.resetParakeet();
+                    File dir = modelStore.parakeetQnnDir();
+                    File[] files = dir.listFiles();
+                    if (files != null) {
+                        for (File f : files) {
+                            try { f.delete(); } catch (Throwable ignored) {}
+                        }
                     }
+                } finally {
+                    asrImporting = false;
                 }
                 emitParakeetReady();
             });
@@ -2649,6 +2952,8 @@ public class MainActivity extends Activity {
                 activeThreads = 1;
                 activeCtx = 512;
                 activeBackend = "voxnexus";
+                translationBusy = false;
+                updateAsrThreadBudget();
                 File voxBin = new File(getApplicationInfo().nativeLibraryDir, "libvoxnexus_cli.so");
                 if (!voxBin.isFile()) {
                     serverState = "error";
@@ -2693,6 +2998,8 @@ public class MainActivity extends Activity {
             activeThreads = th;
             activeCtx = cx;
             activeBackend = reqBackend;
+            translationBusy = false;
+            updateAsrThreadBudget();
             serverState = "loading";
             serverError = "";
             final int port = pickPort();
@@ -3243,7 +3550,7 @@ public class MainActivity extends Activity {
     }
 
     private void importModelPackFromUri(Uri uri) {
-        if (recording || asrBusy || parakeetDownloading || parakeetQnnImporting || modelPackImporting || ocrRunning) {
+        if (recording || asrBusy || parakeetDownloading || parakeetQnnImporting || asrImporting || modelPackImporting || ocrRunning) {
             emitModelPackError("正在处理语音或模型，请稍候");
             return;
         }
@@ -3413,8 +3720,7 @@ public class MainActivity extends Activity {
                 if (asrController != null) asrController.resetParakeet();
             }
             if (ocrChanged) {
-                try { OcrEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
-                ocrLoaded = false;
+                resetOcrEngineLocked();
             }
             if (modelsChanged) {
                 serverGen.incrementAndGet();
@@ -3580,8 +3886,14 @@ public class MainActivity extends Activity {
                 if ("word/document.xml".equals(ze.getName())) {
                     ByteArrayOutputStream bos = new ByteArrayOutputStream();
                     byte[] buf = new byte[16384];
+                    long totalXml = 0;
                     int n;
-                    while ((n = zis.read(buf)) > 0) bos.write(buf, 0, n);
+                    while ((n = zis.read(buf)) > 0) {
+                        totalXml += n;
+                        // 限制正文 XML 大小，防止压缩炸弹把内存撑爆
+                        if (totalXml > 32L * 1024 * 1024) throw new IOException("docx 正文过大（超过 32 MB）");
+                        bos.write(buf, 0, n);
+                    }
                     String xml = new String(bos.toByteArray(), StandardCharsets.UTF_8);
                     String x = xml.replaceAll("(?i)<w:tab[^>]*/>", "\t")
                             .replaceAll("(?i)<w:br[^>]*/>", "\n")

@@ -21,6 +21,10 @@ public class AsrController {
 
         default void onNotice(String message) {
         }
+
+        /** 加载引擎前回调：宿主据此按可用内存先驱逐可驱逐档（OCR/非目标 ASR/多余 worker）。 */
+        default void onBeforeEngineLoad(String engine, long estimatedMb) {
+        }
     }
 
     private static final int SAMPLE_RATE = 16000;
@@ -39,6 +43,10 @@ public class AsrController {
     private volatile String requestLang = "";
     private volatile StreamSession stream = null;
     private int streamGen = 0;
+    private volatile boolean cpuTranslationOverlap = false;
+    private volatile int translationThreadsBudget = 4;
+    private volatile int senseThreadsUsed = 4;
+    private volatile int parakeetThreadsUsed = 4;
 
     private static class StreamSession {
         final int gen;
@@ -141,7 +149,31 @@ public class AsrController {
     }
 
     public String resolveEngine(String lang) {
-        return routing.resolve(engineSetting, lang, modelStore.asrReady(), modelStore.parakeetAvailable());
+        return resolveEngineForLang(lang);
+    }
+
+    /** 按给定语种解析路由，不依赖/不修改 langHint（供进入页面时的预热使用）。 */
+    public String resolveEngineForLang(String lang) {
+        String l = lang == null ? "" : lang.trim();
+        return routing.resolve(engineSetting, l, modelStore.asrReady(), modelStore.parakeetAvailable());
+    }
+
+    /**
+     * 更新并发阶段线程预算。仅当翻译占用 CPU 时由宿主置 overlap=true；
+     * Hexagon NPU 翻译或串行阶段传 false。
+     */
+    public void setTranslationOverlap(boolean overlap, int translationThreads) {
+        translationThreadsBudget = Math.max(1, Math.min(16, translationThreads));
+        cpuTranslationOverlap = overlap;
+    }
+
+    public boolean isCpuTranslationOverlap() {
+        return cpuTranslationOverlap;
+    }
+
+    /** 按当前配置/模型状态判断 Parakeet 加载是否会走 QNN（HTP）路径。 */
+    public boolean willUseQnn() {
+        return !parakeetQnnFailed && modelStore.parakeetQnnSupported() && modelStore.parakeetQnnReady();
     }
 
     private String normalizeParakeetLang(String lang) {
@@ -173,7 +205,8 @@ public class AsrController {
         return mfr.contains("qualcomm");
     }
 
-    private int parakeetThreads() {
+    /** 单阶段期望线程数（不含并发扣减）；品牌差异只决定期望值，最终受可见核心预算约束。 */
+    private int parakeetDesiredThreads() {
         int cores = Runtime.getRuntime().availableProcessors();
         if (cores >= 8) {
             // 骁龙大小核调度下 4 线程最稳；天玑等全性能核平台用 6 线程更快。
@@ -183,9 +216,19 @@ public class AsrController {
         return Math.max(2, Math.min(4, cores));
     }
 
+    private int asrThreads(int desired) {
+        int cores = Runtime.getRuntime().availableProcessors();
+        return ThreadBudget.asrThreads(cores, translationThreadsBudget, desired, cpuTranslationOverlap);
+    }
+
+    private int parakeetThreads() {
+        return asrThreads(parakeetDesiredThreads());
+    }
+
+    /** 当前实际生效的 ASR 线程数：SenseVoice 返回加载时线程数；Parakeet QNN 返回 0（HTP）。 */
     public int threadsFor(String engine) {
-        if (!"parakeet".equals(engine)) return 4;
-        return (parakeetLoaded && parakeetViaQnn) ? 0 : parakeetThreads();
+        if (!"parakeet".equals(engine)) return senseThreadsUsed;
+        return (parakeetLoaded && parakeetViaQnn) ? 0 : parakeetThreadsUsed;
     }
 
     private static float[] pcm16ToFloat(byte[] pcm) {
@@ -199,9 +242,21 @@ public class AsrController {
     }
 
     private synchronized String loadParakeetEngine() {
-        if (parakeetLoaded) return "";
+        boolean cpuBudgetReload = false;
+        if (parakeetLoaded) {
+            if (parakeetViaQnn) return "";
+            int target = parakeetThreads();
+            // 并发阶段预算收紧：CPU 路径已加载但线程数超预算时，按新预算重载（QNN 不受影响）
+            if (parakeetThreadsUsed <= target) return "";
+            parakeetLoaded = false;
+            cpuBudgetReload = true;
+            try { ParakeetEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+        }
         String qnnErr = null;
-        if (!parakeetQnnFailed && modelStore.parakeetQnnSupported() && modelStore.parakeetQnnReady()) {
+        // 预算重载只发生在 CPU 路径内，不再改走 QNN（避免意外触发 30 秒 NPU 缓存编译）
+        boolean qnnAttempt = !cpuBudgetReload && willUseQnn();
+        listener.onBeforeEngineLoad("parakeet", MemoryBudget.estimateAsrMb(true, qnnAttempt));
+        if (qnnAttempt) {
             boolean firstRun = !modelStore.parakeetQnnContextReady();
             boolean peer = false;
             try { peer = modelStore.requestStopHyTransEngine(); } catch (Throwable ignored) {}
@@ -228,8 +283,10 @@ public class AsrController {
             listener.onNotice("Parakeet QNN 加载失败，已切换 CPU 兜底");
         }
         if (modelStore.parakeetReady()) {
-            String err = ParakeetEngine.INSTANCE.init(modelStore.parakeetModelFile().getAbsolutePath(), parakeetThreads());
+            int threads = parakeetThreads();
+            String err = ParakeetEngine.INSTANCE.init(modelStore.parakeetModelFile().getAbsolutePath(), threads);
             if (err != null && !err.isEmpty()) return err;
+            parakeetThreadsUsed = threads;
             parakeetLoaded = true;
             parakeetViaQnn = false;
             return "";
@@ -244,15 +301,48 @@ public class AsrController {
             if ("parakeet".equals(engine)) {
                 return loadParakeetEngine();
             }
+            if (asrLoaded) {
+                int target = asrThreads(4);
+                if (senseThreadsUsed <= target) return "";
+                // 并发阶段预算收紧：已加载但线程数超预算时重载
+                asrLoaded = false;
+                try { SenseVoiceEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+            }
             if (!asrLoaded) {
+                listener.onBeforeEngineLoad("sensevoice", MemoryBudget.SENSEVOICE_MB);
+                int threads = asrThreads(4);
                 SenseVoiceEngine.INSTANCE.init(modelStore.asrModelFile().getAbsolutePath(),
-                        modelStore.asrTokensFile().getAbsolutePath(), 4);
+                        modelStore.asrTokensFile().getAbsolutePath(), threads);
+                senseThreadsUsed = threads;
                 asrLoaded = true;
             }
             return "";
         } catch (Throwable t) {
             return t.getMessage() == null ? t.toString() : t.getMessage();
         }
+    }
+
+    /**
+     * 预热指定引擎：与正常加载同一同步路径，已加载直接成功返回。
+     * 调用方应在后台线程调用，并先完成内存门槛与 QNN 首次缓存判断。
+     */
+    public synchronized String prewarmEngine(String engine) {
+        return ensureEngineLoaded(engine);
+    }
+
+    /** 当前已加载引擎是否需要因并发线程预算收紧而重载（仅 CPU 引擎，且只会降线程）。 */
+    public synchronized boolean needsThreadReload(String engine) {
+        if ("parakeet".equals(engine)) {
+            if (!parakeetLoaded || parakeetViaQnn) return false;
+            return parakeetThreadsUsed > parakeetThreads();
+        }
+        return asrLoaded && senseThreadsUsed > asrThreads(4);
+    }
+
+    /** 仅保留 keepEngine（"sensevoice"/"parakeet"/""）对应引擎，释放其他可驱逐 ASR 引擎。 */
+    public synchronized void releaseExcept(String keepEngine) {
+        if (!"sensevoice".equals(keepEngine)) resetSenseVoice();
+        if (!"parakeet".equals(keepEngine)) resetParakeet();
     }
 
     private synchronized String recognizeParakeet(float[] samples, String lang) {
@@ -314,7 +404,7 @@ public class AsrController {
         try { ParakeetQnnEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
     }
 
-    public void release() {
+    public synchronized void release() {
         cancelStream();
         resetSenseVoice();
         resetParakeet();

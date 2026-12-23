@@ -42,8 +42,14 @@ public class ModelStore {
         this.activity = activity;
     }
 
+    /** getExternalFilesDir 可能为 null（存储未挂载等），回退到内部 filesDir，避免拼出相对路径。 */
+    private File externalRoot() {
+        File ext = activity.getExternalFilesDir(null);
+        return ext != null ? ext : activity.getFilesDir();
+    }
+
     public File externalModelsDir() {
-        File d = new File(activity.getExternalFilesDir(null), "models");
+        File d = new File(externalRoot(), "models");
         if (!d.exists()) d.mkdirs();
         return d;
     }
@@ -171,7 +177,7 @@ public class ModelStore {
     }
 
     public File asrDir() {
-        File d = new File(activity.getExternalFilesDir(null), "asr");
+        File d = new File(externalRoot(), "asr");
         if (!d.exists()) d.mkdirs();
         return d;
     }
@@ -191,7 +197,7 @@ public class ModelStore {
     }
 
     public File parakeetDir() {
-        File d = new File(activity.getExternalFilesDir(null), "parakeet");
+        File d = new File(externalRoot(), "parakeet");
         if (!d.exists()) d.mkdirs();
         return d;
     }
@@ -291,7 +297,7 @@ public class ModelStore {
     }
 
     public File ocrDir() {
-        File d = new File(activity.getExternalFilesDir(null), "ocr");
+        File d = new File(externalRoot(), "ocr");
         if (!d.exists()) d.mkdirs();
         return d;
     }
