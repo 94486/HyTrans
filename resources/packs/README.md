@@ -1,6 +1,6 @@
 # 模型压缩包（每 App 一个离线完整包）
 
-本目录由 `scripts/build-model-packs.py` 自动生成，采用“**每个 App 一个离线完整模型包，导入一次即可**”的策略；App **HyTrans 1.9.9+ / VoxTrans 1.4.5+** 已支持在「设置 → 模型 → 导入模型包」选择对应 zip 一次安装：
+本目录由 `scripts/build-model-packs.py` 自动生成，采用“**每个 App 一个离线完整模型包，导入一次即可**”的策略；当前 App（HyTrans 1.9.16 / VoxTrans 1.4.12）在设置页顶部「导入离线模型包」选择对应 zip 一次安装（旧版 1.9.9+ / 1.4.5+ 为模型卡内「导入模型包」）：
 
 - **HyTrans**：`HyTrans-FullPack-1.0.0.zip` = Hy-MT3-1.8B + SenseVoice + PP-OCRv6 small + Parakeet CPU
 - **VoxTrans**：`VoxTrans-FullPack-1.0.0.zip` = VoxNexus-MT-0.6B + SenseVoice + PP-OCRv6 small + Parakeet CPU + Parakeet QNN（v75 条件文件）
@@ -46,9 +46,9 @@ App 导入流程要求：检查 App 变体（`appVariants`）→ 检查可用空
 
 ## 4. 导入后说明
 
-- 两个完整包内均包含对应 App 的基础翻译/语音/OCR/Parakeet CPU 模型；VoxNexus 为内置模型时在模型列表标记「内置」不可删除；手动导入完整包覆盖/补齐同文件时校验 SHA-256 后原子替换。
+- 两个完整包内均包含对应 App 的翻译、SenseVoice 语音、OCR 与 Parakeet CPU 模型；VoxTrans 骁龙 HTP v75 还包含 Parakeet QNN；模型列表按当前使用/已加载显示；手动导入完整包覆盖/补齐同文件时校验 SHA-256 后原子替换。
 - QNN 模型必须位于 App 内部存储 `files/parakeet_qnn/`，不能放外部存储。
-- 压缩包不改变模型许可证：见根目录 `THIRD_PARTY_NOTICES.md` 与 `resources/licenses/`；分发模型包/内置模型的 APK 前请随附对应许可文本。
+- 压缩包不改变模型许可证：见根目录 `THIRD_PARTY_NOTICES.md` 与 `resources/licenses/`；分发模型包/APK 前请随附对应许可文本。
 
 ## 5. 未来在线下载复用
 

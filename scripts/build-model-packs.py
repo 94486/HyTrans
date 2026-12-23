@@ -211,7 +211,7 @@ def main():
 
     lines = []
     lines.append("# 模型压缩包（每 App 一个离线完整包）\n\n")
-    lines.append("本目录由 `scripts/build-model-packs.py` 自动生成，采用“**每个 App 一个离线完整模型包，导入一次即可**”的策略（App HyTrans 1.9.9+ / VoxTrans 1.4.5+ 已支持设置页「导入模型包」）：\n\n")
+    lines.append("本目录由 `scripts/build-model-packs.py` 自动生成，采用“**每个 App 一个离线完整模型包，导入一次即可**”的策略（当前 App 在设置页顶部「导入离线模型包」导入；旧版 1.9.9+ / 1.4.5+ 为模型卡内「导入模型包」）：\n\n")
     lines.append("- **HyTrans**：`HyTrans-FullPack-1.0.0.zip` = Hy-MT3-1.8B + SenseVoice + PP-OCRv6 small + Parakeet CPU\n")
     lines.append("- **VoxTrans**：`VoxTrans-FullPack-1.0.0.zip` = VoxNexus-MT-0.6B + SenseVoice + PP-OCRv6 small + Parakeet CPU + Parakeet QNN（v75 条件文件）\n\n")
     lines.append("> 说明：模型文件（GGUF/ONNX/QNN .so）本身已是高熵数据，zip 使用 `ZIP_STORED`（不压缩）仅作为统一容器与完整性单元，包体积不会明显小于原始模型；优势是一个包一次导入、清单统一、逐文件 SHA-256 校验、未来在线下载可复用同一安装器。\n\n")
@@ -240,9 +240,9 @@ def main():
     for k, v in TARGET_HELP.items():
         lines.append("- `%s` → `%s`\n" % (k, v))
     lines.append("\n## 4. 导入后说明\n\n")
-    lines.append("- 两个完整包内均包含对应 App 的基础翻译/语音/OCR/Parakeet CPU 模型；VoxNexus 为内置模型时在模型列表标记「内置」不可删除；手动导入完整包覆盖/补齐同文件时校验 SHA-256 后原子替换。\n")
+    lines.append("- 两个完整包内均包含对应 App 的翻译、SenseVoice 语音、OCR 与 Parakeet CPU 模型；VoxTrans 骁龙 HTP v75 还包含 Parakeet QNN；模型列表按当前使用/已加载显示；手动导入完整包覆盖/补齐同文件时校验 SHA-256 后原子替换。\n")
     lines.append("- QNN 模型必须位于 App 内部存储 `files/parakeet_qnn/`，不能放外部存储。\n")
-    lines.append("- 压缩包不改变模型许可证：见根目录 `THIRD_PARTY_NOTICES.md` 与 `resources/licenses/`；分发模型包/内置模型的 APK 前请随附对应许可文本。\n\n")
+    lines.append("- 压缩包不改变模型许可证：见根目录 `THIRD_PARTY_NOTICES.md` 与 `resources/licenses/`；分发模型包/APK 前请随附对应许可文本。\n\n")
     lines.append("## 5. 未来在线下载复用\n\n")
     lines.append("- `index.json` 可直接作为远端模型包索引（file/size/sha256/appVariants/estimatedInstallBytes）。\n")
     lines.append("- 下载 `.part`（支持 Range 断点续传）→ 校验整包 SHA-256 → 交给与本地导入相同的安装器。\n\n")
