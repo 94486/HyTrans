@@ -1,10 +1,9 @@
 'use strict';
 // 局域网翻译 WebUI（由原生 LanServerService 以静态资源提供，也可用浏览器直接访问本机地址）。
-// 鉴权 Token 来自 URL #key=...（随后写入 sessionStorage 并清理地址栏）；API 调用统一走 api()：
-// 带上 Authorization: Bearer，401 时清空 Token 并回到输入页。翻译请求按 SSE 事件 delta/done/error 渲染。
+// 服务免鉴权：打开页面直接加载 /v1/models，失败时提示确认 App 已开启局域网翻译服务。
+// 翻译请求按 SSE 事件 delta/done/error 渲染。
 (function () {
   const $ = (id) => document.getElementById(id);
-  let token = '';
   let caps = { maxTextChars: 4000, maxBatch: 8, sourceAuto: false, stream: true };
   let languages = [];
   let abortCtrl = null;
@@ -13,31 +12,8 @@
   function show(el, on) { el.classList.toggle('hidden', !on); }
   function errText(e) { return (e && e.message) ? e.message : String(e || '请求失败'); }
 
-  function initToken() {
-    try {
-      const hash = location.hash || '';
-      const m = /[#&]key=([^&]+)/.exec(hash);
-      if (m) {
-        token = decodeURIComponent(m[1]);
-        try { sessionStorage.setItem('lan_token', token); } catch (e) {}
-        try { history.replaceState(null, '', location.pathname); } catch (e) {}
-      }
-    } catch (e) {}
-    if (!token) {
-      try { token = sessionStorage.getItem('lan_token') || ''; } catch (e) {}
-    }
-  }
-
   async function api(path, opts) {
-    const o = opts || {};
-    const headers = o.headers || {};
-    if (token) headers['Authorization'] = 'Bearer ' + token;
-    const resp = await fetch(path, Object.assign({}, o, { headers }));
-    if (resp.status === 401) {
-      const e = new Error('Token 无效，请重新输入');
-      e.unauthorized = true;
-      throw e;
-    }
+    const resp = await fetch(path, opts || {});
     if (!resp.ok) {
       let msg = '请求失败（HTTP ' + resp.status + '）';
       try {
@@ -64,9 +40,6 @@
     fillLanguages();
     updateCharCount();
     updateCopyState();
-    show($('authCard'), false);
-    show($('mainApp'), true);
-    show($('btnLogout'), true);
   }
 
   function fillLanguages() {
@@ -210,13 +183,6 @@
     } catch (e) {
       if (e && e.name === 'AbortError') {
         // 用户停止：保留已输出内容
-      } else if (e && e.unauthorized) {
-        try { sessionStorage.removeItem('lan_token'); } catch (e2) {}
-        token = '';
-        show($('mainApp'), false);
-        show($('authCard'), true);
-        show($('btnLogout'), false);
-        showAuthError(e.message);
       } else {
         setError(errText(e));
       }
@@ -230,45 +196,16 @@
     }
   }
 
-  function showAuthError(msg) {
-    const el = $('authError');
-    el.textContent = msg || '';
-    show(el, !!msg);
-  }
-
-  async function doAuth(ev) {
-    if (ev) ev.preventDefault();
-    const t = ($('tokenInput').value || '').trim();
-    if (!t) { showAuthError('请输入 Token'); return; }
-    token = t;
-    showAuthError('');
-    $('btnAuth').disabled = true;
+  async function connect() {
     try {
       await loadModels();
-      try { sessionStorage.setItem('lan_token', token); } catch (e) {}
-      $('tokenInput').value = '';
+      setError('');
     } catch (e) {
-      token = '';
-      try { sessionStorage.removeItem('lan_token'); } catch (e2) {}
-      show($('authCard'), true);
-      show($('mainApp'), false);
-      showAuthError(e && e.message ? e.message : '连接失败');
-    } finally {
-      $('btnAuth').disabled = false;
+      setError('无法连接翻译服务：' + errText(e) + '（请确认 App 中已开启局域网翻译服务，且与本机在同一 Wi-Fi/热点）');
     }
   }
 
   async function boot() {
-    initToken();
-    $('authForm').addEventListener('submit', doAuth);
-    $('btnLogout').addEventListener('click', () => {
-      token = '';
-      try { sessionStorage.removeItem('lan_token'); } catch (e) {}
-      show($('mainApp'), false);
-      show($('authCard'), true);
-      show($('btnLogout'), false);
-      showAuthError('');
-    });
     $('btnTranslate').addEventListener('click', translate);
     $('btnStop').addEventListener('click', () => { if (abortCtrl) abortCtrl.abort(); });
     $('btnClear').addEventListener('click', () => {
@@ -299,27 +236,7 @@
         updateCopyState();
       }
     });
-    if (!token) {
-      show($('authCard'), true);
-      show($('mainApp'), false);
-      show($('btnLogout'), false);
-      return;
-    }
-    try {
-      await loadModels();
-    } catch (e) {
-      if (e && e.unauthorized) {
-        token = '';
-        try { sessionStorage.removeItem('lan_token'); } catch (e2) {}
-        show($('authCard'), true);
-        show($('mainApp'), false);
-        showAuthError('Token 已失效，请重新输入');
-      } else {
-        show($('authCard'), true);
-        show($('mainApp'), false);
-        showAuthError('无法连接服务：' + errText(e));
-      }
-    }
+    await connect();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

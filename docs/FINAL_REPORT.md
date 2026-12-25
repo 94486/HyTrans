@@ -7,8 +7,8 @@
 
 | 应用 | 包名 | 版本 | 模型 | APK | SHA-256 |
 |---|---|---|---|---|---|
-| **HyTrans 离线翻译** | `com.hytrans.app` | 1.10.0 (versionCode 41) | 轻量 APK（无模型）；导入 `HyTrans-FullPack-1.0.0.zip`（Hy-MT3 + SenseVoice + OCR + Parakeet CPU） | `dist/HyTrans-1.10.0-debug.apk`（约 90 MiB） | `50bca738d7800270d6fe1e85dc49ed71bc5cadbf9b7340f1c24ba4762c500316` |
-| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.5.0 (versionCode 31) | 轻量 APK（含 QNN 运行库，无模型）；导入 `VoxTrans-FullPack-1.0.0.zip`（VoxNexus + SenseVoice + OCR + Parakeet CPU + Parakeet QNN 条件文件） | `dist/VoxTrans-1.5.0-debug.apk`（约 135 MiB） | `7ed5f8e76c7aacac954bdfc0e6a9cb4c3740abbad57e7f7ffe4a075327336309` |
+| **HyTrans 离线翻译** | `com.hytrans.app` | 1.10.0 (versionCode 41) | 轻量 APK（无模型）；导入 `HyTrans-FullPack-1.0.0.zip`（Hy-MT3 + SenseVoice + OCR + Parakeet CPU） | `dist/HyTrans-1.10.0-debug.apk`（约 90 MiB） | `167366c8bd46610d2b5c63550eb4a23b1a98acd054c46cc2576afbcc60d8d308` |
+| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.5.0 (versionCode 31) | 轻量 APK（含 QNN 运行库，无模型）；导入 `VoxTrans-FullPack-1.0.0.zip`（VoxNexus + SenseVoice + OCR + Parakeet CPU + Parakeet QNN 条件文件） | `dist/VoxTrans-1.5.0-debug.apk`（约 135 MiB） | `262ccbe28db12b40da92bebee952eae311bc71ba56c69facf063915c62100f84` |
 
 - 两个 APK 均已通过 `zipalign -c -P 16 4` 校验，并使用同一 `keystore/debug.keystore` 调试签名，可同时安装在同一台设备。
 - 2026-12-25：局域网翻译服务版本（HyTrans 1.10.0 / VoxTrans 1.5.0）：APK 大小约 90.2 MiB / 134.9 MiB；已在 Lenovo TB710FU（Android 17）真机通过 `hymt/vox server` 冒烟、翻译/UI/runtime 回归与息屏访问验证，详见 `docs/LAN_SERVER_DESIGN.md` 与 `docs/LAN_SERVER_API.md`。
@@ -224,7 +224,14 @@
 - 抽取 `TransferIO/HttpDownloader/DocxReader/ModelPackPlan/ModelPackCommitter`，统一下载/复制/文档解析/manifest 校验；模型包落盘改为备份+失败回滚。
 - `verify-release.sh` 增加 apksigner 签名校验、模型包 SHA256SUMS 校验与文档版本头校验（`scripts/check-doc-versions.sh`）。
 - 局域网翻译服务：设置页单开关同时开启 WebUI 与 API，前台服务常驻；新增 `EngineHost`/`LanServerService`/`LanGateway`/`GatewayCore`/`MiniHttpServer` 等，详见 `docs/LAN_SERVER_DESIGN.md`、`docs/LAN_SERVER_API.md`。
-- 产物：`dist/HyTrans-1.10.0-debug.apk`（SHA-256 `50bca738d7800270d6fe1e85dc49ed71bc5cadbf9b7340f1c24ba4762c500316`，94,552,336 字节 ≈ 90 MiB）、`dist/VoxTrans-1.5.0-debug.apk`（SHA-256 `7ed5f8e76c7aacac954bdfc0e6a9cb4c3740abbad57e7f7ffe4a075327336309`，141,442,817 字节 ≈ 135 MiB）。双版本 `server/translate/ui/runtime` 冒烟与设置页开关交互已在 Lenovo TB710FU（Android 17）真机通过。
+- 产物：`dist/HyTrans-1.10.0-debug.apk`（SHA-256 `167366c8bd46610d2b5c63550eb4a23b1a98acd054c46cc2576afbcc60d8d308`，94,548,240 字节 ≈ 90 MiB）、`dist/VoxTrans-1.5.0-debug.apk`（SHA-256 `262ccbe28db12b40da92bebee952eae311bc71ba56c69facf063915c62100f84`，141,438,721 字节 ≈ 135 MiB）。
+
+### 4.19 局域网翻译服务改为免鉴权直连（v1.10.0 / v1.5.0 重建）
+- **背景**：局域网服务仅偶尔开启，原 Token/配对码会让 WebUI 输入与 API 调用变得繁琐，改为**免鉴权直连**：开关打开后同一 Wi-Fi/热点内可直接访问 WebUI 与 API。
+- **服务端**：`LanGateway` 移除 `authorized()` 校验与 401；`LanConfig` 移除配对码/Token 逻辑并清理旧键；`LanServerService` 状态 JSON 去掉 `token`/`pairCode`；`MainActivity` 移除 `regenerateLanToken`/`setLanPairCode`；`Authorization`/`X-API-Key` 头被忽略以兼容 OpenAI SDK。
+- **界面**：设置页卡片移除 Token/配对码行，保留 WebUI/API 地址、示例 curl（无 Authorization）、端口与空闲自动停止；WebUI 移除登录卡与 401 流程，直接加载 `/v1/models`，失败时提示确认服务已开启。风险提示与首次开启确认保留（HTTP 明文、仅可信局域网、公共 Wi-Fi 勿开启）。
+- **验证**：`ci.sh`、`build-and-sign.sh`、`verify-release.sh` 通过；骁龙 TB710FU 与天玑 25060RK16C 均完成安装与 APK 文件推送，真机 `hymt/vox server` 冒烟 4 组全部通过（`hymt server` 23/23、`vox server` 24/24：免鉴权 200、WebUI 无登录页、流式/chat/后台保持/停止拒连）。
+- 产物：`dist/HyTrans-1.10.0-debug.apk`（SHA-256 `167366c8bd46610d2b5c63550eb4a23b1a98acd054c46cc2576afbcc60d8d308`，94,548,240 字节 ≈ 90 MiB）、`dist/VoxTrans-1.5.0-debug.apk`（SHA-256 `262ccbe28db12b40da92bebee952eae311bc71ba56c69facf063915c62100f84`，141,438,721 字节 ≈ 135 MiB）。双版本 `server/translate/ui/runtime` 冒烟与设置页开关交互已在 Lenovo TB710FU（Android 17）真机通过。
 
 ### 4.17 文档、代码注释与界面文案优化（v1.10.0 / v1.5.0 重建）
 - **文档**：重写 `README.md`（两版本对照、功能、构建与安装、离线模型包、工程结构、开发规范、能力对比、文档地图、合规）与 `docs/ARCHITECTURE.md`（总体结构与文件职责、翻译/ASR/OCR/TTS 链路、Bridge 与原生事件表、模型包安装、局域网服务、权限、自测清单）；`THIRD_PARTY_NOTICES.md`、`docs/OPEN_SOURCE_REVIEW.md` 同步弹窗结构与署名位置。
@@ -236,7 +243,7 @@
 - **关于卡片**：展示软件名称（关于 HyTrans / 关于 VoxTrans）、版本号、作者「略懂的大龙猫」、开源地址 `https://github.com/94486/HyTrans`（可点击打开）、开源协议 `MITNC-1.0（MIT + NO CLAUDE License）`、内存与「开源鸣谢 / 复制诊断信息」入口；不再承载任何第三方许可内容。
 - **开源鸣谢弹窗**：标题改为「开源鸣谢」，去掉顶部 MITNC 卡片与来源/义务说明，按「翻译模型 / 语音与 OCR 模型 / 推理引擎与原生库」三组、每条只列**模块名称与许可协议**；通过 `[data-only="hymt|voxnexus"]` 按当前版本过滤，只显示该版本实际引入的模块（HyTrans 不显示 VoxNexus/QNN，VoxTrans 不显示 Hy-MT3/KleidiAI/OpenSSL）。VoxNexus-MT-0.6B 条目保留 `Powered by VoxNexus` 署名（许可 §5.2），FunASR/CC-BY-4.0 等署名由随 FullPack 的 `LICENSE`/`NOTICE` 与 `THIRD_PARTY_NOTICES.md` 承载。
 - **文档同步**：`THIRD_PARTY_NOTICES.md`、`docs/OPEN_SOURCE_REVIEW.md`、`docs/ARCHITECTURE.md`、`README.md`、`docs/CHANGELOG.md` 同步展示职责与合规落地方式。
-- 产物：`dist/HyTrans-1.10.0-debug.apk`（SHA-256 `50bca738d7800270d6fe1e85dc49ed71bc5cadbf9b7340f1c24ba4762c500316`，94,552,336 字节 ≈ 90 MiB）、`dist/VoxTrans-1.5.0-debug.apk`（SHA-256 `7ed5f8e76c7aacac954bdfc0e6a9cb4c3740abbad57e7f7ffe4a075327336309`，141,442,817 字节 ≈ 135 MiB）。
+- 产物：`dist/HyTrans-1.10.0-debug.apk`（SHA-256 `167366c8bd46610d2b5c63550eb4a23b1a98acd054c46cc2576afbcc60d8d308`，94,548,240 字节 ≈ 90 MiB）、`dist/VoxTrans-1.5.0-debug.apk`（SHA-256 `262ccbe28db12b40da92bebee952eae311bc71ba56c69facf063915c62100f84`，141,438,721 字节 ≈ 135 MiB）。
 
 ## 5. 部署与模型目录注意事项
 

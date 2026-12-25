@@ -5,7 +5,7 @@
 > 关联任务：任务 1–6（共享逻辑 → EngineHost → 前台服务 → 网关 → UI/WebUI → 测试发布）
 > 落地版本：HyTrans **1.10.0**（versionCode 41） / VoxTrans **1.5.0**（versionCode 31）
 >
-> **实现状态（2026-12-25）**：核心能力已落地——共享逻辑与单测、`EngineHost`、前台服务、网关（鉴权/队列/抢占/取消/SSE/限额/chat 透传）、设置页卡片与 WebUI；JVM 单测（双 flavor）、Android 17 真机冒烟（`hymt`/`vox` 各 24/25 项全过，含 HOME 后台访问与息屏 7 秒后访问）、真实局域网（Wi-Fi `10.168.1.173` 与 USB 共享 `192.168.201.56`）API 访问、同机双开 8080/8081 隔离、Token 刷新后旧 Token 401/新 Token 200 均已验证；本机翻译回归冒烟双版本通过。**v1 实现差异：设置页暂未提供离线二维码（保留地址、Token、示例命令的一键复制）；其余按本设计实现。** 版本号已 bump 为 HyTrans 1.10.0 / VoxTrans 1.5.0。
+> **实现状态（2026-12-25）**：核心能力已落地——共享逻辑与单测、`EngineHost`、前台服务、网关（队列/抢占/取消/SSE/限额/chat 透传）、设置页卡片与 WebUI；JVM 单测（双 flavor）、Android 17 真机冒烟（`hymt`/`vox` 各 24/25 项全过，含 HOME 后台访问与息屏 7 秒后访问）、真实局域网（Wi-Fi `10.168.1.173` 与 USB 共享 `192.168.201.56`）API 访问、同机双开 8080/8081 隔离、免鉴权直连（WebUI 与 API 无需密码/密钥）已真机验证；本机翻译回归冒烟双版本通过。**v1 实现差异：设置页暂未提供离线二维码（保留地址、示例命令的一键复制）；其余按本设计实现。** 版本号已 bump 为 HyTrans 1.10.0 / VoxTrans 1.5.0。
 
 ## 0. 一页结论
 
@@ -19,9 +19,9 @@
 | 项目 | 结论 |
 |---|---|
 | 运行方式 | 前台服务常驻，App 切后台/息屏继续服务；通知栏含「停止服务」 |
-| 双 App 关系 | HyTrans、VoxTrans 完全独立：独立 APK/进程/数据/服务/Token/端口；任一设备只装一个即可用，互不依赖 |
+| 双 App 关系 | HyTrans、VoxTrans 完全独立：独立 APK/进程/数据/服务/端口；任一设备只装一个即可用，互不依赖 |
 | 默认端口 | HyTrans `8080`，VoxTrans `8081`；占用时明确报错并可改端口 |
-| 鉴权 | 每个 App 独立随机 Token（128 bit），`Authorization: Bearer` 或 `X-API-Key`；Token 持久化、可刷新 |
+| 鉴权 | 免鉴权直连：仅在同一 Wi-Fi/热点局域网内可用，依赖服务开关（默认关闭）与首次开启风险确认；不设密码/Token/配对码，便于 WebUI 与 API 直接访问 |
 | 引擎 | HyTrans：本机 `llama-server`（loopback 动态端口，保持现状）；VoxTrans：`libvoxnexus_cli.so` worker 池，经 `EngineHost` 调用 |
 | 并发策略 | 局域网请求单队列、串行执行；本机翻译优先；有界队列 + 超时 + 断连取消；不启用 llama-server 多 slot |
 | 冷启动 | App 冷启动后服务默认不自动恢复，必须用户再次手动开启 |
@@ -37,14 +37,14 @@
 1. 同一局域网或本机热点的其他设备（电脑/手机/平板）可以用浏览器打开 WebUI 翻译，或用 API 调用。
 2. 双版本统一体验与 API 形状；按版本能力差异在接口和界面中如实体现。
 3. App 息屏/切后台后仍可服务，且本机 App 的翻译体验不被局域网请求明显阻塞。
-4. 安全默认关闭、默认带鉴权、有限流与超时，不暴露到公网。
+4. 安全默认关闭、开启前风险确认、有限流与超时，不暴露到公网。
 
 ### 1.2 非目标（v1）
 
 - 远程文档/OCR/语音接口（Phase 2，接口先预留能力声明）。
 - HTTPS/TLS、账号体系、多用户配额。
 - 公网穿透、DDNS、mDNS/NSD 自动发现（可后续加）。
-- 跨设备共享模型或跨 App 协作：**两个 App 不互相发现、不共享 Token/配置/端口/数据**。
+- 跨设备共享模型或跨 App 协作：**两个 App 不互相发现、不共享配置/端口/数据**。
 - mDNS 等零配置发现不在 v1。
 
 ---
@@ -55,11 +55,11 @@
 ┌──────────────────────────── App 进程（每个 flavor 独立）────────────────────────────┐
 │                                                                                    │
 │  MainActivity / WebView（设置页地址卡）                                             │
-│      │  Bridge: getLanServerStatus / setLanServerEnabled / regenerateLanToken ...  │
+│      │  Bridge: getLanServerStatus / setLanServerEnabled ...  │
 │      │  event: lanServerStatus（后台线程 post 到主线程，不阻塞）                    │
 │      ▼                                                                             │
 │  LanServerService（ForegroundService, specialUse）                                 │
-│    ├─ LanConfig（SharedPreferences: port / token / idleAutoStop）                  │
+│    ├─ LanConfig（SharedPreferences: port / idleStopMin）                  │
 │    ├─ NetworkMonitor（NetworkInterface 枚举 + ConnectivityManager 回调）            │
 │    ├─ 通知（状态、停止动作）、PARTIAL_WAKE_LOCK、WifiLock                            │
 │    ├─ EngineHost（App 内单实例，Activity 与 Service 共用）                          │
@@ -80,7 +80,7 @@
 
 1. **引擎所有权从 Activity 迁出**：`EngineHost` 成为进程内唯一引擎管理者；Activity 已销毁时前台服务仍持有引擎。
 2. **模型执行与网络 I/O 解耦**：HTTP 连接线程只负责读写 socket，生成任务在 Dispatcher 上跑；慢客户端不会占住模型槽位。
-3. **纯 Java 核心可测**：HTTP 解析、队列/抢占、鉴权、限额、Prompt/分片逻辑均不依赖 Android API，可在 JVM 单测中验证。
+3. **纯 Java 核心可测**：HTTP 解析、队列/抢占、限额、Prompt/分片逻辑均不依赖 Android API，可在 JVM 单测中验证。
 4. **每 App 独立**：所有类、资源、配置按当前 flavor 单独打包运行；不读取、不查询、不依赖另一个 App。
 
 ---
@@ -95,17 +95,17 @@
 | `.../ServerPrompt.java` | 服务端 Prompt 构建，语义对齐 `app.js buildPrompt`（目标语言显示名、术语表 ≤40 条、风格 general/legal/business/casual/academic/自定义） |
 | `.../VoxTextChunker.java` | 移植 `splitVoxLine`（120 字切分、标点回退、二分重试策略）与拼接/空格规则（CJK/韩/日不加空格） |
 | `.../EngineHost.java` | 引擎生命周期与 Vox worker 池（从 MainActivity 迁出）；状态机、事件监听、翻译忙碌来源合并（local/lan）；Vox 读超时与卡死重建 |
-| `.../LanConfig.java` | 读写 `SharedPreferences("lan_server")`；变体默认端口、Token 生成/刷新、设置校验 |
+| `.../LanConfig.java` | 读写 `SharedPreferences("lan_server")`；变体默认端口、端口/空闲停止设置校验 |
 | `.../NetworkAddresses.java` | 枚举非回环 IPv4 私网地址、接口类型标签（Wi‑Fi/热点/USB/其他）、排序；无地址判断 |
 | `.../MiniHttpServer.java` | 纯 Java HTTP/1.1 最小子集：解析请求行/头/Content-Length body、写响应、SSE 流式、连接线程池、超时、慢客户端看门狗 |
-| `.../LanGateway.java` | 组装路由、鉴权、静态资源、Glue：调用 `EngineHost`/llama-server，处理取消与状态 |
+| `.../LanGateway.java` | 组装路由、静态资源、Glue：调用 `EngineHost`/llama-server，处理取消与状态 |
 | `.../GatewayCore.java`（或并入 LanGateway 的纯 Java 部分） | 纯逻辑：JobQueue、Dispatcher、优先级门控、抢占、限额、SSE 事件分发；依赖 `TranslationBackend` 接口，便于 JVM 单测 |
 | `.../TranslationBackend.java` | 上游抽象：`start(job, sink)`, `cancel(job)`；实现 `HyTransBackend`（loopback HTTP + SSE 解析）、`VoxBackend`（EngineHost + VoxTextChunker） |
 | `.../LanServerService.java` | 前台服务：通知、WakeLock/WifiLock、网络监听、空闲计时、启停流程、状态广播/回调 |
 | `app/src/main/assets/serverweb/index.html` `app.js` `style.css` | 独立 WebUI（无 `window.Android` 依赖、无 CDN）；语言列表与能力从 `/v1/models` 获取 |
 | `app/src/main/assets/www/vendor/qrcode.min.js`（可选） | 设置页二维码（离线）；MIT 许可，需登记 `THIRD_PARTY_NOTICES.md` |
 | `app/src/test/java/com/hytrans/app/ServerPromptTest.java` `ServerLanguagesTest.java` `VoxTextChunkerTest.java` `GatewayCoreTest.java` `MiniHttpServerTest.java` `LanConfigTest.java` | JVM 单测（核心路径 + 故障/阻塞场景） |
-| `scripts/smoke/check_server.js` | 真机服务冒烟（经 `adb forward` 访问 API、WebUI、鉴权、流式、取消、后台保持） |
+| `scripts/smoke/check_server.js` | 真机服务冒烟（经 `adb forward` 访问 API、WebUI、流式、取消、后台保持） |
 | `docs/LAN_SERVER_API.md` | 对外 API 文档（含 curl 示例、错误码、限制、版本能力差异） |
 
 ### 3.2 修改
@@ -114,7 +114,7 @@
 |---|---|
 | `AndroidManifest.xml` | 增加 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_SPECIAL_USE`、`POST_NOTIFICATIONS`、`ACCESS_NETWORK_STATE`、`ACCESS_WIFI_STATE`；声明 `LanServerService`（`exported=false`，`foregroundServiceType="specialUse"` + `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`）；保留 `INTERNET` / `WAKE_LOCK` / `RECORD_AUDIO` |
 | `MainActivity.java` | 引擎管理改为委托 `EngineHost`；Bridge 新增 4 个 LAN 方法；`onDestroy` 在服务运行时不停止引擎；`setTranslationBusy` 转发到 `EngineHost` 的 local 忙标记；通知权限请求回调；现有 HTP 广播行为保留并补充对 LAN 服务的影响 |
-| `assets/www/index.html` / `app.css` / `app.js` | 设置页新增「局域网翻译服务」卡片、地址行、复制/二维码/Token/示例/状态渲染、`lanServerStatus` 事件处理、权限请求与首次风险确认 |
+| `assets/www/index.html` / `app.css` / `app.js` | 设置页新增「局域网翻译服务」卡片、地址行、复制/示例/状态渲染、`lanServerStatus` 事件处理、权限请求与首次风险确认 |
 | `README.md` / `docs/ARCHITECTURE.md` / `docs/TEST_PLAN.md` / `docs/CHANGELOG.md` / `docs/FINAL_REPORT.md`（如需要） | 能力说明、权限清单、接口章节、测试矩阵、变更记录 |
 | `scripts/verify-release.sh` / `scripts/ci.sh` | 视需要加入 `check_server.js` 说明或文档/权限校验；至少保证新文档不破坏 version 头校验 |
 | `version.properties` | 建议 `HyTrans 1.10.0 / 41`、`VoxTrans 1.5.0 / 31` |
@@ -194,7 +194,7 @@ STOPPED ──start()──▶ LOADING ──健康检查通过──▶ READY
 | 服务主线程 | 1 | 只做 `startForeground`、注册/注销、轻量状态切换；不解析 HTTP、不碰模型 |
 | `service-executor` | 1 | 服务启停、端口绑定、通知更新、网络刷新、空闲计时 |
 | `accept` 线程 | 1 | `ServerSocket.accept()`；通过信号量/线程池拒绝过载连接（快速关闭或尽量 503） |
-| HTTP 连接线程池 | ≤16 | 解析请求、鉴权、入队、等待结果、写响应；`Connection: close` 不启用 keep-alive |
+| HTTP 连接线程池 | ≤16 | 解析请求、入队、等待结果、写响应；`Connection: close` 不启用 keep-alive |
 | Dispatcher（模型执行） | 1 | 唯一执行局域网任务；读取上游流 → 事件队列；本机忙碌时等待条件变量 |
 | SSE 每订阅者写线程 | 每连接 1（复用连接线程） | 从有界事件队列（128）取事件写入 socket；不直接调用引擎 |
 | 上游读取（HyTrans） | 复用 Dispatcher 或单独 1 线程 | 解析 llama-server SSE；取消时由另一线程关闭连接触发中断 |
@@ -203,7 +203,7 @@ STOPPED ──start()──▶ LOADING ──健康检查通过──▶ READY
 ### 5.2 请求处理链路
 
 ```
-accept → conn thread: 解析(限长/超时) → 鉴权 → 校验参数 → 构造 Job → 入队(有界8)
+accept → conn thread: 解析(限长/超时) → 校验参数 → 构造 Job → 入队(有界8)
    ├─ 队列满 → 429 busy
    └─ 成功 → 等待结果（条件变量/未来，受请求总超时约束）
 Dispatcher: 出队条件 = 服务运行 && 引擎 READY && !localBusy && 未超时
@@ -237,9 +237,9 @@ Dispatcher: 出队条件 = 服务运行 && 引擎 READY && !localBusy && 未超�
 | 文本长度 | HyTrans 单条 4000 字符，批量 ≤8 条/合计 8000；Vox 单条 2000，批量 ≤8/合计 4000 | 413 `text_too_long` / `batch_too_large` |
 | `max_tokens` | ≤2048（HyTrans） | 超限夹取/400 |
 | 术语表 | ≤40 对，每项 src/dst ≤64 字符 | 400 |
-| Token | 128 bit 随机（`hy_`/`vx_` 前缀 + 32 hex） | — |
+| 鉴权 | 无密码 / Token / 配对码（免鉴权直连，仅限可信局域网） | — |
 | HTTP 连接 | `Connection: close`；不支持请求 `Transfer-Encoding: chunked`（411）与 keep-alive | 简化实现，降低慢速连接攻击面 |
-| 访问日志 | 仅时间/方法/路径/状态码/耗时/字节数/客户端 IP；**不记录正文与 Token** | — |
+| 访问日志 | 仅时间/方法/路径/状态码/耗时/字节数/客户端 IP；**不记录正文** | — |
 
 ### 5.5 锁顺序与死锁规避
 
@@ -261,22 +261,22 @@ Dispatcher: 出队条件 = 服务运行 && 引擎 READY && !localBusy && 未超�
 
 - Base URL：`http://<ip>:<port>`；API 基地址展示为 `http://<ip>:<port>/v1`（供用户复制）。
 - 请求/响应均 UTF-8 JSON；`Content-Type: application/json`。
-- 鉴权：`Authorization: Bearer <token>` 或 `X-API-Key: <token>`；缺失/错误返回 401（`WWW-Authenticate: Bearer`）。
+- 鉴权：无（免鉴权直连）。为兼容 OpenAI SDK 等会携带占位密钥的客户端，请求中的 `Authorization` / `X-API-Key` 头直接被忽略。
 - 错误格式统一：
   ```json
   {"error":{"code":"invalid_request","message":"...","index":0}}
   ```
   `index` 仅批量时可选。
-- 建议支持 CORS 预检（`OPTIONS` 返回 204 + 允许头），便于浏览器扩展等客户端；`Access-Control-Allow-Origin` 可按配置放开但**仍需 Token**（默认允许 `*` 并仅允许 `Authorization, Content-Type, X-API-Key`）。
+- 建议支持 CORS 预检（`OPTIONS` 返回 204 + 允许头），便于浏览器扩展等客户端；`Access-Control-Allow-Origin` 默认允许 `*`，并允许 `Authorization, Content-Type, X-API-Key` 请求头，便于携带占位密钥的客户端。
 
 ### 6.2 接口列表
 
-| 方法 | 路径 | 鉴权 | 版本 | 说明 |
+| 方法 | 路径 | 需鉴权 | 版本 | 说明 |
 |---|---|---|---|---|
 | GET | `/health` | 否 | 全部 | 返回最小状态：`{"ok":true,"variant":"hymt","version":"1.10.0","ready":true,"localBusy":false,"queue":0}`；服务未运行时连接失败 |
-| GET | `/v1/models` | 是 | 全部 | 模型、能力、语言表（WebUI 也用它） |
-| POST | `/v1/translate` | 是 | 全部 | 核心翻译接口：文本/数组、流式/非流式 |
-| POST | `/v1/chat/completions` | 是 | 仅 HyTrans | OpenAI 兼容透传（可选能力，Vox 返回 501） |
+| GET | `/v1/models` | 否 | 全部 | 模型、能力、语言表（WebUI 也用它） |
+| POST | `/v1/translate` | 否 | 全部 | 核心翻译接口：文本/数组、流式/非流式 |
+| POST | `/v1/chat/completions` | 否 | 仅 HyTrans | OpenAI 兼容透传（可选能力，Vox 返回 501） |
 | GET | `/`、`/app.js`、`/style.css` | 否 | 全部 | WebUI 静态资源（白名单路径，禁目录穿越） |
 
 ### 6.3 `GET /v1/models`
@@ -376,7 +376,6 @@ Dispatcher: 出队条件 = 服务运行 && 引擎 READY && !localBusy && 未超�
 | HTTP | code | 场景 |
 |---|---|---|
 | 400 | `invalid_request` / `invalid_json` / `unsupported_language` / `unsupported_source` / `unsupported_parameter` / `stream_batch_unsupported` | 参数与校验错误 |
-| 401 | `unauthorized` / `invalid_token` | 缺少或错误 Token |
 | 404 | `not_found` | 未知路径 |
 | 405 | `method_not_allowed` | 方法不对 |
 | 411 | `length_required` | 请求体无 Content-Length 或使用 chunked |
@@ -392,13 +391,11 @@ Dispatcher: 出队条件 = 服务运行 && 引擎 READY && !localBusy && 未超�
 ```bash
 # 非流式
 curl -s http://192.168.1.23:8080/v1/translate \
-  -H "Authorization: Bearer hy_xxx" \
   -H "Content-Type: application/json" \
   -d '{"text":"今天天气很好","target":"en"}'
 
 # 流式
 curl -N http://192.168.1.23:8080/v1/translate \
-  -H "Authorization: Bearer hy_xxx" \
   -H "Content-Type: application/json" \
   -d '{"text":"今天天气很好","target":"en","stream":true}'
 
@@ -419,10 +416,7 @@ curl -s http://192.168.1.23:8080/health
 │                                              │
 │ WebUI  http://192.168.1.23:8080/      [复制]  │
 │ API    http://192.168.1.23:8080/v1    [复制]  │
-│ Token  hy_7f3a••••••••                  [显示] [复制] [刷新] │
-│ 示例   curl ...（含 token，可复制）      [复制] │
-│                                              │
-│ [二维码]  ☐ 二维码包含 Token（免输入）         │
+│ 示例   curl ...（可复制）               [复制] │
 │ ☑ 空闲 30 分钟自动停止    端口 [8080]          │
 │ 提示：仅同一 Wi-Fi/热点的设备可访问；公共网络勿开启 │
 └──────────────────────────────────────────────┘
@@ -435,8 +429,7 @@ curl -s http://192.168.1.23:8080/health
   - 无地址时：开关禁用并提示「请先连接 Wi-Fi 或开启热点」；运行中网络断开：状态改为「等待网络恢复」，保留服务，网络恢复后自动刷新地址。
   - 监听 `ConnectivityManager.NetworkCallback`（`onAvailable/onLost/onCapabilitiesChanged`）+ 定时兜底刷新（可选）；刷新只重算地址，不重启服务（绑定 0.0.0.0）。
 - 复制：所有复制按钮调用现有 `Android.copyText` 或 `navigator.clipboard`（WebView 内用 Bridge），复制成功 toast/按钮变为「已复制」。
-- 二维码：编码 WebUI URL；勾选含 Token 时编码 `http://<ip>:<port>/#key=<token>`；WebUI 读取 fragment 后 `history.replaceState` 清除地址栏 Token，并只存 `sessionStorage`。
-- Token：默认掩码显示；「显示」切换明文；「刷新」二次确认后生成新 Token，旧 Token 立即失效（不中断在途请求，只影响后续鉴权）。
+- 免鉴权：WebUI 直接打开地址即可使用（无需输入密码/配对码），API 直接调用；界面注明「仅同一 Wi-Fi/热点下的设备可访问」与明文传输提示。
 - 端口：1024–65535，默认按 flavor（hymt 8080 / voxnexus 8081）；仅服务停止时可改，保存即持久化；开启时占用错误 `port_in_use` 明确提示修改。
 - 首次开启确认弹窗：「同一局域网/热点内的设备可访问本机翻译服务；当前为 HTTP 明文传输，请仅在可信网络使用；请勿在公共 Wi-Fi 开启。」确认后开启。
 - 权限：开启时若无通知权限，先请求；被拒绝也允许运行并提示「通知权限未开启，请在系统设置中开启以常驻显示」。
@@ -447,9 +440,8 @@ curl -s http://192.168.1.23:8080/health
 
 | 方法 | 说明 |
 |---|---|
-| `getLanServerStatus()` | 同步返回当前快照 JSON（不阻塞）：`{enabled, running, starting, port, token, webui, apiBase, addresses:[{iface,label,ip,webui,apiBase}], engineReady, error, stats:{requests,active,queued,clients}, idleStopAt}` |
+| `getLanServerStatus()` | 同步返回当前快照 JSON（不阻塞）：`{enabled, running, starting, port, webui, apiBase, addresses:[{iface,label,ip,webui,apiBase}], engineReady, error, stats:{requests,active,queued,clients}, idleStopAt}` |
 | `setLanServerEnabled(bool)` | 请求开启/关闭（异步，结果通过 `lanServerStatus` 事件返回；开启前由 JS 保证引擎就绪；内部处理权限/服务启动） |
-| `regenerateLanToken()` | 刷新 Token 并返回新状态快照 |
 | `setLanServerPort(int)` | 服务停止时设置端口（校验范围），返回 `{ok,error}` |
 
 事件：`lanServerStatus`（`data` 同 `getLanServerStatus()` 结构），在服务状态、地址、统计（节流：最多 1 次/秒或状态变化时）更新时发出；JS 侧更新卡片。
@@ -457,10 +449,10 @@ curl -s http://192.168.1.23:8080/health
 ### 7.3 WebUI（`assets/serverweb/`）
 
 - 纯静态单页，不依赖 `window.Android`、无外部资源；移动端优先、桌面可用。
-- 首次打开：若 URL fragment 带 `key` 则使用；否则显示 Token 输入框（`sessionStorage` 记忆）；调用 `/v1/models` 验证，401 时重新输入。
+- 首次打开：直接调用 `/v1/models` 初始化界面，无需登录；失败时提示确认 App 已开启服务且在同一 Wi-Fi/热点。
 - 功能：源语言（若 `capabilities.sourceAuto` 有「自动识别」）、目标语言、交换按钮、输入框（显示字符计数与上限）、翻译按钮/Ctrl+Enter、流式输出、停止按钮（AbortController）、复制译文（`navigator.clipboard` 不可用时回退 `execCommand('copy')`，因局域网 HTTP 通常不是 secure context）、清空。
 - 版本差异：语言列表与能力完全来自 `/v1/models`，不硬编码两套表；Vox 无风格/术语控件；HyTrans 可展示风格下拉（可选 v1 简化：先不做风格/术语 UI，仅 API 支持，WebUI v1 只做文本翻译）。
-- 错误展示：401 引导输 Token；429/503 显示可重试提示；超时提示。
+- 错误展示：连接失败（未开启服务/不同网络）给明确提示；429/503 显示可重试提示；超时提示。
 - 头部展示品牌与模型（来自 `/v1/models`：HyTrans / VoxTrans、模型名、语言数）；不出现另一个 App 的名称。
 
 ---
@@ -472,11 +464,10 @@ curl -s http://192.168.1.23:8080/health
 | key | 内容 |
 |---|---|
 | `port` | int，默认 `hymt=8080` / `voxnexus=8081` |
-| `token` | string，首次读取时生成：`hy_`/`vx_` + 32 位小写 hex（`SecureRandom`） |
 | `idleStopMin` | int，默认 30；0 表示不自动停 |
 
 - 不保存「自动启动」意图：进程被杀/冷启动后服务不自动开启。
-- Token 不写日志、不上传、不出现在通知中。
+- 不保存任何访问凭据；旧版遗留的 `token` / `pairCode` 键在读取配置时自动清理。
 
 ### 8.2 共享逻辑一致性
 
@@ -490,13 +481,13 @@ curl -s http://192.168.1.23:8080/health
 ## 9. 安全设计
 
 - 默认关闭；每次冷启动不自动恢复；首次开启风险确认。
-- 仅监听 `0.0.0.0` 但要求 Token；Token 128 bit 不可枚举；常量时间比较（`MessageDigest.isEqual`）。
+- 仅监听 `0.0.0.0` 且免鉴权：同一局域网内任何能访问本机 IP 的设备都可直接调用服务。因此默认关闭、每次冷启动不自动恢复、首次开启必须风险确认，界面注明仅可信局域网使用、公共 Wi-Fi 勿开启；不提供公网入口。
 - 请求体/头/文本/批量/术语表限额；连接池与队列有界；读/写/总超时；慢客户端断连。
-- 日志仅元数据；崩溃日志不包含请求正文；不记录 Token。
+- 日志仅元数据；崩溃日志不包含请求正文。
 - 明文 HTTP 风险在 UI/文档明示；不提供公网入口；不引导用户配置端口映射/UPnP。
-- 不在通知中展示 Token 或译文；服务关闭后立即释放端口与唤醒锁。
+- 不在通知中展示译文；服务关闭后立即释放端口与唤醒锁。
 - 静态资源仅允许白名单路径（`/`、`/app.js`、`/style.css`），拒绝 `..`、编码穿越、非 GET/HEAD；响应加 `X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'self'`（按静态页内联样式情况调整，尽量外链文件）。
-- Token 持久化在私有 SharedPreferences；WebUI 只存 `sessionStorage`（可选“记住”则 localStorage，需在 UI 说明）。
+- 配置只持久化端口与空闲停止时间；WebUI 不保存任何访问凭据。
 
 ---
 
@@ -508,14 +499,13 @@ curl -s http://192.168.1.23:8080/health
 - `ServerLanguagesTest`：数量、代码集合、Vox 映射、显示名、非法语言拒绝。
 - `VoxTextChunkerTest`：切分、拼接、超长二分、CJK 空格规则。
 - `GatewayCoreTest`（Fake Backend 模拟延迟/流式/取消）：
-  - 鉴权成功/失败；401 格式；CORS 预检。
+  - 免鉴权请求成功；错误参数格式；CORS 预检。
   - 队列满 429；排队超时；单并发执行顺序。
   - 本机忙时不出队；执行中本机忙且未输出→抢占 503；已输出→继续/5 秒兜底取消。
   - 客户端断开→取消上游被调用；超时→504；服务停止→503 且无死锁。
   - SSE 事件序列 `start/delta/done`、错误事件、慢客户端队列溢出断开。
   - 限额：body 超限 413、chunked 411、文本/批量/术语表超限。
 - `MiniHttpServerTest`（本机 socket）：HTTP 解析、头/体大小、超时、慢读、并发连接上限、响应格式。
-- `LanConfigTest`：默认端口/Token 生成格式/校验/Token 刷新。
 - 既有单测（AsrRouting/OcrDocxWriter/…）全通过。
 
 ### 10.2 真机自动化冒烟（`scripts/smoke/check_server.js`）
@@ -524,12 +514,12 @@ curl -s http://192.168.1.23:8080/health
 1. 确保已加载模型并导入过 FullPack；经 CDP 调用 `Android.setLanServerEnabled(true)`，等待 `lanServerStatus.running`。
 2. 检查 `webui`/`apiBase` 格式与地址非空；模拟复制按钮存在且可见（CDP 查询 DOM）。
 3. `adb forward tcp:18080 tcp:8080`（或读取 `port` 动态转发），宿主机请求：
-   - `/health` 200 无鉴权；
-   - `/v1/models` 401（无 Token）→ 200（带 Token），校验语言数量 78/33 与 capabilities；
+   - `/health` 200（免鉴权）；
+   - `/v1/models` 200（免鉴权），校验语言数量 78/33 与 capabilities；
    - `/v1/translate` 非流式与流式成功；`/v1/translate` 批量；超限 413；chunked 411；
    - HyTrans `/v1/chat/completions` 200；Vox 返回 501；
    - WebUI `/` 200 且页面含版本；路径穿越 404。
-4. 后台保持：按 HOME 键、熄屏（`KEYCODE_POWER`），等待 5 秒后用 Token 请求仍成功；`dumpsys activity services` 见到前台服务；通知存在。
+4. 后台保持：按 HOME 键、熄屏（`KEYCODE_POWER`），等待 5 秒后请求仍成功；`dumpsys activity services` 见到前台服务；通知存在。
 5. 停止：`Android.setLanServerEnabled(false)` 或通知广播 → 端口断开，再度请求连接失败；唤醒锁释放（`dumpsys power` 不含 tag）。
 6. 记录到 `scripts/smoke/` 既有报告格式（若已有约定）。
 
@@ -550,7 +540,7 @@ curl -s http://192.168.1.23:8080/health
 | 端口占用（同机双装都开、或端口被占用） | 明确 `port_in_use` 提示并可改端口；默认 8080/8081 互不冲突 |
 | 跨 App HTP 互斥触发（同机双装） | 被停引擎方 LAN 返回 503，不崩溃；恢复后服务可用 |
 | Android 14/15/16/17 真机（现有 Lenovo Android 16、REDMI Android 17） | 前台服务类型满足，通知/权限流程正常，无 ANR/被杀 |
-| Token 刷新 | 旧 Token 立即 401，新 Token 成功 |
+| 免鉴权直连 | WebUI 无需登录直接可用；`/v1/models` 与 `/v1/translate` 无凭据 200 |
 | 空闲自动停止 30 分钟 | 到时停止服务、释放端口/唤醒锁、UI 状态更新 |
 
 ### 10.4 构建与发布校验
@@ -578,8 +568,8 @@ node scripts/smoke/run.js vox server
 | **M1 共享逻辑** | `ServerLanguages`、`ServerPrompt`、`VoxTextChunker` + 单测 | 单测全过；与 `app.js` 关键行为一致 | 0.5–1 天 |
 | **M2 EngineHost** | 抽离引擎管理/Vox 池；Vox 读超时与卡死重建；完整线程/锁改造 | 现有单测、`translate/runtime` 冒烟不回归；Vox 超时可恢复 | 1.5–2 天 |
 | **M3 前台服务** | Manifest/权限、`LanServerService`、通知、唤醒/网络锁、`LanConfig`、`NetworkAddresses`、Bridge 4 方法 + 事件 | 真机开关服务、息屏/后台存活、地址正确、端口占用/改端口正确 | 1.5–2 天 |
-| **M4 网关** | `MiniHttpServer` + `GatewayCore` + Backend 适配 + 鉴权/限额/队列/抢占/取消/SSE + 单测 | 单测全过；curl 矩阵通过；本机抢占/断连取消/慢客户端行为符合第 5 节 | 2–3 天 |
-| **M5 UI/WebUI** | 设置页卡片、复制/二维码/Token/示例、WebUI 页面 | 页面交互完整，地址可复制、二维码可扫；WebUI 独立可用 | 1.5–2 天 |
+| **M4 网关** | `MiniHttpServer` + `GatewayCore` + Backend 适配 + 限额/队列/抢占/取消/SSE + 单测 | 单测全过；curl 矩阵通过；本机抢占/断连取消/慢客户端行为符合第 5 节 | 2–3 天 |
+| **M5 UI/WebUI** | 设置页卡片、复制/示例、WebUI 页面 | 页面交互完整，地址可复制、二维码可扫；WebUI 独立可用 | 1.5–2 天 |
 | **M6 验证发布** | `LAN_SERVER_API.md`、smoke、真机矩阵、文档/版本/README/CHANGELOG | 10.2/10.3 通过；ci/verify 通过；双版本 APK 产出 | 1.5–2 天 |
 
 合计约 **8–12 人日**，与前述评估一致。
@@ -590,14 +580,14 @@ node scripts/smoke/run.js vox server
 - **Android 14–17 前台服务策略变化**：以真机验证为准；如 `specialUse` 在目标机型受限，先确认系统版本行为再调整类型/权限；备选仅在用户手动打开时使用 `dataSync`（注意 Android 15 的 6 小时限制）。
 - **OEM 清后台**：引导电池白名单；服务被系统杀死不自动重启（遵循安全默认），重开 App 可恢复。
 - **Vox 吞吐低**：超时/限额保守，队列错误明确；不承诺高并发。
-- **端口/Token 混淆**：每 App 默认端口不同、Token 前缀不同（`hy_`/`vx_`）、界面显示当前 App 名称；测试覆盖同机双装。
+- **端口/实例混淆**：每 App 默认端口不同（8080/8081）、界面显示当前 App 名称与对应地址；测试覆盖同机双装。
 
 ---
 
 ## 12. 已确认决策与默认约定（无需再确认项）
 
 1. 双版本都做，且完全独立运行/安装。
-2. 一个开关同时控制 WebUI + API；地址、Token、示例在设置页显著展示并可复制。
+2. 一个开关同时控制 WebUI + API；地址、示例在设置页显著展示并可复制，免密码/密钥直接可用。
 3. 前台服务常驻支持切后台/息屏（`specialUse`），冷启动不自动恢复。
 4. 默认端口 HyTrans 8080 / VoxTrans 8081，端口占用明确提示可改。
 5. 本机翻译优先；局域网串行、有界、可取消；超时/限额按第 5.4 节默认值，后续真机可微调并记录到文档。

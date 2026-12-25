@@ -7,9 +7,9 @@
 局域网翻译服务在 App 的「设置 → 局域网翻译服务」中开启（一个开关同时启用 **WebUI** 与 **API**）。开启后服务运行在前台服务中，App 切后台或息屏后仍可访问（依赖系统/厂商后台策略）。
 
 - 默认端口：**HyTrans `8080`** / **VoxTrans `8081`**（可改，1024–65535）
-- 鉴权：`Authorization: Bearer <token>` 或 `X-API-Key: <token>`
-- Token：设置页卡片中查看/复制/刷新；每个 App 独立生成并持久化（`hy_` / `vx_` 前缀 + 32 位 hex）
-- 传输：HTTP 明文（局域网内），仅建议在可信 Wi-Fi/热点使用
+- 鉴权：**免鉴权直连**（无需密码/Token/配对码）；请求中的 `Authorization`、`X-API-Key` 头会被忽略，可直接带任意占位值以兼容 OpenAI SDK 等客户端
+- 访问范围：仅同一 Wi-Fi/热点局域网内可访问；服务默认关闭、首次开启需风险确认，请仅在可信局域网使用
+- 传输：HTTP 明文（局域网内）
 
 ---
 
@@ -30,27 +30,17 @@
 
 ---
 
-## 2. 认证与通用约定
+## 2. 访问约定与通用限制
 
-### 2.1 认证
+### 2.1 免鉴权访问
 
-除 `GET /health` 与 WebUI 静态资源（`/`、`/app.js`、`/style.css`）外，所有 `/v1/*` 接口都需要 Token：
+所有接口（含 `/v1/*` 与 WebUI 静态资源）均无需认证，直接访问即可；请求里的 `Authorization`、`X-API-Key` 头不校验、会被忽略：
 
-```http
-Authorization: Bearer hy_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+```bash
+curl -s http://192.168.1.23:8080/v1/models
 ```
 
-或：
-
-```http
-X-API-Key: hy_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-```
-
-缺失/错误返回 `401`：
-
-```json
-{"error":{"code":"unauthorized","message":"缺少或错误的 Token"}}
-```
+> 安全提示：服务默认关闭，首次开启需确认风险；只应在可信 Wi-Fi/热点下开启，不要在公共 Wi-Fi 使用，也不要做公网端口映射。
 
 ### 2.2 通用限制
 
@@ -74,7 +64,6 @@ X-API-Key: hy_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 | HTTP | code | 场景 |
 |---|---|---|
 | 400 | `invalid_request` / `invalid_json` / `unsupported_language` / `unsupported_source` / `unsupported_parameter` / `stream_batch_unsupported` | 参数错误 |
-| 401 | `unauthorized` / `invalid_token` | 缺少或错误 Token |
 | 404 | `not_found` | 路径或模型不存在 |
 | 405 | `method_not_allowed` | 方法不支持 |
 | 411 | `length_required` | 缺少 `Content-Length` 或使用 `Transfer-Encoding: chunked` |
@@ -90,7 +79,7 @@ X-API-Key: hy_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 ## 3. 接口
 
-### 3.1 `GET /health`（无需鉴权）
+### 3.1 `GET /health`
 
 ```json
 {"ok":true,"variant":"hymt","version":"1.10.0","ready":true,"localBusy":false,"queue":0,"active":0}
@@ -191,25 +180,21 @@ data: {"error":{"code":"preempted_by_local","message":"本机正在翻译，请�
 ```bash
 # 非流式
 curl -s http://192.168.1.23:8080/v1/translate \
-  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"text":"今天天气很好","target":"en"}'
 
 # 流式
 curl -N http://192.168.1.23:8080/v1/translate \
-  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"text":"今天天气很好","target":"en","stream":true}'
 
 # 批量
 curl -s http://192.168.1.23:8080/v1/translate \
-  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"text":["你好","世界"],"target":"en"}'
 
 # VoxTrans（必须显式 source）
 curl -s http://192.168.1.23:8081/v1/translate \
-  -H "Authorization: Bearer $VOX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"text":"你好","source":"zh-CN","target":"en"}'
 ```
@@ -227,7 +212,6 @@ curl -s http://192.168.1.23:8081/v1/translate \
 
 ```bash
 curl -s http://192.168.1.23:8080/v1/chat/completions \
-  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"model":"hy-mt3","messages":[{"role":"user","content":"Translate to French: hello"}],"max_tokens":64}'
 ```
@@ -236,7 +220,7 @@ OpenAI Python SDK：
 
 ```python
 from openai import OpenAI
-client = OpenAI(base_url="http://192.168.1.23:8080/v1", api_key="hy_xxx")
+client = OpenAI(base_url="http://192.168.1.23:8080/v1", api_key="not-needed")
 resp = client.chat.completions.create(
     model="hy-mt3",
     messages=[{"role": "user", "content": "Translate to French: hello"}],
@@ -247,7 +231,7 @@ print(resp.choices[0].message.content)
 ### 3.5 WebUI
 
 - `GET /`：独立静态页（`assets/serverweb/`，无外部 CDN、不依赖 App 的 WebView 桥）。
-- 首次打开输入 Token，或扫码/链接使用 `http://<ip>:<port>/#key=<token>`（页面读取后立即从地址栏清除并只存 `sessionStorage`）。
+- 直接打开 `http://<ip>:<port>/` 即可使用，无需登录或输入密码/配对码。
 - 功能：源/目标语言（来自 `/v1/models`）、交换、字符计数、流式翻译、停止、复制译文。
 - 因局域网 HTTP 通常不是安全上下文，复制功能在不支持 `navigator.clipboard` 的浏览器中自动回退 `execCommand('copy')`。
 
@@ -265,22 +249,22 @@ print(resp.choices[0].message.content)
 | OpenAI `POST /v1/completions`（旧版补全） | 不支持（404） | 不支持（404） | 未实现；请改用 chat/completions 或 translate |
 | OpenAI `embeddings` / `images` / `audio` / `moderations` / `files` / `batches` | 不支持（404） | 不支持（404） | 与翻译服务无关 |
 | Function calling / tools / `n>1` | 拒绝（400） | 拒绝（400） | 明确返回 `unsupported_parameter` |
-| OpenAI SDK（Python/JS 等）自定义 `base_url` | 兼容 | 仅可调用 `/v1/translate`（SDK 无此原生方法，需自行 HTTP 调用） | `base_url` 填 `http://<ip>:<port>/v1`，`api_key` 填 Token，模型填 `hy-mt3` |
+| OpenAI SDK（Python/JS 等）自定义 `base_url` | 兼容 | 仅可调用 `/v1/translate`（SDK 无此原生方法，需自行 HTTP 调用） | `base_url` 填 `http://<ip>:<port>/v1`，`api_key` 可填任意非空占位（如 `not-needed`），模型填 `hy-mt3` |
 | OpenAI 兼容 GUI/翻译插件（自定义 OpenAI 端点 + 模型 + 关闭工具调用） | 预期兼容 | 不兼容 | 例如沉浸式翻译/Bob/Pot/Chatbox 等由其自带 Prompt 调用 chat/completions；若插件支持自定义 OpenAI 域名与模型即可尝试。未逐一实测，且不会套用 App 的风格/术语提示词 |
 | llama.cpp 原生接口 `/completion`、`/slots`、`/props` 等 | 不暴露 | — | 网关仅暴露本文档列出的路径；llama-server 仍只监听 `127.0.0.1` 动态端口 |
 | WebUI | 支持 | 支持 | 同一开关、同一端口 |
-| CORS 预检 `OPTIONS` | 允许（`*` + 鉴权头） | 允许 | 浏览器扩展等客户端可用，但仍需 Token |
+| CORS 预检 `OPTIONS` | 允许（`*` + 鉴权头） | 允许 | 浏览器扩展等客户端可直接使用 |
 | HTTPS / TLS | 不支持 | 不支持 | 仅局域网明文 HTTP |
 
 ### 4.2 兼容性注意点
 
 1. **模型名固定**：OpenAI 兼容调用时 `model` 必须是 `hy-mt3`（或省略）；部分客户端会从 `/v1/models` 读取模型列表，可直接选用。
-2. **Token 即 API Key**：任意非空字符串占位不适用，必须使用 App 设置页生成的真实 Token；OpenAI SDK 要求 `api_key` 非空，直接填 Token 即可。
+2. **免鉴权与 API Key**：服务不校验密钥；客户端若强制要求 `api_key`/`Authorization`，填任意非空占位即可（服务端会忽略）。
 3. **提示词归属**：`/v1/chat/completions` 不会注入翻译指令，调用方（客户端）需自带提示词；只有 `/v1/translate` 使用 App 内 `buildPrompt` 等价逻辑（目标语言显示名、风格、术语表），结果风格最接近 App 内翻译。
 4. **不支持的 OpenAI 特性**：工具调用、多返回值（`n>1`）、多模态消息（图片/音频 content 数组）、旧版 completions、embeddings 均不支持或未验证；客户端若强制发送这些字段可能返回 400/404/502。
 5. **请求体限制**：`chat/completions` 请求体同样受 256KB 限制；`max_tokens` 上限 2048。
 6. **流式格式**：OpenAI 兼容流为 `data: {chunk}\n\n` + `data: [DONE]\n\n`；`/v1/translate` 流为 `event: start/delta/done/error` + `data: {json}\n\n`，请不要把两者混用。
-7. **未逐一实测的第三方客户端**：本仓库真机冒烟覆盖 curl 行为（含 401/400/413/501、流式、chat 非流式、后台访问）；具体第三方 GUI/插件的兼容性需按各客户端配置验证（自定义 Base URL、关闭工具调用、选择模型 `hy-mt3`）。
+7. **未逐一实测的第三方客户端**：本仓库真机冒烟覆盖 curl 行为（含 400/413/501、流式、chat 非流式、后台访问）；具体第三方 GUI/插件的兼容性需按各客户端配置验证（自定义 Base URL、关闭工具调用、选择模型 `hy-mt3`）。
 
 ---
 
@@ -288,6 +272,6 @@ print(resp.choices[0].message.content)
 
 - 默认关闭，冷启动不自动恢复；首次开启有明文 HTTP 风险确认。
 - 仅在可信局域网/个人热点使用；不要在公共 Wi-Fi 或路由器端口映射到公网。
-- Token 保存在 App 私有存储，日志不记录 Token 与请求正文；刷新 Token 后旧 Token 立即失效。
+- 服务不保存访问凭据，日志不记录请求正文。
 - 服务端会限制并发、请求体、文本长度与超时，客户端断开或超时会取消上游任务。
 - WebUI 仅提供文本翻译，不含历史云同步；历史/剪贴板操作均在本机浏览器内。

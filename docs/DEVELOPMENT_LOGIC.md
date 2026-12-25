@@ -14,16 +14,16 @@
 1. **两个可并存安装的离线翻译 App**
    - **HyTrans（`com.hytrans.app`）**：质量优先，Hy-MT3-1.8B，78 语种、术语表/风格、文档翻译、对讲、OCR、语音输入，骁龙用 Hexagon NPU、天玑用 KleidiAI CPU。
    - **VoxTrans（`com.hytrans.vox`）**：轻量快速，VoxNexus-MT-0.6B，33 语种，CPU 翻译；骁龙 HTP v75 可选 Parakeet QNN NPU 语音识别，CPU 自动兜底。
-   - **局域网翻译服务（v1.10.0 / v1.5.0 新增）**：设置页一个开关同时提供 WebUI 与 HTTP API（双 App 独立 Token/端口；前台服务支持切后台/息屏）。
+   - **局域网翻译服务（v1.10.0 / v1.5.0 新增）**：设置页一个开关同时提供 WebUI 与 HTTP API（双 App 独立端口，免密码/密钥直连；前台服务支持切后台/息屏）。
 2. **完全离线**：推理全在本机；唯一联网行为是用户主动点击的模型下载。
 3. **模型包一次导入**：APK 轻量不含模型（HyTrans 约 90 MiB / VoxTrans 约 135 MiB）；每个 App 只需在设置页顶部「导入离线模型包」导入一个对应 FullPack（HyTrans-FullPack / VoxTrans-FullPack），一次安装全部模型；后续可平滑切换在线下载同一安装器。
 4. **可靠防错**：模型校验、QNN 失败回退、无 CPU 兜底警告、跨 App HTP 互斥、导入空间预检、诊断日志、崩溃日志、16 KB 对齐发布校验。
 
 阶段产物：
-- `dist/HyTrans-1.10.0-debug.apk`（94,552,336 B ≈ 90 MiB）
-  SHA-256 `50bca738d7800270d6fe1e85dc49ed71bc5cadbf9b7340f1c24ba4762c500316`
-- `dist/VoxTrans-1.5.0-debug.apk`（141,442,817 B ≈ 135 MiB）
-  SHA-256 `7ed5f8e76c7aacac954bdfc0e6a9cb4c3740abbad57e7f7ffe4a075327336309`
+- `dist/HyTrans-1.10.0-debug.apk`（94,548,240 B ≈ 90 MiB）
+  SHA-256 `167366c8bd46610d2b5c63550eb4a23b1a98acd054c46cc2576afbcc60d8d308`
+- `dist/VoxTrans-1.5.0-debug.apk`（141,438,721 B ≈ 135 MiB）
+  SHA-256 `262ccbe28db12b40da92bebee952eae311bc71ba56c69facf063915c62100f84`
 
 ---
 

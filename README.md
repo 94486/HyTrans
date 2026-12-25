@@ -25,7 +25,7 @@
 - **OCR 图片翻译**：PP-OCRv6 small（RapidOCRLite CPU，约 30 MB）；相册选图或直接拍照，识别文本可编辑后重新翻译，结果保存 TXT / MD / DOCX。
 - **语音**：默认 SenseVoice-Small（中/英/日/韩/粤）；可选 Parakeet TDT 0.6B v3（25 种欧洲语言），按源语言自动路由；VoxTrans 在骁龙 SM8650/SM8635/SM7675（HTP v75）上可选 Parakeet QNN 加速，失败自动回退 CPU。
 - **对讲模式**：上下分屏、双方语言独立，说完自动识别并翻译、可自动朗读。
-- **局域网翻译服务**：设置页一个开关同时提供 WebUI 与 HTTP API（`/v1/translate`、`/v1/models`、`/health`；HyTrans 另提供 OpenAI 兼容 `/v1/chat/completions`）；前台服务支持切后台/息屏持续服务。
+- **局域网翻译服务**：设置页一个开关同时提供 WebUI 与 HTTP API（`/v1/translate`、`/v1/models`、`/health`；HyTrans 另提供 OpenAI 兼容 `/v1/chat/completions`），**免密码/密钥直连**；前台服务支持切后台/息屏持续服务。
 - **离线**：运行时只访问 `127.0.0.1` 与子进程 stdin/stdout；唯一主动联网是用户点击的模型下载。
 
 ## 3. 快速开始
@@ -163,7 +163,7 @@ HyTrans/
 | OCR 图片翻译 | PP-OCRv6 small，选图/拍照 + 自动翻译，保存 TXT/MD/DOCX | 同左（33 语言） |
 | 语音输入 / 对讲 | SenseVoice-Small + 可选 Parakeet Q4（CPU）+ 自动路由 + TTS | 同左；骁龙 HTP v75 可选 Parakeet QNN（CPU 兜底） |
 | Parakeet QNN | 不支持 | 仅骁龙 SM8650/SM8635/SM7675（HTP v75）可选 |
-| 局域网翻译服务 | 支持（默认端口 8080；`/v1/translate` + 可选 `/v1/chat/completions`） | 支持（默认端口 8081；`/v1/translate`，无 chat/completions） |
+| 局域网翻译服务 | 支持（默认端口 8080；免鉴权；`/v1/translate` + 可选 `/v1/chat/completions`） | 支持（默认端口 8081；免鉴权；`/v1/translate`，无 chat/completions） |
 | 语音模型目录 | `Android/data/com.hytrans.app/files/asr/` | `Android/data/com.hytrans.vox/files/asr/` |
 
 ## 8. 实测摘要
@@ -175,7 +175,7 @@ HyTrans/
 - **语音识别**：SenseVoice-Small 比 Qwen3-ASR 0.6B 快约 10–18×（RTF 0.02–0.03 vs 0.20–0.57）；Parakeet v3 Q4_K_M 优化后 2.75–5.33 s 音频约 0.45–0.75 s（RTF ≈ 0.14–0.17）。
 - **Parakeet QNN（VoxTrans，骁龙 HTP v75）**：热态约 250 ms/10 s 音频（RTF ≈ 0.025–0.039），较 CPU 快约 3.5–4.3×，文本一致；首次生成缓存约 12–28 秒；模型 596 MB + 缓存约 617 MB。
 - **模型包导入**：两个 FullPack（2.11 GB / 1.74 GB）导入校验通过，模型/ASR/OCR/引擎就绪；骁龙 QNN 文件正常安装，非支持设备按 manifest 约束跳过。
-- **局域网翻译服务**：Lenovo TB710FU（Android 17）实测双版本 `server` 冒烟通过（含切后台、真实局域网、同机双开隔离、Token 刷新、息屏 3 s/7 s 后 `/health` 仍 200）。
+- **局域网翻译服务**：Lenovo TB710FU（Android 17）实测双版本 `server` 冒烟通过（免鉴权直连、切后台、真实局域网、同机双开隔离、息屏 3 s/7 s 后 `/health` 仍 200）。
 - **验证设备**：Lenovo TB710FU（骁龙 8 Gen 3 / SM8650Q / Android 16）、REDMI K80 Ultra（天玑 9400+ / MT6991 / Android 17）。
 
 ## 9. 文档地图

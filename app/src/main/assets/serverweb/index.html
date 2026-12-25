@@ -16,20 +16,9 @@
           <p id="pageSub" class="sub">本机离线模型 · 同一局域网可用</p>
         </div>
       </div>
-      <button id="btnLogout" class="ghost small hidden" type="button">更换 Token</button>
     </header>
 
-    <section id="authCard" class="card auth hidden">
-      <h2>输入访问 Token</h2>
-      <p class="muted">Token 显示在运行服务的 App 设置页「局域网翻译服务」卡片中，仅本机生成。</p>
-      <form id="authForm" autocomplete="off">
-        <input id="tokenInput" type="password" placeholder="hy_... / vx_..." spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="访问 Token">
-        <button id="btnAuth" class="primary" type="submit">连接服务</button>
-      </form>
-      <p id="authError" class="error hidden"></p>
-    </section>
-
-    <main id="mainApp" class="hidden">
+    <main id="mainApp">
       <section class="card">
         <div class="langRow">
           <label class="langBox">

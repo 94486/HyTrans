@@ -2906,14 +2906,6 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public String regenerateLanToken() {
-            LanConfig cfg = new LanConfig(MainActivity.this);
-            cfg.regenerateToken();
-            emitLanServerStatus();
-            return LanServerService.statusSnapshot(MainActivity.this).toString();
-        }
-
-        @JavascriptInterface
         public String setLanServerPort(int port) {
             JSONObject r = new JSONObject();
             try {

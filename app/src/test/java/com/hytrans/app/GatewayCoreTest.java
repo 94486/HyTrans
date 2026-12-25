@@ -101,6 +101,9 @@ public class GatewayCoreTest {
             assertEquals("你好!", done.text);
             assertEquals(1, done.promptTokens);
             assertEquals(2, done.completionTokens);
+            // DONE 事件先入队、finally 里才清 lanBusy，给调度线程一个极短的收尾时间
+            long busyEnd = System.currentTimeMillis() + 500;
+            while (sch.lanBusy.get() && System.currentTimeMillis() < busyEnd) Thread.sleep(5);
             assertFalse(sch.lanBusy.get());
         } finally {
             core.shutdown();

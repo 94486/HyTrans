@@ -239,7 +239,7 @@ node scripts/smoke/run.js vox runtime
 ## 局域网翻译服务（新增）
 
 - **JVM 单测**：`ServerPromptTest`、`ServerLanguagesTest`、`VoxTextChunkerTest`、`GatewayCoreTest`（本机忙门控/排队超时/抢占/超时取消/队列上限/批量）、`MiniHttpServerTest`（JSON、请求体解析与 413、SSE、错误）。
-- **真机冒烟**：`node scripts/smoke/run.js hymt server` / `vox server`：检查设置页卡片与地址/Token/示例渲染；开启服务后校验 `/health`、401、`/v1/models`（78/33）与 `/models/{id}`、非流式与流式翻译、非法语言 400、超长 413、Vox style 400 与 chat 501、HyTrans chat 200、WebUI 静态页；HOME 切后台后仍可访问且前台服务存在；停止服务后端口拒绝连接；`run.js` 自动授予通知权限并做 `adb forward`。
+- **真机冒烟**：`node scripts/smoke/run.js hymt server` / `vox server`：检查设置页卡片与地址/示例渲染；开启服务后校验 `/health`、`/v1/models` 免鉴权 200（78/33 种语言）与 `/models/{id}`、非流式与流式翻译、非法语言 400、超长 413、Vox style 400 与 chat 501、HyTrans chat 200、WebUI 静态页（无登录/鉴权）；HOME 切后台后仍可访问且前台服务存在；停止服务后端口拒绝连接；`run.js` 自动授予通知权限并做 `adb forward`。
 - **息屏**：开启服务后按电源键息屏，3s/7s 后 `/health` 仍返回 200（Android 17 真机已验证）。
-- **已真机验证（2026-12-25，Lenovo TB710FU Android 17）**：真实局域网访问（Wi-Fi 与 USB 共享地址均 200 且翻译成功）；同机双开 HyTrans 8080 与 VoxTrans 8081 并存、Token 交叉访问均 401、分别停止互不影响；Token 刷新后旧 401 / 新 200；`hymt|vox translate` 本机翻译冒烟回归通过；最新优化包复测 `hymt server` 24/24、`vox server` 25/25、`hymt|vox ui`、`hymt|vox runtime`、设置页开关真实点击（确认弹窗→运行→Token 显隐→关闭）均通过。
+- **已真机验证（2026-12-25，骁龙 Lenovo TB710FU 与天玑 REDMI K80 Ultra / 25060RK16C）**：真实局域网访问（Wi-Fi 与 USB 共享地址均 200 且翻译成功）；同机双开 HyTrans 8080 与 VoxTrans 8081 并存、分别停止互不影响；服务改为免鉴权直连后两台设备 `hymt/vox server` 冒烟 4 组全部通过（`hymt server` 23/23、`vox server` 24/24：WebUI 无登录页直接可用、`/v1/models` 与 `/v1/translate` 无凭据 200、流式/chat/后台保持/停止拒连）；`hymt|vox translate` 本机翻译冒烟回归通过。
 - **待手动补测**：本机翻译与 LAN 并发抢占真机场景（单测已覆盖逻辑）、端口占用与修改、空闲自动停止（30 分钟计时）、跨 App HTP 互斥时 LAN 返回 503。

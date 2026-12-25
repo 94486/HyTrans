@@ -495,7 +495,6 @@ public class LanServerService extends Service {
             o.put("starting", startingNow);
             o.put("port", port);
             o.put("variant", isVox ? "voxnexus" : "hymt");
-            o.put("token", cfg.getToken());
             o.put("idleStopMin", cfg.getIdleStopMin());
             JSONArray addrs = new JSONArray();
             String firstWeb = "";

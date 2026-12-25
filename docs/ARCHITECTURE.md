@@ -71,7 +71,7 @@ MainActivity（按 R.string.variant_mode 区分版本）
 | `MiniHttpServer.java` | 最小 HTTP/1.1 子集：单请求连接、有界连接线程池、请求头/体大小与读取超时、慢客户端写看门狗 |
 | `GatewayCore.java` | 调度核心：有界队列 + 单 Dispatcher；本机空闲才出队，本机开始忙碌时抢占；超时/取消/停止 |
 | `HyTransBackend.java` / `VoxBackend.java` | 上游实现：本机 `llama-server` SSE / `EngineHost` Vox worker 分片 |
-| `LanGateway.java` | 鉴权、参数校验、`/v1/*` 路由、WebUI 静态资源 |
+| `LanGateway.java` | 参数校验、`/v1/*` 路由、WebUI 静态资源（免鉴权，仅依赖开关与局域网隔离） |
 | `LanServerService.java` | 前台服务：通知、WakeLock/WifiLock、空闲 30 分钟自动停止、网络地址刷新、状态快照 |
 | `kotlin/com/hytrans/app/SenseVoiceEngine.kt` | SenseVoice `OfflineRecognizer` 单例封装（init / recognize / reset） |
 | `kotlin/com/hytrans/app/ParakeetEngine.kt` | Parakeet CPU 封装（JNI `nativeOpen/Run/Close`，串行调用，16 kHz float PCM） |
@@ -213,7 +213,7 @@ MainActivity（按 R.string.variant_mode 区分版本）
 | 文件 | `pickTextFile()` / `exportText(filename, content)` / `exportOcrDocx(filename, source, translation)` | 文档导入与 SAF 导出（`.md` 用 `text/markdown`） |
 | 系统 | `speak(text, lang)` / `stopSpeak()` | 系统 TTS |
 | 系统 | `copyText()` / `shareText()` / `toast()` / `setKeepAwake()` / `openUrl()` | 系统能力 |
-| 局域网 | `getLanServerStatus()` / `setLanServerEnabled(bool)` / `regenerateLanToken()` / `setLanServerPort(port)` / `setLanIdleStopMin(min)` | 局域网服务状态与开关（见第 11 节） |
+| 局域网 | `getLanServerStatus()` / `setLanServerEnabled(bool)` / `setLanServerPort(port)` / `setLanIdleStopMin(min)` | 局域网服务状态与开关（免鉴权，见第 11 节） |
 
 ## 8. 原生事件（`window.onNativeEvent(e)`）
 
@@ -263,14 +263,14 @@ MainActivity（按 R.string.variant_mode 区分版本）
 
 ## 11. 局域网翻译服务
 
-每个 App 独立提供「设置 → 局域网翻译服务」开关（默认关闭，冷启动不自动恢复）：一个开关在同一端口同时开启 WebUI 与 API，各自独立进程/服务/Token/配置与默认端口（HyTrans `8080`、VoxTrans `8081`），只安装其中一个也能用；跨 App 互斥仅保留上述 HTP 广播。
+每个 App 独立提供「设置 → 局域网翻译服务」开关（默认关闭，冷启动不自动恢复）：一个开关在同一端口同时开启 WebUI 与 API，各自独立进程/服务/配置与默认端口（HyTrans `8080`、VoxTrans `8081`），只安装其中一个也能用；跨 App 互斥仅保留上述 HTP 广播。
 
 - **文件**：`ServerLanguages`、`ServerPrompt`、`VoxTextChunker`、`EngineHost`、`LanConfig`、`NetworkAddresses`、`MiniHttpServer`、`GatewayCore`、`HyTransBackend`、`VoxBackend`、`LanGateway`、`LanServerService`、`assets/serverweb/*`、`scripts/smoke/check_server.js`。
-- **接口**：`GET /health`（无鉴权）、`GET /v1/models`、`GET /v1/models/{id}`、`POST /v1/translate`（文本/批量、SSE）、`POST /v1/chat/completions`（仅 HyTrans，OpenAI 兼容；Vox 返回 501）；鉴权 `Authorization: Bearer` 或 `X-API-Key`。详见 `LAN_SERVER_API.md`。
-- **状态 JSON**（`lanServerStatus.data`）：`enabled/running/starting/port/variant/token/idleStopMin/addresses[{iface,label,ip,webui,apiBase}]/webui/apiBase/engineReady/error/stats{requests,active,queued,clients}/startedAt`。
+- **接口**：`GET /health`、`GET /v1/models`、`GET /v1/models/{id}`、`POST /v1/translate`（文本/批量、SSE）、`POST /v1/chat/completions`（仅 HyTrans，OpenAI 兼容；Vox 返回 501）；**免鉴权直连**（`Authorization`/`X-API-Key` 头被忽略），WebUI 打开地址即用。详见 `LAN_SERVER_API.md`。
+- **状态 JSON**（`lanServerStatus.data`）：`enabled/running/starting/port/variant/idleStopMin/addresses[{iface,label,ip,webui,apiBase}]/webui/apiBase/engineReady/error/stats{requests,active,queued,clients}/startedAt`。
 - **生命周期**：`MainActivity.onDestroy` 在服务运行时不停止引擎（仅解绑事件与销毁 WebView），服务未运行时保持原停止行为；模型包导入/切换模型会停止引擎，LAN 请求返回 503，重启后自动恢复。
 - **阻塞约束**：HTTP 连接线程与模型任务解耦；队列 8、连接 16、请求体 256 KB、请求头 16 KB、慢客户端写停滞 15 秒断开；本机 `translationBusy` 期间网关不出队；执行中未输出被抢占（503 `preempted_by_local`），已输出最多等 5 秒；客户端断开/超时取消上游并释放槽位；Vox 单 worker 读超时 20 秒并重建。
-- **配置**：`SharedPreferences("lan_server")`：`port`、`token`（`hy_`/`vx_` + 32 hex）、`idleStopMin`（默认 30，0 关闭）。
+- **配置**：`SharedPreferences("lan_server")`：`port`、`idleStopMin`（默认 30，0 关闭）；旧版遗留的 `token`/`pairCode` 键在读取时清理。
 - Manifest：`<queries>` 保留 `TTS_SERVICE`；`uses-native-library`：`libcdsprpc.so`、`libadsprpc.so`。
 
 ## 12. 权限与安全配置

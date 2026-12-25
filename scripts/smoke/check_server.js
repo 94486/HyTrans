@@ -66,13 +66,12 @@ async function main() {
     sw: !!document.querySelector('#lanServerSwitch'),
     web: !!document.querySelector('#lanWebui'),
     api: !!document.querySelector('#lanApi'),
-    token: !!document.querySelector('#lanToken'),
     curl: !!document.querySelector('#lanCurl'),
     copyWeb: !!document.querySelector('#btnCopyLanWebui'),
     copyApi: !!document.querySelector('#btnCopyLanApi'),
     port: !!document.querySelector('#lanPort')
   })`));
-  check('ui.card', ui.card && ui.sw && ui.web && ui.api && ui.token && ui.curl && ui.copyWeb && ui.copyApi && ui.port, JSON.stringify(ui));
+  check('ui.card', ui.card && ui.sw && ui.web && ui.api && ui.curl && ui.copyWeb && ui.copyApi && ui.port, JSON.stringify(ui));
 
   // 确保引擎就绪并开启服务
   const prep = JSON.parse(await ev(`(async () => {
@@ -96,7 +95,6 @@ async function main() {
   check('service.running', !!(st && st.running), JSON.stringify({ running: st && st.running, starting: st && st.starting, error: st && st.error, port: st && st.port }));
   if (!st || !st.running) throw new Error('服务启动失败：' + (st && st.error));
   check('service.port', st.port === EXPECT_PORT, 'port=' + st.port + ' expected=' + EXPECT_PORT);
-  check('service.token', /^(hy_|vx_)[0-9a-f]{32}$/.test(st.token || ''), st.token ? (st.token.slice(0, 6) + '...') : '');
   check('service.addresses', Array.isArray(st.addresses) && st.addresses.length > 0,
     (st.addresses || []).map(a => (a.label || a.iface) + '=' + a.ip).join(', '));
   if (Array.isArray(st.addresses) && st.addresses.length) {
@@ -114,53 +112,49 @@ async function main() {
     curl: (document.querySelector('#lanCurl') || {}).textContent || '',
     checked: !!document.querySelector('#lanServerSwitch') && document.querySelector('#lanServerSwitch').checked
   })`));
-  check('ui.rendered', dom.checked && /运行中/.test(dom.status) && /^http:\/\//.test(dom.web) && /\/v1$/.test(dom.api) && /Authorization: Bearer/.test(dom.curl), JSON.stringify(dom));
+  check('ui.rendered', dom.checked && /运行中/.test(dom.status) && dom.web.startsWith('http://') && dom.api.endsWith('/v1') && dom.curl.includes('/translate') && dom.curl.includes('application/json') && !dom.curl.includes('Authorization'), JSON.stringify(dom));
 
   if (!API) throw new Error('LAN_API_BASE 未设置');
-  const token = st.token;
-  const authHeaders = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
+  const postHeaders = { 'Content-Type': 'application/json' };
 
   const health = await http('/health');
   check('api.health', health.status === 200 && health.json && health.json.ok === true && health.json.variant === VARIANT, JSON.stringify(health.json));
 
-  const noAuth = await http('/v1/models');
-  check('api.models.unauthorized', noAuth.status === 401 && noAuth.json && noAuth.json.error, String(noAuth.status));
-
-  const models = await http('/v1/models', { headers: { Authorization: 'Bearer ' + token } });
+  const models = await http('/v1/models');
   const expectLangs = VARIANT === 'voxnexus' ? 33 : 78;
-  check('api.models', models.status === 200 && models.json && models.json.languages && models.json.languages.length === expectLangs,
+  check('api.models.noAuth', models.status === 200 && models.json && models.json.languages && models.json.languages.length === expectLangs,
     'status=' + models.status + ' langs=' + (models.json && models.json.languages && models.json.languages.length));
   const modelId = models.json && models.json.data && models.json.data[0] && models.json.data[0].id;
 
-  const modelOne = await http('/v1/models/' + modelId, { headers: { Authorization: 'Bearer ' + token } });
+  const modelOne = await http('/v1/models/' + modelId);
   check('api.model.retrieve', modelOne.status === 200 && modelOne.json && modelOne.json.id === modelId, String(modelOne.status));
 
   const trBody = { text: '你好', target: 'en' };
   if (VARIANT === 'voxnexus') trBody.source = 'zh-CN';
-  const tr = await http('/v1/translate', { method: 'POST', headers: authHeaders, body: JSON.stringify(trBody) });
+  const tr = await http('/v1/translate', { method: 'POST', headers: postHeaders, body: JSON.stringify(trBody) });
   check('api.translate', tr.status === 200 && tr.json && typeof tr.json.translation === 'string' && tr.json.translation.trim().length > 0,
     'status=' + tr.status + ' translation=' + JSON.stringify(tr.json && tr.json.translation));
 
   // 流式
   const trStreamBody = Object.assign({}, trBody, { stream: true });
-  const sresp = await fetch(API + '/v1/translate', { method: 'POST', headers: authHeaders, body: JSON.stringify(trStreamBody) });
+  const sresp = await fetch(API + '/v1/translate', { method: 'POST', headers: postHeaders, body: JSON.stringify(trStreamBody) });
   const sseText = await sresp.text();
   check('api.translate.stream', sresp.status === 200 && /text\/event-stream/.test(sresp.headers.get('content-type') || '')
     && sseText.includes('event: delta') && sseText.includes('event: done'), 'status=' + sresp.status + ' bytes=' + sseText.length);
 
   // 校验错误
-  const badLang = await http('/v1/translate', { method: 'POST', headers: authHeaders, body: JSON.stringify({ text: 'hi', target: 'xx-invalid' }) });
+  const badLang = await http('/v1/translate', { method: 'POST', headers: postHeaders, body: JSON.stringify({ text: 'hi', target: 'xx-invalid' }) });
   check('api.invalidLanguage', badLang.status === 400 && badLang.json && badLang.json.error && badLang.json.error.code === 'unsupported_language', String(badLang.status));
-  const tooLong = await http('/v1/translate', { method: 'POST', headers: authHeaders, body: JSON.stringify({ text: 'a'.repeat(VARIANT === 'voxnexus' ? 2500 : 5000), target: 'en', source: VARIANT === 'voxnexus' ? 'zh-CN' : 'auto' }) });
+  const tooLong = await http('/v1/translate', { method: 'POST', headers: postHeaders, body: JSON.stringify({ text: 'a'.repeat(VARIANT === 'voxnexus' ? 2500 : 5000), target: 'en', source: VARIANT === 'voxnexus' ? 'zh-CN' : 'auto' }) });
   check('api.tooLong', tooLong.status === 413, String(tooLong.status));
   if (VARIANT === 'voxnexus') {
-    const styleErr = await http('/v1/translate', { method: 'POST', headers: authHeaders, body: JSON.stringify({ text: 'hi', source: 'en', target: 'zh-CN', style: 'legal' }) });
+    const styleErr = await http('/v1/translate', { method: 'POST', headers: postHeaders, body: JSON.stringify({ text: 'hi', source: 'en', target: 'zh-CN', style: 'legal' }) });
     check('api.vox.styleUnsupported', styleErr.status === 400 && styleErr.json && styleErr.json.error.code === 'unsupported_parameter', String(styleErr.status));
   }
 
   // /v1/chat/completions 兼容
   const chatBody = { model: modelId, messages: [{ role: 'user', content: 'Translate "hello" to French. Output only the translation.' }], max_tokens: 32, stream: false };
-  const chat = await http('/v1/chat/completions', { method: 'POST', headers: authHeaders, body: JSON.stringify(chatBody) });
+  const chat = await http('/v1/chat/completions', { method: 'POST', headers: postHeaders, body: JSON.stringify(chatBody) });
   if (VARIANT === 'voxnexus') {
     check('api.chat.unsupported', chat.status === 501 && chat.json && chat.json.error && chat.json.error.code === 'unsupported_endpoint', String(chat.status));
   } else {
@@ -172,7 +166,8 @@ async function main() {
   const web = await http('/');
   check('webui.index', web.status === 200 && web.text.includes('局域网翻译') && web.text.includes('/app.js'), String(web.status));
   const js = await http('/app.js');
-  check('webui.appjs', js.status === 200 && js.text.includes('/v1/translate'), String(js.status));
+  check('webui.appjs', js.status === 200 && js.text.includes('/v1/translate') && js.text.includes('/v1/models'), String(js.status));
+  check('webui.noAuth', !web.text.includes('authCard') && !web.text.includes('pairInput') && js.text.includes('/v1/models') && !js.text.includes('Bearer'), '');
 
   // 切后台仍可访问（HOME）
   if (ADB) {

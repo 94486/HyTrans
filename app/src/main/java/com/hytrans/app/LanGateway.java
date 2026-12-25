@@ -10,8 +10,6 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -19,7 +17,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 局域网翻译网关：HTTP 接入、鉴权、参数校验、/v1/* API、WebUI 静态资源。
+ * 局域网翻译网关：HTTP 接入（免鉴权，仅依赖开启开关与局域网隔离）、参数校验、/v1/* API、WebUI 静态资源。
  * 推理任务全部交给 GatewayCore（有界队列 + 本机优先 + 取消），不直接触碰 llama-server。
  */
 public class LanGateway {
@@ -168,11 +166,6 @@ public class LanGateway {
     }
 
     private void handleV1(MiniHttpServer.HttpRequest req, MiniHttpServer.HttpResponse resp) throws Exception {
-        if (!authorized(req)) {
-            resp.setHeader("WWW-Authenticate", "Bearer");
-            sendError(resp, 401, "unauthorized", "缺少或错误的 Token");
-            return;
-        }
         lastActivityAt = System.currentTimeMillis();
         String path = req.path;
         String method = req.method;
@@ -223,29 +216,6 @@ public class LanGateway {
             return;
         }
         sendError(resp, 404, "not_found", "接口不存在");
-    }
-
-    private boolean authorized(MiniHttpServer.HttpRequest req) {
-        String provided = null;
-        String auth = req.header("authorization");
-        if (auth != null) {
-            String a = auth.trim();
-            if (a.length() > 7 && a.regionMatches(true, 0, "Bearer ", 0, 7)) {
-                provided = a.substring(7).trim();
-            }
-        }
-        if (provided == null || provided.isEmpty()) {
-            String key = req.header("x-api-key");
-            if (key != null) provided = key.trim();
-        }
-        if (provided == null || provided.isEmpty()) return false;
-        String expected = config.getToken();
-        try {
-            return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
-                    provided.getBytes(StandardCharsets.UTF_8));
-        } catch (Exception e) {
-            return false;
-        }
     }
 
     private JSONObject healthJson() {

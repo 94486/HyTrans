@@ -1,7 +1,7 @@
 ## HyTrans v1.10.0 (versionCode 41) / VoxTrans v1.5.0 (versionCode 31)
-- **新增「局域网翻译服务」开关（设置页）**：一个开关同时开启 WebUI 与 API，前台服务常驻支持 App 切后台/息屏继续服务；双 App 完全独立（独立开关/服务/Token/默认端口 HyTrans 8080、VoxTrans 8081）。
-- **API**：`POST /v1/translate`（文本/批量、SSE 流式、风格/术语仅 HyTrans）、`GET /v1/models`、`GET /v1/models/{id}`、`GET /health`；HyTrans 额外支持 OpenAI 兼容 `POST /v1/chat/completions`（Vox 返回 501）；Bearer/X-API-Key 鉴权、限流、有界队列、本机翻译优先/抢占、断连取消、慢客户端看门狗。
-- **WebUI**：`assets/serverweb/` 独立页面（Token 输入/链接配对、语言来自 `/v1/models`、流式翻译/停止/复制），不依赖 WebView 桥。
+- **新增「局域网翻译服务」开关（设置页）**：一个开关同时开启 WebUI 与 API，前台服务常驻支持 App 切后台/息屏继续服务；双 App 完全独立（独立开关/服务/默认端口 HyTrans 8080、VoxTrans 8081）。
+- **API**：`POST /v1/translate`（文本/批量、SSE 流式、风格/术语仅 HyTrans）、`GET /v1/models`、`GET /v1/models/{id}`、`GET /health`；HyTrans 额外支持 OpenAI 兼容 `POST /v1/chat/completions`（Vox 返回 501）；免密码/密钥直连（忽略 Authorization/X-API-Key 头）、限流、有界队列、本机翻译优先/抢占、断连取消、慢客户端看门狗。
+- **WebUI**：`assets/serverweb/` 独立页面（打开地址即用、无需登录，语言来自 `/v1/models`、流式翻译/停止/复制），不依赖 WebView 桥。
 - **架构**：新增 `EngineHost` 统一引擎/Vox worker 生命周期（Vox 读超时 20s 与卡死重建），`LanServerService`（specialUse 前台服务 + 通知停止 + WakeLock/WifiLock + 空闲 30 分钟自动停止），`LanGateway`/`GatewayCore`/`MiniHttpServer`/`HyTransBackend`/`VoxBackend`/`LanConfig`/`NetworkAddresses`/`ServerPrompt`/`ServerLanguages`/`VoxTextChunker`。
 - **权限**：新增 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_SPECIAL_USE`、`POST_NOTIFICATIONS`、`ACCESS_NETWORK_STATE`、`ACCESS_WIFI_STATE` 与 `LanServerService` 声明。
 - **测试**：JVM 单测新增 ServerPrompt/ServerLanguages/VoxTextChunker/GatewayCore/MiniHttpServer；真机冒烟新增 `node scripts/smoke/run.js <hymt|vox> server`（Android 17 实测双版本通过，含 HOME 后台与息屏访问验证）；文档新增 `docs/LAN_SERVER_DESIGN.md`、`docs/LAN_SERVER_API.md`。设置页二维码暂未实现（后续补充）。
@@ -10,10 +10,11 @@
 - **合规文档**：新增 `docs/OPEN_SOURCE_REVIEW.md`（审查范围/方法、全量组件清单、App 展示落地、已修正项、发布前待办）；重写 `THIRD_PARTY_NOTICES.md` 为全量组件/许可/义务对照并保留「VoxNexus 许可合规落地说明」；同步 README、ARCHITECTURE、MODEL_INVENTORY、DEVELOPMENT_LOGIC、resources/README。
 - **文档、注释与界面文案优化（1.10.0 / 1.5.0 重建）**：
   - 文档：重写 `README.md`（版本对照、功能、快速开始、模型包、工程结构、开发规范、能力对比、文档地图、合规）与 `docs/ARCHITECTURE.md`（总体结构、源文件职责、翻译/ASR/OCR/TTS 链路、Bridge 与事件表、模型包、局域网服务、权限、自测清单），清理过程性版本标注。
-  - 代码注释：`MainActivity.java` 增加类级职责说明与分区标题、补全生命周期/ASR/OCR/Bridge/模型包/LAN 桥接方法注释；`app.js` 补充各功能函数与对讲状态机、`onNativeEvent` 事件字段、ASR 路由、启动顺序注释；`serverweb/app.js` 补充 Token 与 SSE 协议说明并简化请求体构造。
+  - 代码注释：`MainActivity.java` 增加类级职责说明与分区标题、补全生命周期/ASR/OCR/Bridge/模型包/LAN 桥接方法注释；`app.js` 补充各功能函数与对讲状态机、`onNativeEvent` 事件字段、ASR 路由、启动顺序注释；`serverweb/app.js` 补充协议与 SSE 说明并简化请求体构造。
   - 界面：关于卡片仅保留标题、版本、作者、内存与「开源鸣谢 / 复制诊断信息」；开源鸣谢弹窗改为左对齐、固定标题栏 + 独立滚动区，组件按三组卡片化展示，版本专属条目带 `HyTrans` / `VoxTrans` 标签；OCR 保存按钮文案改为「保存 TXT / 保存 MD / 保存 DOCX」。
+- **局域网翻译服务改为免鉴权直连（最终形态）**：取消 Token/配对码与 WebUI 登录页——设置页开关打开后，WebUI 直接打开地址即可使用，API 直接调用（`Authorization`/`X-API-Key` 头被忽略，兼容 OpenAI SDK 占位密钥）；设置页卡片保留 WebUI/API 地址、示例 curl、端口与空闲自动停止，移除 Token 行；`LanConfig` 清理旧 `token`/`pairCode` 键、移除 `regenerateLanToken`/`setLanPairCode`；`serverweb` 去掉登录卡片与 401 流程，加载失败时提示确认服务已开启；`check_server.js` 改为校验免鉴权 200 并移除鉴权用例；同步 LAN_SERVER_DESIGN/API、ARCHITECTURE、README、TEST_PLAN、DEVELOPMENT_LOGIC。
 - **关于卡片与开源鸣谢职责重划（最终界面）**：关于卡片展示软件名称、作者「略懂的大龙猫」、开源地址 `https://github.com/94486/HyTrans`（可点击打开）与开源协议 `MITNC-1.0`，不再承载第三方许可内容；「开源鸣谢」弹窗标题改回「开源鸣谢」，去掉顶部 MITNC 卡片与来源/义务长句，按三组每条只列**模块名称与许可协议**，并按 `[data-only="hymt|voxnexus"]` 只显示当前版本实际引入的模块（VoxNexus 条目保留 `Powered by VoxNexus` 署名）。`THIRD_PARTY_NOTICES.md`、`docs/OPEN_SOURCE_REVIEW.md`、`docs/ARCHITECTURE.md`、`README.md` 同步。
-- 产物（最终重建）：`dist/HyTrans-1.10.0-debug.apk`（SHA-256 `50bca738d7800270d6fe1e85dc49ed71bc5cadbf9b7340f1c24ba4762c500316`，94,552,336 字节 ≈ 90 MiB）、`dist/VoxTrans-1.5.0-debug.apk`（SHA-256 `7ed5f8e76c7aacac954bdfc0e6a9cb4c3740abbad57e7f7ffe4a075327336309`，141,442,817 字节 ≈ 135 MiB）。双版本 `ci.sh` / `verify-release.sh` 通过；Lenovo TB710FU（Android 17）真机 `server/translate/ui/runtime` 冒烟与设置页开关交互在本次界面优化前通过，优化后真机 `ui|translate` 冒烟与关于页/鸣谢弹窗截图复核通过。
+- 产物（最终重建）：`dist/HyTrans-1.10.0-debug.apk`（SHA-256 `167366c8bd46610d2b5c63550eb4a23b1a98acd054c46cc2576afbcc60d8d308`，94,548,240 字节 ≈ 90 MiB）、`dist/VoxTrans-1.5.0-debug.apk`（SHA-256 `262ccbe28db12b40da92bebee952eae311bc71ba56c69facf063915c62100f84`，141,438,721 字节 ≈ 135 MiB）。双版本 `ci.sh` / `verify-release.sh` 通过；骁龙 TB710FU 与天玑 25060RK16C 真机批量安装/推送后，`hymt/vox server` 冒烟（免鉴权直连、WebUI 无登录页）4 组全部通过（HyTrans 23/23、VoxTrans 24/24）。
 
 ## HyTrans v1.9.19 (versionCode 40) / VoxTrans v1.4.15 (versionCode 30)
 - **质量加固与 CI 门禁**：修正 `registerHtpPeerReceiver` 的 `@SuppressLint` 位置（lint 0 error）；`scripts/ci.sh` 增加 lint 与双 flavor release 构建；`docs/github-actions-ci.yml` 补齐 `check_runtime.js`、release 构建与文档版本检查。

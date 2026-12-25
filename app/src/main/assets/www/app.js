@@ -136,7 +136,6 @@ let deviceInfo = null;
 let models = [];
 let engineStatus = { status: 'stopped', port: 0, error: '', model: '', threads: 4, ctx: 2048, alive: false, backend: 'cpu' };
 let lanServer = null;
-let lanTokenVisible = false;
 let lanRiskAcked = false;
 let lanBusy = false;
 let lanStopping = false;
@@ -2467,8 +2466,8 @@ function handleFileText(e) {
   else toast('已导入：' + (e.name || '文本'));
 }
 
-// 局域网翻译服务：开关、Token/端口/地址展示与复制。真实 HTTP 服务由原生 LanServerService 提供，
-// 本段只经 Android.getLanServerStatus / setLanServerEnabled 等接口同步状态。
+// 局域网翻译服务：开关、端口与地址展示、示例命令复制（免鉴权，仅同一局域网可访问）。
+// 真实 HTTP 服务由原生 LanServerService 提供，本段经 Android.getLanServerStatus / setLanServerEnabled 等接口同步状态。
 /* ================= 局域网翻译服务 ================= */
 function lanPrimaryInfo() {
   const s = lanServer || {};
@@ -2542,20 +2541,12 @@ function renderLanServer() {
   }
   if (body) body.hidden = !(s.running || s.starting || s.enabled);
   const p = lanPrimaryInfo();
-  const webEl = $('#lanWebui'), apiEl = $('#lanApi'), tokenEl = $('#lanToken'), curlEl = $('#lanCurl');
+  const webEl = $('#lanWebui'), apiEl = $('#lanApi'), curlEl = $('#lanCurl');
   if (webEl) webEl.textContent = p.webui || '—';
   if (apiEl) apiEl.textContent = p.apiBase || '—';
-  const token = s.token || '';
-  if (tokenEl) {
-    if (!token) tokenEl.textContent = '—';
-    else if (lanTokenVisible) tokenEl.textContent = token;
-    else tokenEl.textContent = token.slice(0, 3) + '••••••••' + token.slice(-4);
-  }
-  const tg = $('#btnToggleLanToken');
-  if (tg) tg.textContent = lanTokenVisible ? '隐藏' : '显示';
   if (curlEl) {
     const base = p.apiBase || 'http://<设备IP>:<端口>/v1';
-    curlEl.textContent = `curl -s "${base}/translate" -H "Authorization: Bearer ${token || '<Token>'}" -H "Content-Type: application/json" -d '{"text":"你好","target":"en"}'`;
+    curlEl.textContent = `curl -s "${base}/translate" -H "Content-Type: application/json" -d '{"text":"你好","target":"en"}'`;
   }
   const portEl = $('#lanPort');
   if (portEl) {
@@ -2591,6 +2582,7 @@ function renderLanServer() {
     }
   }
 }
+// 通用确认弹窗（开启服务前风险确认等）
 function lanAskConfirm(title, text, okLabel, onOk) {
   const mask = $('#lanConfirmMask');
   if (!mask) { if (onOk) onOk(); return; }
@@ -2657,19 +2649,7 @@ function bindLanEvents() {
   const bindClick = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
   bindClick('#btnCopyLanWebui', () => lanCopy(lanPrimaryInfo().webui, ' WebUI 地址'));
   bindClick('#btnCopyLanApi', () => lanCopy(lanPrimaryInfo().apiBase, ' API 地址'));
-  bindClick('#btnCopyLanToken', () => lanCopy((lanServer && lanServer.token) || '', ' Token'));
   bindClick('#btnCopyLanCurl', () => lanCopy(($('#lanCurl') && $('#lanCurl').textContent) || '', '示例命令'));
-  bindClick('#btnToggleLanToken', () => { lanTokenVisible = !lanTokenVisible; renderLanServer(); });
-  bindClick('#btnRegenLanToken', () => {
-    if (!window.Android || typeof Android.regenerateLanToken !== 'function') return;
-    lanAskConfirm('刷新 Token', '刷新后旧 Token 立即失效，已配置旧 Token 的客户端需要更新。确定继续？', '刷新 Token', () => {
-      try {
-        const raw = Android.regenerateLanToken();
-        if (raw) { lanServer = JSON.parse(raw); renderLanServer(); }
-        toast('Token 已刷新');
-      } catch (e) { toast('刷新失败：' + e); }
-    });
-  });
   const portEl = $('#lanPort');
   if (portEl) portEl.addEventListener('change', () => {
     if (!window.Android || typeof Android.setLanServerPort !== 'function') return;

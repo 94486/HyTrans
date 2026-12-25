@@ -469,19 +469,12 @@
             <button id="btnCopyLanApi" class="secondary-btn slim" type="button">复制</button>
           </div>
           <div class="lan-row">
-            <span class="lan-label">Token</span>
-            <code id="lanToken" class="lan-url">—</code>
-            <button id="btnToggleLanToken" class="secondary-btn slim" type="button">显示</button>
-            <button id="btnCopyLanToken" class="secondary-btn slim" type="button">复制</button>
-            <button id="btnRegenLanToken" class="secondary-btn slim" type="button">刷新</button>
-          </div>
-          <div class="lan-row">
             <span class="lan-label">示例</span>
             <code id="lanCurl" class="lan-url lan-curl">—</code>
             <button id="btnCopyLanCurl" class="secondary-btn slim" type="button">复制</button>
           </div>
           <div id="lanAddresses" class="lan-addresses" hidden></div>
-          <div class="lan-note">WebUI 用浏览器打开；API 供脚本/客户端调用（需带 Token）。仅同一 Wi-Fi/热点下的设备可访问。</div>
+          <div class="lan-note">WebUI 用浏览器直接打开；API 供脚本/客户端调用，无需密码或密钥（可带任意 Authorization 占位）。仅同一 Wi-Fi/热点下的设备可访问。</div>
         </div>
         <div class="lan-opts">
           <label class="lan-opt">端口 <input id="lanPort" type="number" min="1024" max="65535" inputmode="numeric" aria-label="服务端口"></label>
