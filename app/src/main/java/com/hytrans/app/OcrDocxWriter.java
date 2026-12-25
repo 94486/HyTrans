@@ -18,10 +18,10 @@ public final class OcrDocxWriter {
     }
 
     private static void appendParagraph(StringBuilder sb, String text, boolean bold) {
+        // OOXML CT_RPr 对子元素顺序敏感：rFonts -> b -> sz（顺序错误会导致 Word 提示文档损坏）
         sb.append("<w:p><w:r><w:rPr>");
-        if (bold) sb.append("<w:b/>");
         sb.append("<w:rFonts w:eastAsia=\"Microsoft YaHei\" w:ascii=\"Arial\" w:hAnsi=\"Arial\"/>");
-        if (bold) sb.append("<w:sz w:val=\"28\"/>");
+        if (bold) sb.append("<w:b/><w:sz w:val=\"28\"/>");
         sb.append("</w:rPr><w:t xml:space=\"preserve\">").append(xmlEscape(text)).append("</w:t></w:r></w:p>");
     }
 

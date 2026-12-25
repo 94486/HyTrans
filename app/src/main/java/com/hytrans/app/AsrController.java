@@ -15,9 +15,12 @@ import java.util.concurrent.LinkedBlockingQueue;
  */
 public class AsrController {
     public interface Listener {
-        void onPartial(String text, String side);
-        void onStreamResult(String text, String engine, String side, long elapsedMs, long audioMs, int threads);
-        void onStreamError(Throwable error, String side);
+        /** requestGen 为宿主语音请求代次；取消/新一轮请求后迟到的回调应被忽略。 */
+        void onPartial(String text, String side, int requestGen);
+
+        void onStreamResult(String text, String engine, String side, long elapsedMs, long audioMs, int threads, int requestGen);
+
+        void onStreamError(Throwable error, String side, int requestGen);
 
         default void onNotice(String message) {
         }
@@ -53,6 +56,7 @@ public class AsrController {
         final String engine;
         final String side;
         final String lang;
+        final int requestGen;
         final LinkedBlockingQueue<byte[]> queue = new LinkedBlockingQueue<>();
         final List<String> parts = Collections.synchronizedList(new ArrayList<>());
         volatile boolean cancelled = false;
@@ -62,11 +66,12 @@ public class AsrController {
         boolean pSpeech = false;
         int pSilenceFrames = 0;
 
-        StreamSession(int gen, String engine, String side, String lang) {
+        StreamSession(int gen, String engine, String side, String lang, int requestGen) {
             this.gen = gen;
             this.engine = engine;
             this.side = side;
             this.lang = lang;
+            this.requestGen = requestGen;
         }
 
         private static boolean isCjk(char c) {
@@ -412,9 +417,9 @@ public class AsrController {
 
     // ---------------- 长语音分段流式 ----------------
 
-    private void emitPartial(String text, String side) {
+    private void emitPartial(String text, String side, int requestGen) {
         if (text == null || text.isEmpty()) return;
-        listener.onPartial(text, side);
+        listener.onPartial(text, side, requestGen);
     }
 
     private void runStreamWorker(StreamSession s) {
@@ -436,16 +441,16 @@ public class AsrController {
                         : SenseVoiceEngine.INSTANCE.recognize(pcm16ToFloat(chunk), SAMPLE_RATE);
                 if (s.cancelled) break;
                 if (text != null && !text.trim().isEmpty()) s.parts.add(text.trim());
-                if (!s.cancelled) emitPartial(s.fullText(), s.side);
+                if (!s.cancelled) emitPartial(s.fullText(), s.side, s.requestGen);
             }
         } catch (Throwable e) {
             if (!s.cancelled) s.error = e;
         }
     }
 
-    public void startStream(String side) {
+    public void startStream(String side, int requestGen) {
         cancelStream();
-        StreamSession s = new StreamSession(++streamGen, requestEngine, side, requestLang);
+        StreamSession s = new StreamSession(++streamGen, requestEngine, side, requestLang, requestGen);
         stream = s;
         s.worker = new Thread(() -> runStreamWorker(s), "hytrans-asr-stream");
         s.worker.start();
@@ -509,9 +514,9 @@ public class AsrController {
             if (s.cancelled) return;
             if (s.error != null) throw s.error;
             long elapsed = System.currentTimeMillis() - waitStart;
-            listener.onStreamResult(s.fullText().trim(), s.engine, s.side, elapsed, durMs, threadsFor(s.engine));
+            listener.onStreamResult(s.fullText().trim(), s.engine, s.side, elapsed, durMs, threadsFor(s.engine), s.requestGen);
         } catch (Throwable e) {
-            if (!s.cancelled) listener.onStreamError(e, s.side);
+            if (!s.cancelled) listener.onStreamError(e, s.side, s.requestGen);
         } finally {
             if (stream == s) stream = null;
         }

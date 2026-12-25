@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>局域网翻译</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="page">
+    <header class="top">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">译</div>
+        <div>
+          <h1 id="pageTitle">局域网翻译</h1>
+          <p id="pageSub" class="sub">本机离线模型 · 同一局域网可用</p>
+        </div>
+      </div>
+      <button id="btnLogout" class="ghost small hidden" type="button">更换 Token</button>
+    </header>
+
+    <section id="authCard" class="card auth hidden">
+      <h2>输入访问 Token</h2>
+      <p class="muted">Token 显示在运行服务的 App 设置页「局域网翻译服务」卡片中，仅本机生成。</p>
+      <form id="authForm" autocomplete="off">
+        <input id="tokenInput" type="password" placeholder="hy_... / vx_..." spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="访问 Token">
+        <button id="btnAuth" class="primary" type="submit">连接服务</button>
+      </form>
+      <p id="authError" class="error hidden"></p>
+    </section>
+
+    <main id="mainApp" class="hidden">
+      <section class="card">
+        <div class="langRow">
+          <label class="langBox">
+            <span>源语言</span>
+            <select id="srcLang" aria-label="源语言"></select>
+          </label>
+          <button id="btnSwap" class="swap" type="button" title="交换语言" aria-label="交换语言">⇄</button>
+          <label class="langBox">
+            <span>目标语言</span>
+            <select id="tgtLang" aria-label="目标语言"></select>
+          </label>
+        </div>
+        <textarea id="inputText" rows="7" placeholder="输入要翻译的文本…" spellcheck="false" aria-label="要翻译的文本"></textarea>
+        <div class="metaRow">
+          <span id="charCount" class="muted">0 / 0</span>
+          <span id="hotkey" class="muted">Ctrl / ⌘ + Enter 翻译</span>
+        </div>
+        <div class="actions">
+          <button id="btnTranslate" class="primary" type="button">翻译</button>
+          <button id="btnStop" class="ghost hidden" type="button">停止</button>
+          <button id="btnClear" class="ghost" type="button">清空</button>
+        </div>
+        <p id="errorMsg" class="error hidden"></p>
+      </section>
+
+      <section class="card outputCard">
+        <div class="outHead">
+          <span class="outTitle">译文</span>
+          <button id="btnCopy" class="ghost small" type="button">复制</button>
+        </div>
+        <div id="outputText" class="output" aria-live="polite"></div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <span id="footInfo">离线翻译 · 文本仅通过局域网传输到本机模型</span>
+    </footer>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

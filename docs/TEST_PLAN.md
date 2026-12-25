@@ -1,7 +1,7 @@
 # HyTrans / VoxTrans 完整测试方案（Test Plan）
 
-> 适用版本：HyTrans **1.9.16**（versionCode 37） / VoxTrans **1.4.12**（versionCode 27）
-> 更新日期：2026-12-17　｜　作者：**略懂的大龙猫**
+> 适用版本：HyTrans **1.10.0**（versionCode 41） / VoxTrans **1.5.0**（versionCode 31）
+> 更新日期：2026-12-25　｜　作者：**略懂的大龙猫**
 > 相关文档：[FINAL_REPORT.md](FINAL_REPORT.md)、[ENGINE_SELECTION.md](ENGINE_SELECTION.md)、[RUNTIME_TEST_MATRIX.md](RUNTIME_TEST_MATRIX.md)、[ARCHITECTURE.md](ARCHITECTURE.md)
 
 本文以实际踩坑案例（对讲语言组合、模型包导入、QNN/HTP 冲突、跨 App 场景、自带模型与手动模型迁移、单 App 稳定性等）为基础，形成从构建、自动化冒烟、真机功能、故障注入、性能/稳定性到发布签收的完整测试方案。
@@ -234,3 +234,12 @@ node scripts/smoke/run.js vox runtime
 | 选型/重评估条件 | `docs/ENGINE_SELECTION.md` |
 | 实现/事件/目录结构 | `docs/ARCHITECTURE.md` |
 | 版本历史与已知问题 | `docs/CHANGELOG.md`、`docs/FINAL_REPORT.md` |
+
+
+## 局域网翻译服务（新增）
+
+- **JVM 单测**：`ServerPromptTest`、`ServerLanguagesTest`、`VoxTextChunkerTest`、`GatewayCoreTest`（本机忙门控/排队超时/抢占/超时取消/队列上限/批量）、`MiniHttpServerTest`（JSON、请求体解析与 413、SSE、错误）。
+- **真机冒烟**：`node scripts/smoke/run.js hymt server` / `vox server`：检查设置页卡片与地址/Token/示例渲染；开启服务后校验 `/health`、401、`/v1/models`（78/33）与 `/models/{id}`、非流式与流式翻译、非法语言 400、超长 413、Vox style 400 与 chat 501、HyTrans chat 200、WebUI 静态页；HOME 切后台后仍可访问且前台服务存在；停止服务后端口拒绝连接；`run.js` 自动授予通知权限并做 `adb forward`。
+- **息屏**：开启服务后按电源键息屏，3s/7s 后 `/health` 仍返回 200（Android 17 真机已验证）。
+- **已真机验证（2026-12-25，Lenovo TB710FU Android 17）**：真实局域网访问（Wi-Fi 与 USB 共享地址均 200 且翻译成功）；同机双开 HyTrans 8080 与 VoxTrans 8081 并存、Token 交叉访问均 401、分别停止互不影响；Token 刷新后旧 401 / 新 200；`hymt|vox translate` 本机翻译冒烟回归通过；最新优化包复测 `hymt server` 24/24、`vox server` 25/25、`hymt|vox ui`、`hymt|vox runtime`、设置页开关真实点击（确认弹窗→运行→Token 显隐→关闭）均通过。
+- **待手动补测**：本机翻译与 LAN 并发抢占真机场景（单测已覆盖逻辑）、端口占用与修改、空闲自动停止（30 分钟计时）、跨 App HTP 互斥时 LAN 返回 503。

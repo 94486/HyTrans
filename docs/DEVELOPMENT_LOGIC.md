@@ -1,7 +1,7 @@
 # 开发逻辑与核心数据总览（阶段总结）
 
-> 适用版本：HyTrans **1.9.16**（versionCode 37） / VoxTrans **1.4.12**（versionCode 27）
-> 更新日期：2026-12-21
+> 适用版本：HyTrans **1.10.0**（versionCode 41） / VoxTrans **1.5.0**（versionCode 31）
+> 更新日期：2026-12-25
 > 作者：**略懂的大龙猫**
 
 本文把整个阶段的开发主线、架构、模型/引擎/硬件取舍、核心实测数据和防错逻辑串起来，作为后续维护、对比测试和迭代的总入口。更细的内容见文末“文档地图”。
@@ -14,15 +14,16 @@
 1. **两个可并存安装的离线翻译 App**
    - **HyTrans（`com.hytrans.app`）**：质量优先，Hy-MT3-1.8B，78 语种、术语表/风格、文档翻译、对讲、OCR、语音输入，骁龙用 Hexagon NPU、天玑用 KleidiAI CPU。
    - **VoxTrans（`com.hytrans.vox`）**：轻量快速，VoxNexus-MT-0.6B，33 语种，CPU 翻译；骁龙 HTP v75 可选 Parakeet QNN NPU 语音识别，CPU 自动兜底。
+   - **局域网翻译服务（v1.10.0 / v1.5.0 新增）**：设置页一个开关同时提供 WebUI 与 HTTP API（双 App 独立 Token/端口；前台服务支持切后台/息屏）。
 2. **完全离线**：推理全在本机；唯一联网行为是用户主动点击的模型下载。
 3. **模型包一次导入**：APK 轻量不含模型（HyTrans 约 90 MiB / VoxTrans 约 135 MiB）；每个 App 只需在设置页顶部「导入离线模型包」导入一个对应 FullPack（HyTrans-FullPack / VoxTrans-FullPack），一次安装全部模型；后续可平滑切换在线下载同一安装器。
 4. **可靠防错**：模型校验、QNN 失败回退、无 CPU 兜底警告、跨 App HTP 互斥、导入空间预检、诊断日志、崩溃日志、16 KB 对齐发布校验。
 
 阶段产物：
-- `dist/HyTrans-1.9.16-debug.apk`（94,416,954 B ≈ 90 MiB）
-  SHA-256 `c18badbfc84c805b67185cd3eb854008fcf3a77171df4c002a21136d380583ff`
-- `dist/VoxTrans-1.4.12-debug.apk`（141,307,435 B ≈ 135 MiB）
-  SHA-256 `21e183fd8b21856e59af4e09ee811ab830ed488b9b68b36a1f709493d1c063f6`
+- `dist/HyTrans-1.10.0-debug.apk`（94,552,336 B ≈ 90 MiB）
+  SHA-256 `4d1ab341d154a53afd5c2301bd249acf3e2343940b794f3bb24f2af2e6254d4e`
+- `dist/VoxTrans-1.5.0-debug.apk`（141,442,817 B ≈ 135 MiB）
+  SHA-256 `e7fd52b0f6af0fd365480b18d95353fb07e3337096c839986891c2366042d5f5`
 
 ---
 
@@ -96,7 +97,7 @@ MainActivity（Java，按 variant_mode 区分 hymt / voxnexus）
 - **导入器**（`MainActivity.importModelPackFromUri`）：流式 ZipInputStream；校验 manifest/变体/路径安全（防 Zip Slip）/设备约束/空间（安装字节 + extraRequiredBytes + 32 MB 余量）；逐文件边写 `.packpart` 边算 SHA-256 并严格校验大小；全部通过后原子替换，失败清理临时文件不破坏旧模型；导入成功后清理旧 QNN context、重置 ASR/OCR/引擎并刷新 UI。
 - **备用**：单文件「导入 GGUF（备用）」、ASR/OCR/QNN 单独导入/下载按钮仍保留；Huihui 等额外模型不再单独出包，可手动导入。
 - **构建与校验**：`python scripts/build-model-packs.py` 生成两个 zip + `manifest` + `index.json` + `SHA256SUMS` + `README.md`；zip 用 `ZIP_STORED`（模型本身高熵，仅作容器/完整性单元）；`verify-release.sh` 检查 APK 不含 `assets/bundled/` 且 index 仅含两个 FullPack。
-- **许可证**：组件许可清单、QNN NOTICE/LICENSE、VoxNexus/PP-OCRv6/SenseVoice 上游许可说明见 `THIRD_PARTY_NOTICES.md` 与 `resources/licenses/`；对外分发模型包/APK 前请随附对应许可文本。
+- **许可证**：组件许可清单、QNN NOTICE/LICENSE、VoxNexus/PP-OCRv6/SenseVoice 上游许可说明见 `THIRD_PARTY_NOTICES.md`、`docs/OPEN_SOURCE_REVIEW.md` 与 `resources/licenses/`；对外分发模型包/APK 前请随附对应许可文本。
 
 ## 5. 引擎与硬件协同
 
@@ -188,9 +189,11 @@ MainActivity（Java，按 variant_mode 区分 hymt / voxnexus）
 
 | 想知道什么 | 看哪里 |
 |---|---|
+| 项目总览、构建/安装、开发规范 | `README.md` |
 | 阶段全局逻辑/核心数据 | 本文 `docs/DEVELOPMENT_LOGIC.md` |
 | 定版方案、真机验收与产物哈希 | `docs/FINAL_REPORT.md` |
 | 代码结构、Bridge API、事件协议、内置模型/HTP 广播实现 | `docs/ARCHITECTURE.md` |
+| 局域网翻译服务设计与 HTTP API | `docs/LAN_SERVER_DESIGN.md`、`docs/LAN_SERVER_API.md` |
 | 为什么选这些模型/引擎、否决方案、重评估条件 | `docs/ENGINE_SELECTION.md` |
 | 模型、量化、文件大小与内存占用清单 | `docs/MODEL_INVENTORY.md` |
 | 完整测试方案（用例/故障注入/发布验收） | `docs/TEST_PLAN.md` |
@@ -199,4 +202,4 @@ MainActivity（Java，按 variant_mode 区分 hymt / voxnexus）
 | 骁龙 Hexagon 与 QNN 细节 | `docs/NPU_QNN.md`、`docs/experiments/PARAKET_QNN_BENCH.md` |
 | 版本变更记录 | `docs/CHANGELOG.md` |
 | 模型资源清单与校验值 | `resources/README.md`、`resources/SHA256SUMS` |
-| 第三方许可/来源 | `THIRD_PARTY_NOTICES.md`、`resources/licenses/` |
+| 第三方许可/来源与 App 展示落地 | `THIRD_PARTY_NOTICES.md`、`docs/OPEN_SOURCE_REVIEW.md`、`resources/licenses/` |

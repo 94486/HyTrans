@@ -14,6 +14,9 @@ fi
 ZIPALIGN=""
 for cand in "$BT/zipalign" "$BT/zipalign.exe"; do [ -f "$cand" ] && ZIPALIGN="$cand" && break; done
 if [ -z "$ZIPALIGN" ]; then echo "ERROR: zipalign not found" >&2; exit 1; fi
+APKSIGNER=""
+for cand in "$BT/apksigner" "$BT/apksigner.bat"; do [ -f "$cand" ] && APKSIGNER="$cand" && break; done
+if [ -z "$APKSIGNER" ]; then echo "ERROR: apksigner not found" >&2; exit 1; fi
 
 if [ ! -f version.properties ]; then echo "ERROR: version.properties missing" >&2; exit 1; fi
 ver_prop() { grep -m1 "^$1=" version.properties | cut -d= -f2- | tr -d '\r'; }
@@ -26,15 +29,18 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 for f in "$HY_OUT" "$VOX_OUT"; do
   [ -f "$f" ] || fail "missing $f"
   "$ZIPALIGN" -c -P 16 4 "$f" || fail "16KB alignment failed: $f"
+  "$APKSIGNER" verify "$f" || fail "APK signature verification failed: $f"
 done
 
-if command -v sha256sum >/dev/null 2>&1; then
-  HY_HASH="$(sha256sum "$HY_OUT" | awk '{print $1}')"
-  VOX_HASH="$(sha256sum "$VOX_OUT" | awk '{print $1}')"
-else
-  HY_HASH="$(shasum -a 256 "$HY_OUT" | awk '{print $1}')"
-  VOX_HASH="$(shasum -a 256 "$VOX_OUT" | awk '{print $1}')"
-fi
+file_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+HY_HASH="$(file_sha256 "$HY_OUT")"
+VOX_HASH="$(file_sha256 "$VOX_OUT")"
 echo "HyTrans v${HY_VER}: $HY_OUT"
 echo "  SHA-256: $HY_HASH"
 echo "VoxTrans v${VOX_VER}: $VOX_OUT"
@@ -68,5 +74,20 @@ if [ -f resources/packs/index.json ]; then
     fail "model pack index still contains obsolete standalone packs"
   fi
 fi
+
+if [ -f resources/packs/SHA256SUMS ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -z "$line" ] && continue
+    expected="${line%% *}"
+    rel="${line#* }"
+    rel="${rel#\*}"
+    [ -f "resources/packs/$rel" ] || fail "model pack file missing: resources/packs/$rel"
+    actual="$(file_sha256 "resources/packs/$rel")"
+    [ "$actual" = "$expected" ] || fail "model pack checksum mismatch: $rel (expected $expected, got $actual)"
+  done < resources/packs/SHA256SUMS
+  echo "Model pack SHA-256SUMS verification OK"
+fi
+
+bash scripts/check-doc-versions.sh || fail "documentation version headers are out of date"
 
 echo "Release verification OK"

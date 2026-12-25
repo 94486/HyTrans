@@ -42,6 +42,28 @@ public class OcrDocxWriterTest {
     }
 
     @Test
+    public void boldRunPropertiesFollowSchemaOrder() {
+        String xml = OcrDocxWriter.buildDocumentXml("src", "translated");
+        int rPr = xml.indexOf("<w:rPr>");
+        int rFonts = xml.indexOf("<w:rFonts", rPr);
+        int bold = xml.indexOf("<w:b/>", rPr);
+        int sz = xml.indexOf("<w:sz ", rPr);
+        assertTrue(rPr >= 0 && rFonts > rPr && bold > rFonts && sz > bold);
+        // 每个 rPr 内 rFonts 必须早于 b（若同时存在）
+        int from = 0;
+        while (true) {
+            int p = xml.indexOf("<w:rPr>", from);
+            if (p < 0) break;
+            int end = xml.indexOf("</w:rPr>", p);
+            String block = xml.substring(p, end);
+            int rf = block.indexOf("<w:rFonts");
+            int b = block.indexOf("<w:b/>");
+            assertTrue("rFonts must precede b in " + block, rf >= 0 && (b < 0 || rf < b));
+            from = end + 1;
+        }
+    }
+
+    @Test
     public void writesValidZipPackage() throws Exception {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         OcrDocxWriter.write(bos, "原文<测试>", "translated");

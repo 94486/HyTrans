@@ -1,0 +1,14 @@
+SenseVoiceSmall (model.int8.onnx, tokens.txt)
+https://www.modelscope.cn/models/iic/SenseVoiceSmall
+
+Model: SenseVoiceSmall by FunAudioLLM / FunASR, Alibaba Group.
+License: FunASR Model License v1.1 (funasr-model-license-v1.1)
+         + SenseVoiceSmall commercial use clarification.
+License text: see MODEL_LICENSE in this directory
+              (copied from https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE).
+Model card clarification: commercial use is permitted; original or converted
+weights may be redistributed; credit the source and authors and retain the
+SenseVoiceSmall model name.
+
+ONNX conversion used by this project (asr/model.int8.onnx + tokens.txt):
+https://modelscope.cn/models/pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue

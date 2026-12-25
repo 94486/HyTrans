@@ -60,6 +60,7 @@ fi
 if command -v node >/dev/null 2>&1; then
   node --check app/src/main/assets/www/app.js
   node --check app/src/main/assets/www/ocr.js
+  node --check app/src/main/assets/serverweb/app.js
   echo "JS syntax OK"
 fi
 

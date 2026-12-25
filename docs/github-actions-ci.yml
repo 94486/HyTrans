@@ -24,8 +24,10 @@ jobs:
           node --check scripts/smoke/check_ui.js
           node --check scripts/smoke/check_translate.js
           node --check scripts/smoke/check_intercom.js
+          node --check scripts/smoke/check_runtime.js
           node --check scripts/smoke/run.js
-      - name: Unit tests, lint and debug builds
+          bash scripts/check-doc-versions.sh
+      - name: Unit tests, lint and debug/release builds
         run: |
           chmod +x gradlew scripts/*.sh
-          ./gradlew --no-daemon --console=plain test lint assembleHymtDebug assembleVoxnexusDebug
+          ./gradlew --no-daemon --console=plain test lint assembleHymtDebug assembleVoxnexusDebug assembleHymtRelease assembleVoxnexusRelease

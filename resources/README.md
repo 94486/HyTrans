@@ -32,6 +32,9 @@ resources/
 ├─ licenses/rapidocrlite/
 │   ├─ LICENSE                                # Apache License 2.0（RapidOCRLite）
 │   └─ NOTICE                                 # RapidOCRLite / PP-OCRv6 来源说明
+├─ licenses/funasr-sensevoice/
+│   ├─ MODEL_LICENSE                          # FunASR Model License v1.1（SenseVoiceSmall）
+│   └─ NOTICE                                 # SenseVoiceSmall 署名要求与 ONNX 导出来源
 ├─ licenses/voxnexus-mt/
 │   ├─ VoxNexus-LICENSE                       # VoxNexus MT Community License 1.0
 │   ├─ VoxNexus-GEMMA_TERMS                   # Gemma Terms of Use
@@ -164,7 +167,7 @@ clsmobile 方向分类模型为可选；至少需要检测模型、识别模型�
 - Hy-MT3-1.8B GGUF：ModelScope `Tencent-Hunyuan/Hy-MT3-1.8B-GGUF`（Apache-2.0，据官方仓库）。
 - VoxNexus-MT-0.6B：VoxNexus MT 0.6B（T5Gemma2，33 语言），**VoxNexus MT Community License 1.0 + Gemma Terms of Use**（非商业/评估免费；商业化需注册且年营收 ≤ 100 万美元并署名 “Powered by VoxNexus”，超过需企业许可；再分发与衍生模型受限），详见 `licenses/voxnexus-mt/`。
 - Huihui-HY-MT1.5-1.8B-abliterated：huihui-ai / mradermacher GGUF，以模型上游仓库许可证为准。
-- SenseVoice-Small：ModelScope `pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue`，以 FunAudioLLM/SenseVoice 原仓库许可证为准。
+- SenseVoice-Small：SenseVoiceSmall by FunAudioLLM / FunASR, Alibaba Group；ModelScope `iic/SenseVoiceSmall` 标注为 **FunASR Model License v1.1（`funasr-model-license-v1.1`）+ SenseVoiceSmall 商用说明**（允许商用/再分发，须注明出处与作者并保留模型名称），本工程使用 `pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue` 的 ONNX 导出；原文与署名说明见 `licenses/funasr-sensevoice/{MODEL_LICENSE,NOTICE}`。
 - Parakeet TDT 0.6B v3 Q4_K_M：NVIDIA `nvidia/parakeet-tdt-0.6b-v3` 的 `handy-computer/parakeet-tdt-0.6b-v3-gguf` 量化版，**CC-BY-4.0**（可商用，需署名；许可文本见 `models/parakeet/LICENSE`）；运行库 transcribe.cpp v0.6.0（MIT）。
 - Parakeet QNN 模型：sherpa-onnx Release `asr-models-qnn-2` 的 `sherpa-onnx-qnn-parakeet-tdt-0.6b-v3-10s-android-aarch64`（源自 NVIDIA Parakeet TDT 0.6B v3，**CC-BY-4.0**），`resources/models/parakeet_qnn/`；可用 `scripts/fetch-parakeet-qnn-model.sh` 重新下载。
 - QNN 运行库（仅 voxnexus）：取自官方 sherpa-onnx 2.0.2 QNN 预编译 APK（Qualcomm AI Runtime/QNN 2.51.0，`libQnnHtp*`/`libQnnSystem`）；许可与 NOTICE 见 `licenses/qnn/NOTICE.txt`、`licenses/qnn/LICENSE.pdf`（来源于 `com.qualcomm.qti:qnn-runtime:2.51.0` AAR）。重新分发前请核对 Qualcomm 条款。

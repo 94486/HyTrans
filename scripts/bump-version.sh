@@ -15,3 +15,6 @@ voxnexus.versionName=$3
 voxnexus.versionCode=$4
 EOF
 echo "version.properties updated: HyTrans v$1 ($2) / VoxTrans v$3 ($4)"
+if ! bash "$ROOT/scripts/check-doc-versions.sh"; then
+  echo "提示：请同步更新 docs/ 中 '适用版本' 行及版本产物说明；scripts/verify-release.sh 与 CI 会强制校验。" >&2
+fi

@@ -1,3 +1,28 @@
+## HyTrans v1.10.0 (versionCode 41) / VoxTrans v1.5.0 (versionCode 31)
+- **新增「局域网翻译服务」开关（设置页）**：一个开关同时开启 WebUI 与 API，前台服务常驻支持 App 切后台/息屏继续服务；双 App 完全独立（独立开关/服务/Token/默认端口 HyTrans 8080、VoxTrans 8081）。
+- **API**：`POST /v1/translate`（文本/批量、SSE 流式、风格/术语仅 HyTrans）、`GET /v1/models`、`GET /v1/models/{id}`、`GET /health`；HyTrans 额外支持 OpenAI 兼容 `POST /v1/chat/completions`（Vox 返回 501）；Bearer/X-API-Key 鉴权、限流、有界队列、本机翻译优先/抢占、断连取消、慢客户端看门狗。
+- **WebUI**：`assets/serverweb/` 独立页面（Token 输入/链接配对、语言来自 `/v1/models`、流式翻译/停止/复制），不依赖 WebView 桥。
+- **架构**：新增 `EngineHost` 统一引擎/Vox worker 生命周期（Vox 读超时 20s 与卡死重建），`LanServerService`（specialUse 前台服务 + 通知停止 + WakeLock/WifiLock + 空闲 30 分钟自动停止），`LanGateway`/`GatewayCore`/`MiniHttpServer`/`HyTransBackend`/`VoxBackend`/`LanConfig`/`NetworkAddresses`/`ServerPrompt`/`ServerLanguages`/`VoxTextChunker`。
+- **权限**：新增 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_SPECIAL_USE`、`POST_NOTIFICATIONS`、`ACCESS_NETWORK_STATE`、`ACCESS_WIFI_STATE` 与 `LanServerService` 声明。
+- **测试**：JVM 单测新增 ServerPrompt/ServerLanguages/VoxTextChunker/GatewayCore/MiniHttpServer；真机冒烟新增 `node scripts/smoke/run.js <hymt|vox> server`（Android 17 实测双版本通过，含 HOME 后台与息屏访问验证）；文档新增 `docs/LAN_SERVER_DESIGN.md`、`docs/LAN_SERVER_API.md`。设置页二维码暂未实现（后续补充）。
+- **开源许可全面审查与 App 鸣谢**：关于卡按钮「第三方许可」改为「开源鸣谢」，弹窗改为「开源许可与鸣谢」，按「翻译模型 / 语音与 OCR 模型 / 推理引擎与原生库」分组列出全部第三方组件、来源与许可名称（补齐 RapidOCRLite、PP-OCRv6/PP-OCRv4 模型、Kotlin 标准库/JetBrains annotations、Huihui 可选模型；Parakeet 补充 handy-computer GGUF 量化署名；QNN 措辞改为 Qualcomm Technologies 专有许可）。**SenseVoiceSmall 许可明确为 FunASR Model License v1.1**（署名 `SenseVoiceSmall by FunAudioLLM / FunASR, Alibaba Group` 并保留模型名称），新增 `resources/licenses/funasr-sensevoice/{MODEL_LICENSE,NOTICE}`，`resources/SHA256SUMS` 增至 36 项。
+- **VoxNexus 署名统一收入「开源鸣谢」**：`Powered by VoxNexus` 与许可名称（VoxNexus MT Community License 1.0 + Gemma Terms of Use，§5.2）放在弹窗的 VoxNexus-MT-0.6B 条目内（仅 VoxTrans）；关于卡片不再单独展示，避免许可信息在关于页重复堆叠。许可全文不随 APK 打包，保留在 `resources/licenses/voxnexus-mt/`。
+- **合规文档**：新增 `docs/OPEN_SOURCE_REVIEW.md`（审查范围/方法、全量组件清单、App 展示落地、已修正项、发布前待办）；重写 `THIRD_PARTY_NOTICES.md` 为全量组件/许可/义务对照并保留「VoxNexus 许可合规落地说明」；同步 README、ARCHITECTURE、MODEL_INVENTORY、DEVELOPMENT_LOGIC、resources/README。
+- **文档、注释与界面文案优化（1.10.0 / 1.5.0 重建）**：
+  - 文档：重写 `README.md`（版本对照、功能、快速开始、模型包、工程结构、开发规范、能力对比、文档地图、合规）与 `docs/ARCHITECTURE.md`（总体结构、源文件职责、翻译/ASR/OCR/TTS 链路、Bridge 与事件表、模型包、局域网服务、权限、自测清单），清理过程性版本标注。
+  - 代码注释：`MainActivity.java` 增加类级职责说明与分区标题、补全生命周期/ASR/OCR/Bridge/模型包/LAN 桥接方法注释；`app.js` 补充各功能函数与对讲状态机、`onNativeEvent` 事件字段、ASR 路由、启动顺序注释；`serverweb/app.js` 补充 Token 与 SSE 协议说明并简化请求体构造。
+  - 界面：关于卡片仅保留标题、版本、作者、内存与「开源鸣谢 / 复制诊断信息」；开源鸣谢弹窗改为左对齐、固定标题栏 + 独立滚动区，组件按三组卡片化展示，版本专属条目带 `HyTrans` / `VoxTrans` 标签；OCR 保存按钮文案改为「保存 TXT / 保存 MD / 保存 DOCX」。
+- 产物（最终重建）：`dist/HyTrans-1.10.0-debug.apk`（SHA-256 `4d1ab341d154a53afd5c2301bd249acf3e2343940b794f3bb24f2af2e6254d4e`，94,552,336 字节 ≈ 90 MiB）、`dist/VoxTrans-1.5.0-debug.apk`（SHA-256 `e7fd52b0f6af0fd365480b18d95353fb07e3337096c839986891c2366042d5f5`，141,442,817 字节 ≈ 135 MiB）。双版本 `ci.sh` / `verify-release.sh` 通过；Lenovo TB710FU（Android 17）真机 `server/translate/ui/runtime` 冒烟与设置页开关交互在本次文档/注释/文案优化前通过，优化后仅经 Headless Chrome 页面级验证，未连接真机复测。
+
+## HyTrans v1.9.19 (versionCode 40) / VoxTrans v1.4.15 (versionCode 30)
+- **质量加固与 CI 门禁**：修正 `registerHtpPeerReceiver` 的 `@SuppressLint` 位置（lint 0 error）；`scripts/ci.sh` 增加 lint 与双 flavor release 构建；`docs/github-actions-ci.yml` 补齐 `check_runtime.js`、release 构建与文档版本检查。
+- **对讲取消竞态修复**：原生 `voiceEpoch` 请求代次 + `AsrController` 回调 `requestGen` + 前端 phase 守卫，取消/离页后迟到的 `asrResult/asrError` 不再触发翻译或自动朗读。
+- **OCR DOCX 修复**：`OcrDocxWriter` 按 OOXML `CT_RPr` 顺序输出 `rFonts → b → sz`，并补充 Schema 顺序单测。
+- **WebView 加固**：仅允许 `file:///android_asset/www/` 页内导航，http/https 交外部浏览器、其余 scheme 拦截；关闭 `MIXED_CONTENT_ALWAYS_ALLOW` 与 `setAllowFileAccess`。
+- **重构与单测**：抽取 `TransferIO`、`HttpDownloader`、`DocxReader`、`ModelPackPlan`、`ModelPackCommitter`；模型包落盘改为 `.packbak` 备份 + 失败回滚；JVM 单测由 15 增至 34 个（×4 variant 全通过）。
+- **发布工程化**：`verify-release.sh` 增加 apksigner 签名校验、`resources/packs/SHA256SUMS` 校验、`scripts/check-doc-versions.sh` 文档版本头校验；过期文档版本头/资源体积说明已同步。
+- 产物：`dist/HyTrans-1.9.19-debug.apk`（SHA-256 `364e775ca1d70291895abd858663c95beb8822e873cd8dc22823a35b25041a14`，94,433,338 字节 ≈ 90 MiB）、`dist/VoxTrans-1.4.15-debug.apk`（SHA-256 `9cc146a30c5331fc2dd634f0a436504544cf322c80ff4e53e5a1dc98b63c9721`，141,323,819 字节 ≈ 135 MiB）。本地 `scripts/ci.sh`、`scripts/verify-release.sh` 通过；真机回归待测。
+
 ## HyTrans v1.9.18 (versionCode 39) / VoxTrans v1.4.14 (versionCode 29)
 - **预热可观测性**：`getDiagnostics()` 新增 `lastPrewarm`，记录最近一次预热结果：`asr lang=zh-CN engine=sensevoice result=ok`、`result=skip-loaded`、`skip-busy`、`skip-qnn-first`、`skip-mem avail=... required=...`、`engine=none result=skip-none`、`ocr result=skip-inactive/skip-loaded/skip-busy/skip-not-ready/skip-mem/error/released-left` 等；无结果时为空。
 - **真机 runtime 冒烟固化**：新增 `scripts/smoke/check_runtime.js`，`scripts/smoke/run.js` 增加 `runtime` 检查并自动 force-stop 冷启动；校验 `getDiagnostics()` 新字段、ASR 预热结果与 `getAsrStatus().loaded` 一致（`ok` 必须已加载，`skip-mem` 必须未加载）、OCR 预热与离开释放、`translationBusy` 上报后的 `cpuTranslationOverlap`（Hexagon=false，CPU/Vox=true）及释放后复位；`scripts/ci.sh` 加入 `check_intercom.js`/`check_runtime.js` 语法检查。

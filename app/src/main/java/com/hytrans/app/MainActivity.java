@@ -93,6 +93,20 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
+/**
+ * 主 Activity：承载 WebView 前端与全部 {@code window.Android.*} 桥接能力。
+ *
+ * <p>职责：
+ * <ul>
+ *   <li>WebView 初始化与导航白名单（仅允许 assets/www，外链交系统浏览器）；</li>
+ *   <li>模型/语音/OCR 文件导入导出、FullPack 模型包安装、跨 App HTP 互斥广播；</li>
+ *   <li>录音调度（识别逻辑委托 {@link AsrController}）、OCR 识别、系统 TTS 朗读；</li>
+ *   <li>局域网翻译服务的前台服务启停与状态桥接（服务主体见 {@link LanServerService}）。</li>
+ * </ul>
+ *
+ * <p>双版本通过 {@code R.string.variant_mode} 区分（{@link #isVoxVariant()}）；
+ * 翻译引擎生命周期由 {@link EngineHost} 管理。
+ */
 public class MainActivity extends Activity {
     private static final String TAG = "HyTrans";
     private static final int REQ_IMPORT_MODEL = 1001;
@@ -106,6 +120,7 @@ public class MainActivity extends Activity {
     private static final int REQ_CAPTURE_OCR_IMAGE = 1009;
     private static final int REQ_IMPORT_PARAKEET_QNN = 1010;
     private static final int REQ_IMPORT_MODEL_PACK = 1011;
+    private static final int REQ_LAN_NOTIF = 1012;
     private static final String PARAKEET_MODEL_NAME = ModelStore.PARAKEET_MODEL_NAME;
     private static final String PARAKEET_MODEL_URL = "https://hf-mirror.com/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/main/parakeet-tdt-0.6b-v3-Q4_K_M.gguf";
     private static final long PARAKEET_MODEL_SIZE = 485_425_504L;
@@ -147,43 +162,22 @@ public class MainActivity extends Activity {
     });
     private static volatile boolean crashHandlerInstalled = false;
 
-    private volatile Process serverProcess;
-    private volatile String serverState = "stopped";
-    private volatile String activeBackend = EngineCapabilities.BACKEND_CPU;
-    private volatile int serverPort = 0;
-    private volatile String serverError = "";
-    private volatile String activeModelPath = "";
-    private volatile int activeThreads = 4;
-    private volatile int activeCtx = 2048;
-    private final AtomicInteger serverGen = new AtomicInteger(0);
-    private Thread serverStarter;
-    private File serverLog;
+    private EngineHost engineHost;
+    private Runnable lanUiListener;
+    private boolean pendingLanStart = false;
 
-    private final Object vxLock = new Object();
-    // accessOrder=true：按最近使用排序，容量超限时头部即 LRU（最久未用）
-    private final LinkedHashMap<String, VxWorker> vxWorkers = new LinkedHashMap<>(8, 0.75f, true);
+    private final EngineHost.Listener engineListener = new EngineHost.Listener() {
+        @Override
+        public void onServerStatus(JSONObject snapshot) {
+            emitStatus();
+            if (LanServerService.isRunning()) LanServerService.onEngineStatusChanged(MainActivity.this);
+        }
 
-    private static class VxWorker {
-        Process process;
-        BufferedWriter stdin;
-        BufferedReader stdout;
-        volatile String lastError = "";
-        final Object lock = new Object();
-        volatile boolean closed = false;
-    }
-
-    private static class ModelPackFile {
-        String path;
-        String kind;
-        String target;
-        String destName;
-        String sha256;
-        long size;
-        boolean skipped;
-        boolean verified;
-        File tmp;
-        File dst;
-    }
+        @Override
+        public void onBusyChanged() {
+            updateAsrThreadBudget();
+        }
+    };
 
     private boolean isVoxVariant() {
         return "voxnexus".equals(getString(R.string.variant_mode));
@@ -221,6 +215,8 @@ public class MainActivity extends Activity {
     private volatile boolean parakeetDownloading = false;
     private volatile boolean asrImporting = false;
     private volatile int recordGen = 0;
+    /** 语音请求代次：每次开始录音自增，取消时也自增；迟到结果/回调据此丢弃。 */
+    private volatile int voiceEpoch = 0;
     private volatile boolean parakeetQnnImporting = false;
     private volatile boolean modelPackImporting = false;
     private volatile String asrStateStr = "idle";
@@ -231,7 +227,8 @@ public class MainActivity extends Activity {
 
     private final AsrController.Listener asrListener = new AsrController.Listener() {
         @Override
-        public void onPartial(String text, String side) {
+        public void onPartial(String text, String side, int requestGen) {
+            if (requestGen != voiceEpoch) return;
             emitAsrPartial(text, side);
         }
 
@@ -248,7 +245,8 @@ public class MainActivity extends Activity {
         }
 
         @Override
-        public void onStreamResult(String text, String engine, String side, long elapsedMs, long audioMs, int threads) {
+        public void onStreamResult(String text, String engine, String side, long elapsedMs, long audioMs, int threads, int requestGen) {
+            if (requestGen != voiceEpoch) return;
             asrBusy = false;
             asrStateStr = "idle";
             try {
@@ -268,7 +266,8 @@ public class MainActivity extends Activity {
         }
 
         @Override
-        public void onStreamError(Throwable error, String side) {
+        public void onStreamError(Throwable error, String side, int requestGen) {
+            if (requestGen != voiceEpoch) return;
             asrBusy = false;
             asrStateStr = "idle";
             String msg = error == null ? "未知错误" : (error.getMessage() == null ? error.toString() : error.getMessage());
@@ -277,6 +276,9 @@ public class MainActivity extends Activity {
         }
     };
 
+    // ---------------- 生命周期 / WebView / 分享入口 ----------------
+
+    /** 初始化 WebView 安全设置、JS 桥、TTS、HTP 广播接收器与清理任务，最后加载内置前端页面。 */
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -298,8 +300,9 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
-        s.setAllowFileAccess(true);
-        // 页面仅加载本地 assets；universal access 保留给 127.0.0.1 本地推理请求
+        // 页面只需读取打包的 assets/www；禁用文件系统访问（assets 仍可通过 file:///android_asset 加载）
+        s.setAllowFileAccess(false);
+        // 仅对本机推理服务（127.0.0.1）放宽同源限制；外部页面跳转由 shouldOverrideUrlLoading 拦截
         s.setAllowContentAccess(false);
         s.setAllowFileAccessFromFileURLs(false);
         s.setAllowUniversalAccessFromFileURLs(true);
@@ -307,7 +310,7 @@ public class MainActivity extends Activity {
         s.setUseWideViewPort(false);
         s.setTextZoom(100);
         s.setMediaPlaybackRequiresUserGesture(false);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         if (Build.VERSION.SDK_INT >= 33) {
             s.setAlgorithmicDarkeningAllowed(false);
         }
@@ -318,7 +321,13 @@ public class MainActivity extends Activity {
             }
         }
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        webView.setWebViewClient(new WebViewClient());
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
+                Uri uri = request == null ? null : request.getUrl();
+                return handleNavigationRequest(uri);
+            }
+        });
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onConsoleMessage(android.webkit.ConsoleMessage msg) {
@@ -330,8 +339,13 @@ public class MainActivity extends Activity {
         root.addView(webView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
 
-        serverLog = new File(getFilesDir(), "llama-server.log");
         modelStore = new ModelStore(this);
+        engineHost = EngineHost.get(this);
+        engineHost.addListener(engineListener);
+        lanUiListener = () -> mainHandler.post(() -> {
+            if (!isFinishing() && !isDestroyed()) emitLanServerStatus();
+        });
+        LanServerService.setUiListener(lanUiListener);
         asrController = new AsrController(modelStore, asrListener);
         modelStore.ensureModelDir();
         initTts();
@@ -340,7 +354,31 @@ public class MainActivity extends Activity {
         webView.loadUrl("file:///android_asset/www/index.html");
     }
 
-    @SuppressLint("UnspecifiedRegisterReceiverFlag")
+    /**
+     * WebView 只允许加载应用内置页面（file:///android_asset/www/），避免远程页面获得 Android JS 桥权限。
+     * http/https 跳转交给外部浏览器，其余 scheme（intent/content/file 越界等）直接阻止。
+     *
+     * @return true 表示拦截当前导航，不交给 WebView 加载。
+     */
+    private boolean handleNavigationRequest(Uri uri) {
+        if (uri == null) return true;
+        String scheme = uri.getScheme();
+        String path = uri.getPath();
+        if ("file".equalsIgnoreCase(scheme) && path != null && path.startsWith("/android_asset/www/")) {
+            return false;
+        }
+        if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, uri));
+            } catch (Exception e) {
+                toast("无法打开链接");
+            }
+            return true;
+        }
+        Log.w(TAG, "Blocked WebView navigation: " + scheme + " path=" + path);
+        return true;
+    }
+
     private String appVersionName() {
         try {
             String v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
@@ -350,6 +388,11 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * 注册跨 App HTP 互斥广播（仅本机已安装对端时才可能收到）：
+     * VoxTrans 收到 RELEASE_QNN 释放 Parakeet QNN；HyTrans 收到 STOP_ENGINE 时若正用 Hexagon 则停止引擎。
+     */
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     private void registerHtpPeerReceiver() {
         if (htpPeerReceiver != null) return;
         htpPeerReceiver = new BroadcastReceiver() {
@@ -360,12 +403,10 @@ public class MainActivity extends Activity {
                 if ("com.hytrans.vox.action.RELEASE_QNN".equals(action)) {
                     if (asrController != null) asrController.releaseParakeetQnn();
                 } else if ("com.hytrans.app.action.STOP_ENGINE".equals(action)) {
-                    if (!isVoxVariant() && EngineCapabilities.BACKEND_HEXAGON.equals(activeBackend)) {
-                        // stopServerInternal 内部会 waitFor 等待服务退出，放后台线程避免阻塞广播主线程（ANR）
+                    if (!isVoxVariant() && engineHost != null
+                            && EngineCapabilities.BACKEND_HEXAGON.equals(engineHost.getBackend())) {
                         runIo(() -> {
-                            serverGen.incrementAndGet();
-                            stopServerInternal();
-                            emitStatus();
+                            if (engineHost != null) engineHost.stopAsync();
                         });
                     }
                 }
@@ -421,6 +462,7 @@ public class MainActivity extends Activity {
         return null;
     }
 
+    /** 销毁时释放录音/ASR/OCR/TTS/WebView 等资源；若局域网服务仍在运行，则保留引擎进程供其继续服务。 */
     @Override
     protected void onDestroy() {
         cancelVoiceInternal(false);
@@ -435,8 +477,11 @@ public class MainActivity extends Activity {
             pendingOcrCameraUri = null;
         }
         ioExecutor.shutdownNow();
-        serverGen.incrementAndGet();
-        stopServerInternal();
+        LanServerService.clearUiListener(lanUiListener);
+        if (engineHost != null) {
+            engineHost.removeListener(engineListener);
+            if (!LanServerService.isRunning()) engineHost.stopAsync();
+        }
         if (tts != null) {
             try {
                 tts.stop();
@@ -455,6 +500,7 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    /** 统一提交一次性 IO/导入/识别任务到 hytrans-io 线程池；池已关闭时静默忽略。 */
     private void runIo(Runnable task) {
         try {
             ioExecutor.execute(task);
@@ -519,37 +565,6 @@ public class MainActivity extends Activity {
         emitOcrReady(true);
     }
 
-    /** 只保留最近使用的 keep 个 VoxNexus worker（vxWorkers 为 accessOrder LRU）。 */
-    private void trimVoxWorkers(int keep) {
-        int k = Math.max(0, keep);
-        List<VxWorker> victims = new ArrayList<>();
-        synchronized (vxLock) {
-            while (vxWorkers.size() > k) {
-                java.util.Iterator<java.util.Map.Entry<String, VxWorker>> it = vxWorkers.entrySet().iterator();
-                if (!it.hasNext()) break;
-                java.util.Map.Entry<String, VxWorker> e = it.next();
-                victims.add(e.getValue());
-                it.remove();
-            }
-        }
-        // 锁外销毁：等待该 worker 上在途翻译结束后再关闭，不阻塞其他 worker
-        for (VxWorker w : victims) destroyVoxWorker(w);
-    }
-
-    private void destroyVoxWorker(VxWorker w) {
-        if (w == null) return;
-        synchronized (w.lock) {
-            w.closed = true;
-            try { w.stdin.close(); } catch (Exception ignored) {}
-            try { w.process.destroy(); } catch (Exception ignored) {}
-        }
-        try {
-            if (!w.process.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS)) w.process.destroyForcibly();
-        } catch (Exception ignored) {
-            try { w.process.destroyForcibly(); } catch (Exception ignored2) {}
-        }
-    }
-
     /**
      * 驱逐可驱逐档：OCR → 非当前语种 ASR → 多余 Vox worker；翻译引擎（llama-server / 1 个 vox worker）不动。
      * aggressive=true 时释放全部 ASR（仅空闲态生效，录音/识别中不打断）。
@@ -568,7 +583,7 @@ public class MainActivity extends Activity {
                 asrEvicted = true;
             }
         }
-        trimVoxWorkers(1);
+        if (engineHost != null) engineHost.trimVoxWorkers(1);
         if (asrEvicted) {
             emitAsrReady(true);
             emitParakeetReady(true);
@@ -595,7 +610,7 @@ public class MainActivity extends Activity {
                 if (!MemoryBudget.needEvictBeforeLoad(availableMemMb(), needMb)) return;
             }
         }
-        if (MemoryBudget.needEvictBeforeLoad(availableMemMb(), needMb)) trimVoxWorkers(1);
+        if (MemoryBudget.needEvictBeforeLoad(availableMemMb(), needMb) && engineHost != null) engineHost.trimVoxWorkers(1);
     }
 
     /** 进入语音/对讲页时的 ASR 预热：按语种独立解析路由，不修改请求路由与 langHint。 */
@@ -688,14 +703,18 @@ public class MainActivity extends Activity {
 
     /** 翻译请求忙碌状态 → 更新 ASR 并发线程预算（仅 CPU 翻译并发时扣核）。 */
     private void updateAsrThreadBudget() {
-        if (asrController == null) return;
+        if (asrController == null || engineHost == null) return;
         boolean vox = isVoxVariant();
-        boolean cpuTranslation = vox || !EngineCapabilities.BACKEND_HEXAGON.equals(activeBackend);
-        boolean overlap = translationBusy && cpuTranslation;
-        int transThreads = vox ? 1 : Math.max(1, activeThreads);
+        String backend = engineHost.getBackend();
+        boolean cpuTranslation = vox || !EngineCapabilities.BACKEND_HEXAGON.equals(backend);
+        boolean overlap = engineHost.isAnyBusy() && cpuTranslation;
+        int transThreads = vox ? 1 : Math.max(1, engineHost.getThreads());
         asrController.setTranslationOverlap(overlap, transThreads);
     }
 
+    // ---------------- 崩溃日志 / OCR 临时照片清理 ----------------
+
+    /** 安装全局未捕获异常处理器：堆栈写入轮转文件 files/crash.log（≤512KB），随后交回系统默认处理。 */
     private void installCrashHandler() {
         if (crashHandlerInstalled) return;
         crashHandlerInstalled = true;
@@ -715,6 +734,7 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** 清理 24 小时前遗留的 OCR 拍照临时照片（Pictures/HyTrans/OCR_*.jpg）。 */
     private void cleanupStaleOcrPhotos() {
         final long cutoffSec = System.currentTimeMillis() / 1000L - 24L * 3600L;
         List<Uri> stale = new ArrayList<>();
@@ -734,6 +754,8 @@ public class MainActivity extends Activity {
         for (Uri uri : stale) deleteOcrCameraUri(uri);
     }
 
+    // ---------------- 系统 TTS（朗读译文） ----------------
+    // ttsSeq 每次朗读自增，回调按序号丢弃过期结果；引擎不支持目标语言时依次尝试回退语言/其他 TTS 引擎。
     private final AtomicInteger ttsSeq = new AtomicInteger(0);
     private volatile String ttsEnginePkg = "";
 
@@ -1030,6 +1052,9 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------------- 模型/引擎状态与事件广播 ----------------
+
+    /** 向 WebView 派发原生事件：经 window.onNativeEvent(e) 以 JSON 对象传入（主线程执行）。 */
     private void emit(JSONObject o) {
         if (webView == null) return;
         final String js = "window.onNativeEvent && window.onNativeEvent(" + o.toString() + ");";
@@ -1068,22 +1093,7 @@ public class MainActivity extends Activity {
     }
 
     private JSONObject statusJson() {
-        JSONObject o = new JSONObject();
-        try {
-            Process p = serverProcess;
-            o.put("status", serverState);
-            o.put("backend", activeBackend);
-            o.put("port", serverPort);
-            o.put("error", serverError);
-            o.put("model", activeModelPath);
-            o.put("threads", activeThreads);
-            o.put("ctx", activeCtx);
-            o.put("alive", p != null && p.isAlive());
-            o.put("pid", p == null ? -1 : 0);
-            o.put("log", serverLog == null ? "" : serverLog.getAbsolutePath());
-        } catch (Exception ignored) {
-        }
-        return o;
+        return engineHost == null ? new JSONObject() : engineHost.statusJson();
     }
 
     private void emitStatus() {
@@ -1153,162 +1163,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void stopServerInternal() {
-        translationBusy = false;
-        updateAsrThreadBudget();
-        stopVoxWorkers();
-        Process p = serverProcess;
-        serverProcess = null;
-        serverState = "stopped";
-        serverPort = 0;
-        serverError = "";
-        activeModelPath = "";
-        if (p != null) {
-            try {
-                p.destroy();
-                if (!p.waitFor(1500, java.util.concurrent.TimeUnit.MILLISECONDS)) p.destroyForcibly();
-            } catch (Exception e) {
-                try {
-                    p.destroyForcibly();
-                } catch (Exception ignored) {
-                }
-            }
-        }
-    }
-
-    private VxWorker startVoxWorker(String src, String tgt) throws Exception {
-        String libDir = getApplicationInfo().nativeLibraryDir;
-        File bin = new File(libDir, "libvoxnexus_cli.so");
-        if (!bin.isFile()) throw new IOException("内置 VoxNexus 引擎缺失");
-        String model = activeModelPath;
-        if (model == null || model.isEmpty() || !new File(model).isFile()) {
-            throw new IOException("未选择 VoxNexus 模型文件");
-        }
-        ProcessBuilder pb = new ProcessBuilder(bin.getAbsolutePath(), "-m", model, "-s", src, "-t", tgt,
-                "--max-input-tokens", "512", "--max-output-tokens", "512");
-        pb.environment().put("LD_LIBRARY_PATH", libDir);
-        pb.environment().put("GGML_BACKEND_PATH", libDir);
-        Process p = pb.start();
-        final VxWorker w = new VxWorker();
-        w.process = p;
-        w.stdin = new BufferedWriter(new OutputStreamWriter(p.getOutputStream(), StandardCharsets.UTF_8));
-        w.stdout = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
-        final InputStream errStream = p.getErrorStream();
-        Thread et = new Thread(() -> {
-            File voxLogFile = new File(getFilesDir(), "voxnexus.log");
-            try {
-                if (voxLogFile.length() > 2L * 1024 * 1024) voxLogFile.delete();
-            } catch (Exception ignored) {
-            }
-            try (BufferedReader er = new BufferedReader(new InputStreamReader(errStream, StandardCharsets.UTF_8));
-                 FileOutputStream fos = new FileOutputStream(voxLogFile, true)) {
-                String line;
-                while ((line = er.readLine()) != null) {
-                    if (line.contains("error")) w.lastError = line;
-                    fos.write((line + "\n").getBytes(StandardCharsets.UTF_8));
-                    fos.flush();
-                }
-            } catch (Exception ignored) {
-            }
-        }, "vox-err");
-        et.setDaemon(true);
-        et.start();
-        return w;
-    }
-
-    private void stopVoxWorkers() {
-        List<VxWorker> victims;
-        synchronized (vxLock) {
-            victims = new ArrayList<>(vxWorkers.values());
-            vxWorkers.clear();
-        }
-        for (VxWorker w : victims) destroyVoxWorker(w);
-    }
-
-    /** 取/建对应语言对的 worker；超限时按 LRU 移出映射并在锁外销毁被驱逐者。 */
-    private VxWorker acquireVoxWorker(String key, String src, String tgt) throws Exception {
-        List<VxWorker> victims = new ArrayList<>();
-        VxWorker w;
-        synchronized (vxLock) {
-            w = vxWorkers.get(key);
-            if (w != null && !w.process.isAlive()) {
-                vxWorkers.remove(key);
-                victims.add(w);
-                w = null;
-            }
-            if (w == null) {
-                while (vxWorkers.size() >= 4) {
-                    Iterator<Map.Entry<String, VxWorker>> it = vxWorkers.entrySet().iterator();
-                    if (!it.hasNext()) break;
-                    Map.Entry<String, VxWorker> e = it.next();
-                    victims.add(e.getValue());
-                    it.remove();
-                }
-                w = startVoxWorker(src, tgt);
-                vxWorkers.put(key, w);
-            }
-        }
-        for (VxWorker v : victims) destroyVoxWorker(v);
-        return w;
-    }
-
-    private String voxTranslateInternal(String text, String src, String tgt) {
-        JSONObject o = new JSONObject();
-        try {
-            String line = text == null ? "" : text.replace('\r', ' ').replace('\n', ' ').trim();
-            if (line.isEmpty()) {
-                o.put("ok", true);
-                o.put("text", "");
-                return o.toString();
-            }
-            String key = src + "->" + tgt;
-            // 不在全局 vxLock 内做进程 I/O：仅按 worker 加锁串行化，避免单个慢请求阻塞其他语言对与内存裁剪
-            for (int attempt = 0; attempt < 2; attempt++) {
-                VxWorker w = acquireVoxWorker(key, src, tgt);
-                synchronized (w.lock) {
-                    if (w.closed) continue;
-                    try {
-                        w.lastError = "";
-                        w.stdin.write(line);
-                        w.stdin.write('\n');
-                        w.stdin.flush();
-                        String out = w.stdout.readLine();
-                        if (out == null || (out.isEmpty() && !line.isEmpty())) {
-                            Thread.sleep(80);
-                            String err = w.lastError == null ? "" : w.lastError;
-                            w.closed = true;
-                            synchronized (vxLock) { vxWorkers.remove(key, w); }
-                            try { w.stdin.close(); } catch (Exception ignored) {}
-                            try { w.process.destroyForcibly(); } catch (Exception ignored) {}
-                            o.put("ok", false);
-                            o.put("error", err.isEmpty() ? (out == null ? "VoxNexus 引擎已退出" : "VoxNexus 翻译失败") : err);
-                            return o.toString();
-                        }
-                        o.put("ok", true);
-                        o.put("text", out);
-                        return o.toString();
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        o.put("ok", false);
-                        o.put("error", "VoxNexus 翻译被中断");
-                        return o.toString();
-                    }
-                }
-            }
-            o.put("ok", false);
-            o.put("error", "VoxNexus 引擎正在重启，请重试");
-            return o.toString();
-        } catch (Exception e) {
-            try {
-                o.put("ok", false);
-                o.put("error", String.valueOf(e));
-            } catch (Exception ignored) {
-            }
-            return o.toString();
-        }
-    }
-
-    // ---------------- Speech recognition (SenseVoice / sherpa-onnx) ----------------
+    // ---------------- 语音识别（SenseVoice / Parakeet：录音、识别与模型管理） ----------------
 
     private JSONObject asrJson() {
         JSONObject o = new JSONObject();
@@ -1457,6 +1312,7 @@ public class MainActivity extends Activity {
         beginRecording();
     }
 
+    /** 开始一轮采集：校验路由与权限后启动 AudioRecord 与分段流式 worker，保存本轮 voiceEpoch。 */
     private void beginRecording() {
         if (recording) return;
         if (asrController == null || !asrController.prepareRoute()) {
@@ -1494,7 +1350,8 @@ public class MainActivity extends Activity {
                 return;
             }
             pcmBuffer = new ByteArrayOutputStream(ASR_SAMPLE_RATE * 2 * 30);
-            asrController.startStream(intercomSide);
+            final int voiceGen = ++voiceEpoch;
+            asrController.startStream(intercomSide, voiceGen);
             recording = true;
             recordStartedAt = System.currentTimeMillis();
             asrStateStr = "recording";
@@ -1622,15 +1479,21 @@ public class MainActivity extends Activity {
         asrBusy = true;
         asrStateStr = "processing";
         emitAsrState("processing", icSide);
+        final int voiceGen = voiceEpoch;
         if (streaming) {
             asrController.finishStream(pcm, tailStart, durMs, System.currentTimeMillis());
             return;
         }
         final byte[] audio = pcm;
-        runIo(() -> recognizePcm(audio, durMs, icSide));
+        runIo(() -> recognizePcm(audio, durMs, icSide, voiceGen));
     }
 
-    private void recognizePcm(byte[] pcm, long durMs, String icSide) {
+    /**
+     * 在 IO 线程完成一次整段识别：必要时懒加载引擎，调用当前路由引擎识别并发出 asrResult。
+     * requestGen 与当前 voiceEpoch 不一致说明本轮已被取消/替换，直接返回不产生任何事件。
+     */
+    private void recognizePcm(byte[] pcm, long durMs, String icSide, int requestGen) {
+        if (requestGen != voiceEpoch) return;
         String engine = asrController.getRequestEngine();
         String lang = asrController.getRequestLang();
         try {
@@ -1639,12 +1502,14 @@ public class MainActivity extends Activity {
                 asrStateStr = "loading";
                 emitAsrState("loading", icSide);
                 String err = asrController.ensureEngineLoaded(engine);
+                if (requestGen != voiceEpoch) return;
                 if (err != null && !err.isEmpty()) throw new IllegalStateException(err);
                 asrStateStr = "processing";
                 emitAsrState("processing", icSide);
             }
             long t0 = System.currentTimeMillis();
             String text = asrController.recognizeLoaded(engine, samples, lang);
+            if (requestGen != voiceEpoch) return;
             long elapsed = System.currentTimeMillis() - t0;
             asrBusy = false;
             asrStateStr = "idle";
@@ -1660,6 +1525,7 @@ public class MainActivity extends Activity {
             attachVoiceMode(o, icSide);
             emit(o);
         } catch (Throwable e) {
+            if (requestGen != voiceEpoch) return;
             asrBusy = false;
             asrStateStr = "idle";
             emitAsrError("语音识别失败：" + (e.getMessage() == null ? e.toString() : e.getMessage()), icSide);
@@ -1669,6 +1535,7 @@ public class MainActivity extends Activity {
 
     private void cancelVoiceInternal(boolean emitEvent) {
         recording = false;
+        voiceEpoch++;
         if (asrController != null) asrController.cancelStream();
         releaseAudioRecord();
         asrBusy = false;
@@ -1697,31 +1564,8 @@ public class MainActivity extends Activity {
                 File dst = new File(modelStore.asrDir(), targetName);
                 try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(tmp)) {
                     if (in == null) throw new IOException("无法读取 " + display);
-                    byte[] buf = new byte[1024 * 1024];
-                    long copied = 0;
-                    int len;
-                    long lastEmit = 0;
-                    int lastPct = -1;
-                    while ((len = in.read(buf)) > 0) {
-                        out.write(buf, 0, len);
-                        copied += len;
-                        long now = System.currentTimeMillis();
-                        if (now - lastEmit > 150) {
-                            lastEmit = now;
-                            int pct = total > 0 ? (int) Math.min(100, copied * 100 / total) : -1;
-                            if (pct != lastPct) {
-                                lastPct = pct;
-                                JSONObject o = new JSONObject();
-                                o.put("type", "asrProgress");
-                                o.put("stage", "import");
-                                o.put("name", display);
-                                o.put("progress", pct);
-                                o.put("copied", copied);
-                                o.put("total", total);
-                                emit(o);
-                            }
-                        }
-                    }
+                    TransferIO.copy(in, out, total, 1024 * 1024, 180, System::currentTimeMillis,
+                            progressEmitter("asrProgress", "import", display, total));
                 }
                 String expectedSha = ASR_MODEL_NAME.equals(targetName) ? ASR_MODEL_SHA : ASR_TOKENS_SHA;
                 if (!ModelStore.sha256Matches(tmp, expectedSha)) {
@@ -1774,31 +1618,8 @@ public class MainActivity extends Activity {
             File dst = modelStore.parakeetModelFile();
             try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(tmp)) {
                 if (in == null) throw new IOException("无法读取 " + display);
-                byte[] buf = new byte[1024 * 1024];
-                long copied = 0;
-                int len;
-                long lastEmit = 0;
-                int lastPct = -1;
-                while ((len = in.read(buf)) > 0) {
-                    out.write(buf, 0, len);
-                    copied += len;
-                    long now = System.currentTimeMillis();
-                    if (now - lastEmit > 180) {
-                        lastEmit = now;
-                        int pct = total > 0 ? (int) Math.min(100, copied * 100 / total) : -1;
-                        if (pct != lastPct) {
-                            lastPct = pct;
-                            JSONObject o = new JSONObject();
-                            o.put("type", "parakeetProgress");
-                            o.put("stage", "import");
-                            o.put("name", display);
-                            o.put("progress", pct);
-                            o.put("copied", copied);
-                            o.put("total", total);
-                            emit(o);
-                        }
-                    }
-                }
+                TransferIO.copy(in, out, total, 1024 * 1024, 180, System::currentTimeMillis,
+                        progressEmitter("parakeetProgress", "import", display, total));
             }
             if (tmp.length() < PARAKEET_MIN_SIZE || !modelStore.isGgufFile(tmp)) {
                 emitParakeetError("模型文件无效：需要 Parakeet TDT 0.6B v3 Q4_K_M GGUF（约 463 MB）");
@@ -1821,60 +1642,11 @@ public class MainActivity extends Activity {
     }
 
     private void downloadParakeetFile(String url, File dst, String displayName, long expectedSize) throws Exception {
-        HttpURLConnection conn = null;
-        File tmp = new File(dst.getAbsolutePath() + ".part");
-        boolean ok = false;
-        try {
-            URL u = new URL(url);
-            conn = (HttpURLConnection) u.openConnection();
-            conn.setInstanceFollowRedirects(true);
-            conn.setConnectTimeout(20_000);
-            conn.setReadTimeout(60_000);
-            conn.setRequestProperty("User-Agent", "HyTrans/" + appVersionName() + " Android");
-            int code = conn.getResponseCode();
-            if (code != 200) throw new IOException("HTTP " + code);
-            long total = conn.getContentLengthLong();
-            if (total <= 0) total = expectedSize;
-            try (InputStream in = conn.getInputStream(); OutputStream out = new FileOutputStream(tmp)) {
-                byte[] buf = new byte[128 * 1024];
-                long copied = 0;
-                int len;
-                long lastEmit = 0;
-                int lastPct = -1;
-                while ((len = in.read(buf)) > 0) {
-                    out.write(buf, 0, len);
-                    copied += len;
-                    long now = System.currentTimeMillis();
-                    if (now - lastEmit > 180) {
-                        lastEmit = now;
-                        int pct = total > 0 ? (int) Math.min(100, copied * 100 / total) : -1;
-                        if (pct != lastPct) {
-                            lastPct = pct;
-                            JSONObject o = new JSONObject();
-                            o.put("type", "parakeetProgress");
-                            o.put("stage", "download");
-                            o.put("name", displayName);
-                            o.put("progress", pct);
-                            o.put("copied", copied);
-                            o.put("total", total);
-                            emit(o);
-                        }
-                    }
-                }
-            }
-            if (tmp.length() < PARAKEET_MIN_SIZE || !modelStore.isGgufFile(tmp)) {
-                throw new IOException("下载文件无效");
-            }
-            if (!ModelStore.sha256Matches(tmp, PARAKEET_SHA)) {
-                throw new IOException("下载文件校验失败（SHA-256 不匹配）");
-            }
-            if (dst.exists()) dst.delete();
-            if (!tmp.renameTo(dst)) throw new IOException("保存失败：" + displayName);
-            ok = true;
-        } finally {
-            if (conn != null) conn.disconnect();
-            if (!ok && tmp.exists()) tmp.delete();
-        }
+        downloadVerified("parakeetProgress", url, dst, displayName, expectedSize, tmp -> {
+            if (tmp.length() < PARAKEET_MIN_SIZE || !modelStore.isGgufFile(tmp)) return "下载文件无效";
+            if (!ModelStore.sha256Matches(tmp, PARAKEET_SHA)) return "下载文件校验失败（SHA-256 不匹配）";
+            return "";
+        });
     }
 
     private String parakeetQnnTargetName(String display) {
@@ -1935,31 +1707,8 @@ public class MainActivity extends Activity {
                 boolean copiedOk = false;
                 try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(tmp)) {
                     if (in == null) throw new IOException("无法读取 " + display);
-                    byte[] buf = new byte[1024 * 1024];
-                    long copied = 0;
-                    int len;
-                    long lastEmit = 0;
-                    int lastPct = -1;
-                    while ((len = in.read(buf)) > 0) {
-                        out.write(buf, 0, len);
-                        copied += len;
-                        long now = System.currentTimeMillis();
-                        if (now - lastEmit > 180) {
-                            lastEmit = now;
-                            int pct = total > 0 ? (int) Math.min(100, copied * 100 / total) : -1;
-                            if (pct != lastPct) {
-                                lastPct = pct;
-                                JSONObject o = new JSONObject();
-                                o.put("type", "parakeetProgress");
-                                o.put("stage", "import");
-                                o.put("name", display);
-                                o.put("progress", pct);
-                                o.put("copied", copied);
-                                o.put("total", total);
-                                emit(o);
-                            }
-                        }
-                    }
+                    TransferIO.copy(in, out, total, 1024 * 1024, 180, System::currentTimeMillis,
+                            progressEmitter("parakeetProgress", "import", display, total));
                     copiedOk = true;
                 } catch (Exception e) {
                     if (tmp.exists()) tmp.delete();
@@ -2024,56 +1773,46 @@ public class MainActivity extends Activity {
     }
 
     private void downloadAsrFile(String url, File dst, String displayName, long expectedSize) throws Exception {
-        HttpURLConnection conn = null;
-        File tmp = new File(dst.getAbsolutePath() + ".part");
-        boolean ok = false;
+        final String expectedSha = dst.getName().endsWith("tokens.txt") ? ASR_TOKENS_SHA : ASR_MODEL_SHA;
+        downloadVerified("asrProgress", url, dst, displayName, expectedSize, tmp ->
+                ModelStore.sha256Matches(tmp, expectedSha) ? "" : "下载文件校验失败（SHA-256 不匹配）");
+    }
+
+    /** 统一下载入口：进度事件、.part 临时文件、失败清理与校验都走 HttpDownloader。 */
+    private void downloadVerified(String eventType, String url, File dst, String displayName, long expectedSize,
+                                  HttpDownloader.Validator validator) throws IOException {
+        final int[] lastPct = {-2};
+        HttpDownloader.download(url, dst, expectedSize, "HyTrans/" + appVersionName() + " Android", validator,
+                System::currentTimeMillis, (copied, total) -> {
+                    int pct = total > 0 ? (int) Math.min(100, copied * 100 / total) : -1;
+                    if (pct == lastPct[0]) return;
+                    lastPct[0] = pct;
+                    emitTransferProgress(eventType, "download", displayName, copied, total);
+                });
+    }
+
+    private void emitTransferProgress(String type, String stage, String name, long copied, long total) {
         try {
-            URL u = new URL(url);
-            conn = (HttpURLConnection) u.openConnection();
-            conn.setInstanceFollowRedirects(true);
-            conn.setConnectTimeout(20_000);
-            conn.setReadTimeout(60_000);
-            conn.setRequestProperty("User-Agent", "HyTrans/" + appVersionName() + " Android");
-            int code = conn.getResponseCode();
-            if (code != 200) throw new IOException("HTTP " + code);
-            long total = conn.getContentLengthLong();
-            if (total <= 0) total = expectedSize;
-            try (InputStream in = conn.getInputStream(); OutputStream out = new FileOutputStream(tmp)) {
-                byte[] buf = new byte[128 * 1024];
-                long copied = 0;
-                int len;
-                long lastEmit = 0;
-                int lastPct = -1;
-                while ((len = in.read(buf)) > 0) {
-                    out.write(buf, 0, len);
-                    copied += len;
-                    long now = System.currentTimeMillis();
-                    if (now - lastEmit > 180) {
-                        lastEmit = now;
-                        int pct = total > 0 ? (int) Math.min(100, copied * 100 / total) : -1;
-                        if (pct != lastPct) {
-                            lastPct = pct;
-                            JSONObject o = new JSONObject();
-                            o.put("type", "asrProgress");
-                            o.put("stage", "download");
-                            o.put("name", displayName);
-                            o.put("progress", pct);
-                            o.put("copied", copied);
-                            o.put("total", total);
-                            emit(o);
-                        }
-                    }
-                }
-            }
-            String expectedSha = dst.getName().endsWith("tokens.txt") ? ASR_TOKENS_SHA : ASR_MODEL_SHA;
-            if (!ModelStore.sha256Matches(tmp, expectedSha)) throw new IOException("下载文件校验失败（SHA-256 不匹配）");
-            if (dst.exists()) dst.delete();
-            if (!tmp.renameTo(dst)) throw new IOException("保存失败：" + displayName);
-            ok = true;
-        } finally {
-            if (conn != null) conn.disconnect();
-            if (!ok && tmp.exists()) tmp.delete();
+            JSONObject o = new JSONObject();
+            o.put("type", type);
+            if (stage != null) o.put("stage", stage);
+            o.put("name", name);
+            o.put("progress", total > 0 ? (int) Math.min(100, copied * 100 / total) : -1);
+            o.put("copied", copied);
+            o.put("total", total);
+            emit(o);
+        } catch (Exception ignored) {
         }
+    }
+
+    private TransferIO.ProgressListener progressEmitter(String type, String stage, String name, long total) {
+        final int[] lastPct = {-2};
+        return (copied, t) -> {
+            int pct = t > 0 ? (int) Math.min(100, copied * 100 / t) : -1;
+            if (pct == lastPct[0]) return;
+            lastPct[0] = pct;
+            emitTransferProgress(type, stage, name, copied, t);
+        };
     }
 
     private void downloadAsrInternal() {
@@ -2109,10 +1848,28 @@ public class MainActivity extends Activity {
                 emitAsrError("未授予麦克风权限，无法使用语音输入", ic);
                 emitAsrState("idle", ic);
             }
+        } else if (requestCode == REQ_LAN_NOTIF) {
+            // 无论通知权限是否授予都启动服务（未授权时通知不显示在抽屉，但前台服务仍运行）
+            if (pendingLanStart) {
+                pendingLanStart = false;
+                LanServerService.start(MainActivity.this);
+            }
         }
     }
 
-    // ---------------- OCR (PP-OCRv6 small / RapidOCRLite) ----------------
+    // ---------------- 局域网翻译服务桥接 ----------------
+
+    private void emitLanServerStatus() {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("type", "lanServerStatus");
+            o.put("data", LanServerService.statusSnapshot(this));
+            emit(o);
+        } catch (Exception ignored) {
+        }
+    }
+
+    // ---------------- OCR（PP-OCRv6 small / RapidOCRLite：识别与模型管理） ----------------
 
     private JSONObject ocrJson() {
         JSONObject o = new JSONObject();
@@ -2371,56 +2128,12 @@ public class MainActivity extends Activity {
     }
 
     private void downloadOcrFile(String url, File dst, String displayName, long expectedSize) throws Exception {
-        HttpURLConnection conn = null;
-        File tmp = new File(dst.getAbsolutePath() + ".part");
-        boolean ok = false;
-        try {
-            URL u = new URL(url);
-            conn = (HttpURLConnection) u.openConnection();
-            conn.setInstanceFollowRedirects(true);
-            conn.setConnectTimeout(20_000);
-            conn.setReadTimeout(60_000);
-            conn.setRequestProperty("User-Agent", "HyTrans/" + appVersionName() + " Android");
-            int code = conn.getResponseCode();
-            if (code != 200) throw new IOException("HTTP " + code);
-            long total = conn.getContentLengthLong();
-            if (total <= 0) total = expectedSize;
-            try (InputStream in = conn.getInputStream(); OutputStream out = new FileOutputStream(tmp)) {
-                byte[] buf = new byte[128 * 1024];
-                long copied = 0;
-                int len;
-                long lastEmit = 0;
-                int lastPct = -1;
-                while ((len = in.read(buf)) > 0) {
-                    out.write(buf, 0, len);
-                    copied += len;
-                    long now = System.currentTimeMillis();
-                    if (now - lastEmit > 180) {
-                        lastEmit = now;
-                        int pct = total > 0 ? (int) Math.min(100, copied * 100 / total) : -1;
-                        if (pct != lastPct) {
-                            lastPct = pct;
-                            JSONObject o = new JSONObject();
-                            o.put("type", "ocrProgress");
-                            o.put("stage", "download");
-                            o.put("name", displayName);
-                            o.put("progress", pct);
-                            o.put("copied", copied);
-                            o.put("total", total);
-                            emit(o);
-                        }
-                    }
-                }
-            }
-            if (tmp.length() < 1024) throw new IOException("下载文件无效");
-            if (!ModelStore.sha256Matches(tmp, ocrShaFor(dst.getName()))) throw new IOException("下载文件校验失败（SHA-256 不匹配）");
-            if (dst.exists()) dst.delete();
-            if (!tmp.renameTo(dst)) throw new IOException("保存失败：" + displayName);
-            ok = true;
-        } finally {
-            if (conn != null) conn.disconnect();
-            if (!ok && tmp.exists()) tmp.delete();
-        }
+        final String expectedSha = ocrShaFor(dst.getName());
+        downloadVerified("ocrProgress", url, dst, displayName, expectedSize, tmp -> {
+            if (tmp.length() < 1024) return "下载文件无效";
+            if (!ModelStore.sha256Matches(tmp, expectedSha)) return "下载文件校验失败（SHA-256 不匹配）";
+            return "";
+        });
     }
 
     private void downloadOcrInternal() {
@@ -2478,31 +2191,8 @@ public class MainActivity extends Activity {
                 boolean ok = false;
                 try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(tmp)) {
                     if (in == null) throw new IOException("无法读取 " + display);
-                    byte[] buf = new byte[1024 * 1024];
-                    long copied = 0;
-                    int len;
-                    long lastEmit = 0;
-                    int lastPct = -1;
-                    while ((len = in.read(buf)) > 0) {
-                        out.write(buf, 0, len);
-                        copied += len;
-                        long now = System.currentTimeMillis();
-                        if (now - lastEmit > 180) {
-                            lastEmit = now;
-                            int pct = total > 0 ? (int) Math.min(100, copied * 100 / total) : -1;
-                            if (pct != lastPct) {
-                                lastPct = pct;
-                                JSONObject o = new JSONObject();
-                                o.put("type", "ocrProgress");
-                                o.put("stage", "import");
-                                o.put("name", display);
-                                o.put("progress", pct);
-                                o.put("copied", copied);
-                                o.put("total", total);
-                                emit(o);
-                            }
-                        }
-                    }
+                    TransferIO.copy(in, out, total, 1024 * 1024, 180, System::currentTimeMillis,
+                            progressEmitter("ocrProgress", "import", display, total));
                     ok = true;
                 }
                 try {
@@ -2530,8 +2220,9 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ---------------- Bridge ----------------
-
+    // ---------------- Bridge（window.Android.* 前端接口） ----------------
+    // 所有方法在 WebView 的 JavaBridge 线程被调用：耗时操作自行切后台线程，UI 操作切主线程。
+    // 字段与协议变更需同步更新 docs/ARCHITECTURE.md 第 7 节。
     public class Bridge {
         @JavascriptInterface
         public String getDeviceInfo() {
@@ -2570,6 +2261,7 @@ public class MainActivity extends Activity {
             return o.toString();
         }
 
+        /** 汇总诊断文本（版本/设备/内存/引擎/ASR/OCR/预热/局域网服务/日志尾部），供「复制诊断信息」使用。 */
         @JavascriptInterface
         public String getDiagnostics() {
             StringBuilder sb = new StringBuilder();
@@ -2590,7 +2282,7 @@ public class MainActivity extends Activity {
                         .append(" availMemMb=").append(availableMemMb())
                         .append(" cores=").append(Runtime.getRuntime().availableProcessors())
                         .append(" lastTrimLevel=").append(lastTrimLevel)
-                        .append(" translationBusy=").append(translationBusy).append(nl);
+                        .append(" translationBusy=").append(engineHost != null && engineHost.isLocalBusy()).append(nl);
             } catch (Throwable ignored) {
             }
             try {
@@ -2635,11 +2327,19 @@ public class MainActivity extends Activity {
                         .append(" ocrSize=").append(oc.optLong("size")).append(nl);
             } catch (Exception ignored) {
             }
+            try {
+                JSONObject lan = LanServerService.statusSnapshot(MainActivity.this);
+                sb.append("lanServer=").append(lan.optBoolean("running") ? "running" : "stopped")
+                        .append(" port=").append(lan.optInt("port"))
+                        .append(" addresses=").append(lan.optJSONArray("addresses") == null ? 0 : lan.optJSONArray("addresses").length())
+                        .append(" error=").append(lan.optString("error")).append(nl);
+            } catch (Exception ignored) {
+            }
             sb.append("ttsReady=").append(ttsReady).append(" ttsInitFailed=").append(ttsInitFailed)
                     .append(" ttsEngine=").append(ttsEngineName())
                     .append(" ttsLocale=").append(Locale.getDefault().toLanguageTag()).append(nl);
-            sb.append("--- llama-server.log ---").append(nl).append(tailLogText(serverLog, 1800)).append(nl);
-            sb.append("--- voxnexus.log ---").append(nl).append(tailLogText(new File(getFilesDir(), "voxnexus.log"), 1200)).append(nl);
+            sb.append("--- llama-server.log ---").append(nl).append(tailLogText(engineHost == null ? null : engineHost.getServerLogFile(), 1800)).append(nl);
+            sb.append("--- voxnexus.log ---").append(nl).append(tailLogText(engineHost == null ? new File(getFilesDir(), "voxnexus.log") : engineHost.getVoxLogFile(), 1200)).append(nl);
             sb.append("--- crash.log ---").append(nl).append(AppLogger.tail(new File(getFilesDir(), "crash.log"), 1200)).append(nl);
             return sb.toString();
         }
@@ -2771,6 +2471,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setTranslationBusy(boolean busy) {
             translationBusy = busy;
+            if (engineHost != null) engineHost.setLocalBusy(busy);
             updateAsrThreadBudget();
         }
 
@@ -2800,7 +2501,8 @@ public class MainActivity extends Activity {
             if (!isVoxVariant()) {
                 return "{\"ok\":false,\"error\":\"VoxNexus 引擎不可用\"}";
             }
-            return voxTranslateInternal(text, src, tgt);
+            return engineHost == null ? "{\"ok\":false,\"error\":\"引擎未初始化\"}"
+                    : engineHost.voxTranslate(text, src, tgt);
         }
 
         @JavascriptInterface
@@ -2969,217 +2671,15 @@ public class MainActivity extends Activity {
             return t == null ? "" : t;
         }
 
+        /** 启动翻译引擎；optionsJson 仅 HyTrans 用于指定 backend（cpu/hexagon），VoxTrans 忽略。 */
         @JavascriptInterface
         public void startServer(String modelPath, int threads, int ctx, String optionsJson) {
-            String reqBackend = EngineCapabilities.BACKEND_CPU;
-            String reqRaw = EngineCapabilities.BACKEND_CPU;
-            boolean backendUnknown = false;
-            if (optionsJson != null && !optionsJson.isEmpty()) {
-                try {
-                    reqRaw = new JSONObject(optionsJson).optString("backend", "cpu").toLowerCase(Locale.ROOT);
-                    if (EngineCapabilities.BACKEND_HEXAGON.equals(reqRaw) || EngineCapabilities.BACKEND_CPU.equals(reqRaw)) {
-                        reqBackend = reqRaw;
-                    } else {
-                        backendUnknown = true;
-                    }
-                } catch (Exception ignored) {
-                }
-            }
-            if (modelPath == null || modelPath.isEmpty()) {
-                serverState = "error";
-                serverError = "未选择模型文件";
-                emitStatus();
-                return;
-            }
-            File mf = new File(modelPath);
-            if (!mf.isFile()) {
-                serverState = "error";
-                serverError = "模型文件不存在：" + modelPath;
-                emitStatus();
-                return;
-            }
-            if (isVoxVariant()) {
-                serverGen.incrementAndGet();
-                stopServerInternal();
-                activeModelPath = modelPath;
-                activeThreads = 1;
-                activeCtx = 512;
-                activeBackend = "voxnexus";
-                translationBusy = false;
-                updateAsrThreadBudget();
-                File voxBin = new File(getApplicationInfo().nativeLibraryDir, "libvoxnexus_cli.so");
-                if (!voxBin.isFile()) {
-                    serverState = "error";
-                    serverError = "内置 VoxNexus 引擎缺失：" + voxBin.getAbsolutePath();
-                    serverPort = 0;
-                } else {
-                    serverState = "ready";
-                    serverError = "";
-                    serverPort = 1;
-                }
-                emitStatus();
-                return;
-            }
-            if (backendUnknown) {
-                activeBackend = reqRaw;
-                serverState = "error";
-                serverError = "不支持的加速后端：" + reqRaw + "，请使用 CPU 通用或 Hexagon NPU";
-                emitStatus();
-                return;
-            }
-            final boolean useHexagon = EngineCapabilities.BACKEND_HEXAGON.equals(reqBackend);
-            if (useHexagon && !HexagonBackend.isAvailable(MainActivity.this)) {
-                activeBackend = reqBackend;
-                serverState = "error";
-                serverError = "Hexagon NPU 不可用：" + HexagonBackend.unavailableReason(MainActivity.this);
-                emitStatus();
-                return;
-            }
-            final File bin = new File(getApplicationInfo().nativeLibraryDir, "libllama_server.so");
-            if (!bin.isFile()) {
-                serverState = "error";
-                serverError = "内置推理引擎缺失：" + bin.getAbsolutePath();
-                emitStatus();
-                return;
-            }
-            serverGen.incrementAndGet();
-            stopServerInternal();
-            final int gen = serverGen.incrementAndGet();
-            final int th = Math.max(1, Math.min(8, threads));
-            final int cx = Math.max(512, Math.min(8192, ctx));
-            activeModelPath = modelPath;
-            activeThreads = th;
-            activeCtx = cx;
-            activeBackend = reqBackend;
-            translationBusy = false;
-            updateAsrThreadBudget();
-            serverState = "loading";
-            serverError = "";
-            final int port = pickPort();
-            serverPort = port;
-            emitStatus();
-
-            serverStarter = new Thread(() -> {
-                Process p = null;
-                try {
-                    if (useHexagon) {
-                        boolean peer = false;
-                        try { peer = modelStore.requestReleaseVoxQnn(); } catch (Throwable ignored) {}
-                        if (peer) {
-                            try { Thread.sleep(350); } catch (InterruptedException ie) {
-                                Thread.currentThread().interrupt();
-                            }
-                        }
-                    }
-                    if (gen != serverGen.get()) return;
-                    List<String> cmd = new ArrayList<>();
-                    cmd.add(bin.getAbsolutePath());
-                    cmd.add("-m");
-                    cmd.add(modelPath);
-                    cmd.add("--host");
-                    cmd.add("127.0.0.1");
-                    cmd.add("--port");
-                    cmd.add(String.valueOf(port));
-                    cmd.add("-c");
-                    cmd.add(String.valueOf(cx));
-                    cmd.add("-t");
-                    cmd.add(String.valueOf(th));
-                    cmd.add("-ngl");
-                    cmd.add(useHexagon ? "99" : "0");
-                    // CPU 模式必须显式排除 GPU 设备：-ngl 0 仍可能把部分算子调度到已加载的其他后端
-                    cmd.add("--device");
-                    cmd.add(useHexagon ? "HTP0" : "none");
-                    cmd.add("--jinja");
-                    cmd.add("--alias");
-                    cmd.add("hy-mt3");
-                    cmd.add("-b");
-                    cmd.add("512");
-                    cmd.add("-ub");
-                    cmd.add("512");
-                    ProcessBuilder pb = new ProcessBuilder(cmd);
-                    String libDir = getApplicationInfo().nativeLibraryDir;
-                    // Hexagon 后端经 FastRPC 载入系统 libcdsprpc.so；仅在骁龙 NPU 模式追加 /vendor/lib64，
-                    // 避免其他机型（如天玑）因厂商目录中的旧 libc++.so 干扰平台库解析。
-                    String ldPath = useHexagon ? (libDir + ":/vendor/lib64") : libDir;
-                    pb.environment().put("LD_LIBRARY_PATH", ldPath);
-                    pb.environment().put("GGML_BACKEND_PATH", libDir);
-                    if (useHexagon) {
-                        pb.environment().put("GGML_HEXAGON_DEVICES", "HTP0");
-                        pb.environment().put("GGML_HEXAGON_LIBHTP_DIR", libDir);
-                    }
-                    pb.redirectErrorStream(true);
-                    p = pb.start();
-                    if (gen != serverGen.get()) {
-                        p.destroyForcibly();
-                        return;
-                    }
-                    serverProcess = p;
-                    final Process proc = p;
-                    runIo(() -> {
-                        try (InputStream is = proc.getInputStream(); FileOutputStream fos = new FileOutputStream(serverLog)) {
-                            byte[] buf = new byte[8192];
-                            int n;
-                            while ((n = is.read(buf)) > 0) {
-                                fos.write(buf, 0, n);
-                                fos.flush();
-                            }
-                        } catch (Exception ignored) {
-                        }
-                    });
-
-                    boolean ready = false;
-                    for (int i = 0; i < 240; i++) {
-                        if (gen != serverGen.get()) return;
-                        if (!proc.isAlive()) {
-                            serverState = "error";
-                            serverError = "引擎进程已退出（" + proc.exitValue() + "）：" + tailLog(serverLog);
-                            emitStatus();
-                            return;
-                        }
-                        if (health(port)) {
-                            ready = true;
-                            break;
-                        }
-                        Thread.sleep(500);
-                    }
-                    if (gen != serverGen.get()) return;
-                    if (ready) {
-                        serverState = "ready";
-                        serverError = "";
-                        emitStatus();
-                        // 运行期监控：进程若崩溃/被杀则上报 error，前端（GPU 等后端）会自动回退 CPU 并重启。
-                        int exitCode = proc.waitFor();
-                        if (gen == serverGen.get() && "ready".equals(serverState)) {
-                            serverState = "error";
-                            serverError = "引擎进程运行中退出（" + exitCode + "）：" + tailLog(serverLog);
-                            emitStatus();
-                        }
-                    } else {
-                        serverState = "error";
-                        serverError = "模型加载超时：" + tailLog(serverLog);
-                        emitStatus();
-                        proc.destroy();
-                    }
-                } catch (Exception e) {
-                    if (gen == serverGen.get()) {
-                        serverState = "error";
-                        serverError = "启动引擎失败：" + e;
-                        emitStatus();
-                    }
-                    if (p != null) try {
-                        p.destroyForcibly();
-                    } catch (Exception ignored) {
-                    }
-                }
-            }, "llama-start");
-            serverStarter.start();
+            if (engineHost != null) engineHost.startServer(modelPath, threads, ctx, optionsJson);
         }
 
         @JavascriptInterface
         public void stopServer() {
-            serverGen.incrementAndGet();
-            stopServerInternal();
-            emitStatus();
+            if (engineHost != null) engineHost.stopAsync();
         }
 
         @JavascriptInterface
@@ -3197,6 +2697,7 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** 打开 SAF 选择 FullPack zip；解析与安装转后台线程，结果经 modelPackImported / modelPackError 返回。 */
         @JavascriptInterface
         public void importModelPack() {
             mainHandler.post(() -> {
@@ -3376,6 +2877,91 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String getLanServerStatus() {
+            return LanServerService.statusSnapshot(MainActivity.this).toString();
+        }
+
+        /** 开/关局域网翻译服务：Android 13+ 首次开启先申请通知权限，拒绝也照常启动（仅通知不显示）。 */
+        @JavascriptInterface
+        public void setLanServerEnabled(final boolean enabled) {
+            mainHandler.post(() -> {
+                if (!enabled) {
+                    pendingLanStart = false;
+                    LanServerService.stop(MainActivity.this);
+                    return;
+                }
+                if (Build.VERSION.SDK_INT >= 33
+                        && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    pendingLanStart = true;
+                    try {
+                        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_LAN_NOTIF);
+                    } catch (Exception e) {
+                        pendingLanStart = false;
+                        LanServerService.start(MainActivity.this);
+                    }
+                    return;
+                }
+                LanServerService.start(MainActivity.this);
+            });
+        }
+
+        @JavascriptInterface
+        public String regenerateLanToken() {
+            LanConfig cfg = new LanConfig(MainActivity.this);
+            cfg.regenerateToken();
+            emitLanServerStatus();
+            return LanServerService.statusSnapshot(MainActivity.this).toString();
+        }
+
+        @JavascriptInterface
+        public String setLanServerPort(int port) {
+            JSONObject r = new JSONObject();
+            try {
+                if (LanServerService.isRunning()) {
+                    r.put("ok", false);
+                    r.put("error", "请先停止服务再修改端口");
+                    return r.toString();
+                }
+                LanConfig cfg = new LanConfig(MainActivity.this);
+                if (!cfg.setPort(port)) {
+                    r.put("ok", false);
+                    r.put("error", "端口范围为 1024–65535");
+                    return r.toString();
+                }
+                r.put("ok", true);
+                r.put("port", cfg.getPort());
+                LanServerService.clearLastError();
+                emitLanServerStatus();
+            } catch (Exception e) {
+                try {
+                    r.put("ok", false);
+                    r.put("error", String.valueOf(e));
+                } catch (Exception ignored) {
+                }
+            }
+            return r.toString();
+        }
+
+        @JavascriptInterface
+        public String setLanIdleStopMin(int minutes) {
+            JSONObject r = new JSONObject();
+            try {
+                LanConfig cfg = new LanConfig(MainActivity.this);
+                cfg.setIdleStopMin(minutes);
+                r.put("ok", true);
+                r.put("idleStopMin", cfg.getIdleStopMin());
+                emitLanServerStatus();
+            } catch (Exception e) {
+                try {
+                    r.put("ok", false);
+                    r.put("error", String.valueOf(e));
+                } catch (Exception ignored) {
+                }
+            }
+            return r.toString();
+        }
+
+        @JavascriptInterface
         public void openUrl(String url) {
             mainHandler.post(() -> {
                 try {
@@ -3388,8 +2974,7 @@ public class MainActivity extends Activity {
     }
 
     private boolean isServerUsing(String path) {
-        return path != null && path.equals(activeModelPath)
-                && ("ready".equals(serverState) || "loading".equals(serverState));
+        return engineHost != null && engineHost.isModelActive(path);
     }
 
     private void acquireWakeLock() {
@@ -3503,6 +3088,8 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------------- FullPack 模型包安装 ----------------
+
     private void emitModelPackError(String msg) {
         try {
             JSONObject o = new JSONObject();
@@ -3514,25 +3101,7 @@ public class MainActivity extends Activity {
     }
 
     private void emitModelPackProgress(String name, long copied, long total) {
-        try {
-            JSONObject o = new JSONObject();
-            o.put("type", "modelImportProgress");
-            o.put("name", name);
-            o.put("copied", copied);
-            o.put("total", total);
-            int pct = total > 0 ? (int) Math.min(100, copied * 100 / total) : 0;
-            o.put("progress", pct);
-            emit(o);
-        } catch (Exception ignored) {
-        }
-    }
-
-    private static boolean isSafePackPath(String p) {
-        if (p == null || p.isEmpty() || p.startsWith("/") || p.contains("\\") || p.contains("..")) return false;
-        for (String seg : p.split("/")) {
-            if (seg.isEmpty() || ".".equals(seg) || "..".equals(seg)) return false;
-        }
-        return true;
+        emitTransferProgress("modelImportProgress", null, name, copied, total);
     }
 
     private static String sha256Hex(MessageDigest md) {
@@ -3542,33 +3111,23 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
-    private boolean deviceMatchesPackConstraints(JSONObject c) {
-        if (c == null) return true;
-        String hw = Build.HARDWARE == null ? "" : Build.HARDWARE.toLowerCase(Locale.ROOT);
+    private ModelPackPlan.DeviceProfile currentDeviceProfile() {
         String soc = "";
         try {
             if (Build.VERSION.SDK_INT >= 31 && Build.SOC_MODEL != null) soc = Build.SOC_MODEL;
         } catch (Throwable ignored) {
         }
-        if (soc == null || soc.isEmpty()) soc = Build.BOARD == null ? "" : Build.BOARD;
-        String socU = soc.toUpperCase(Locale.ROOT);
-        if (c.optBoolean("qualcomm", false)) {
-            boolean q = hw.contains("qcom") || hw.contains("qualcomm") || socU.contains("SM8") || socU.contains("SM7");
-            if (!q) return false;
-        }
+        return new ModelPackPlan.DeviceProfile(Build.HARDWARE, soc, Build.BOARD);
+    }
+
+    private static boolean matchesDeviceConstraints(ModelPackPlan.DeviceProfile profile, JSONObject c) {
+        if (c == null) return true;
+        List<String> socModels = new ArrayList<>();
         JSONArray sos = c.optJSONArray("socModels");
-        if (sos != null && sos.length() > 0) {
-            boolean matched = false;
-            for (int i = 0; i < sos.length(); i++) {
-                String m = sos.optString(i, "").toUpperCase(Locale.ROOT);
-                if (!m.isEmpty() && socU.contains(m)) {
-                    matched = true;
-                    break;
-                }
-            }
-            if (!matched) return false;
+        if (sos != null) {
+            for (int i = 0; i < sos.length(); i++) socModels.add(sos.optString(i, ""));
         }
-        return true;
+        return profile.matches(c.optBoolean("qualcomm", false), socModels);
     }
 
     private File packTargetFile(String target, String destName) throws IOException {
@@ -3602,26 +3161,26 @@ public class MainActivity extends Activity {
         return new String(bos.toByteArray(), StandardCharsets.UTF_8);
     }
 
+    /**
+     * 从 SAF 选中的 zip 安装 FullPack：manifest 校验 → 规划（设备约束/空间/路径安全）→ 解压校验 SHA-256
+     * → 原子提交（{@link ModelPackCommitter}）→ 清理 QNN context 与引擎状态 → 发 modelPackImported。
+     * 任一步失败发 modelPackError，旧模型保持可用。
+     */
     private void importModelPackFromUri(Uri uri) {
         if (recording || asrBusy || parakeetDownloading || parakeetQnnImporting || asrImporting || modelPackImporting || ocrRunning) {
             emitModelPackError("正在处理语音或模型，请稍候");
             return;
         }
         modelPackImporting = true;
-        Map<String, ModelPackFile> all = new LinkedHashMap<>();
-        List<ModelPackFile> active = new ArrayList<>();
-        boolean commitStarted = false;
+        ModelPackPlan.Plan plan = null;
         try {
             String variant = getString(R.string.variant_mode);
             String uriName = queryDisplayName(uri);
             InputStream raw = getContentResolver().openInputStream(uri);
             if (raw == null) throw new IOException("无法读取模型包文件");
-            long installBytes = 0;
-            long extraBytes = 0;
             String packId = "";
             String packName = uriName;
             String packVersion = "";
-            int skipped = 0;
             String translationPath = "";
             try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(raw))) {
                 ZipEntry first = zis.getNextEntry();
@@ -3652,39 +3211,28 @@ public class MainActivity extends Activity {
                 }
                 JSONArray filesArr = manifest.optJSONArray("files");
                 if (filesArr == null || filesArr.length() == 0) throw new IOException("manifest 缺少 files");
+                ModelPackPlan.DeviceProfile profile = currentDeviceProfile();
+                List<ModelPackPlan.FileSpec> specs = new ArrayList<>();
                 for (int i = 0; i < filesArr.length(); i++) {
                     JSONObject f = filesArr.optJSONObject(i);
                     if (f == null) continue;
                     String path = f.optString("path", "").replace('\\', '/');
-                    if (!isSafePackPath(path)) throw new IOException("manifest 文件路径非法：" + path);
-                    if (all.containsKey(path)) throw new IOException("manifest 文件路径重复：" + path);
                     String target = f.optString("target", "");
                     String kind = f.optString("kind", "");
-                    String destName = path.substring(path.lastIndexOf('/') + 1);
                     long size = f.optLong("size", -1);
-                    String sha = f.optString("sha256", "").toLowerCase(Locale.ROOT);
-                    if (size <= 0 || sha.length() != 64) throw new IOException("manifest 文件校验信息无效：" + path);
-                    ModelPackFile pf = new ModelPackFile();
-                    pf.path = path;
-                    pf.kind = kind;
-                    pf.target = target;
-                    pf.destName = destName;
-                    pf.sha256 = sha;
-                    pf.size = size;
-                    pf.skipped = !deviceMatchesPackConstraints(f.optJSONObject("deviceConstraints"));
-                    if (pf.skipped) {
-                        skipped++;
-                    } else {
-                        pf.dst = packTargetFile(target, destName);
-                        pf.tmp = new File(pf.dst.getParentFile(), destName + ".packpart");
-                        active.add(pf);
-                        installBytes += size;
-                        extraBytes += Math.max(0, f.optLong("extraRequiredBytes", 0));
-                    }
-                    all.put(path, pf);
+                    String sha = f.optString("sha256", "");
+                    boolean required = f.optBoolean("required", true);
+                    boolean supported = matchesDeviceConstraints(profile, f.optJSONObject("deviceConstraints"));
+                    long extra = f.optLong("extraRequiredBytes", 0);
+                    specs.add(new ModelPackPlan.FileSpec(path, kind, target, size, sha, required, supported, extra));
                 }
-                if (active.isEmpty()) throw new IOException("模型包没有适用于当前设备的模型文件");
-                long required = installBytes + extraBytes + 32_000_000L;
+                plan = ModelPackPlan.build(specs);
+                for (ModelPackPlan.Entry e : plan.active) {
+                    e.dst = packTargetFile(e.target, e.destName);
+                    e.tmp = new File(e.dst.getParentFile(), e.destName + ".packpart");
+                }
+                long installBytes = plan.installBytes;
+                long required = plan.requiredBytes(ModelPackPlan.DEFAULT_HEADROOM_BYTES);
                 long usable = getFilesDir().getUsableSpace();
                 if (usable > 0 && usable < required) {
                     throw new IOException("内部存储空间不足：导入模型包约需 " + (required / 1_000_000L)
@@ -3702,7 +3250,7 @@ public class MainActivity extends Activity {
                         zis.closeEntry();
                         continue;
                     }
-                    ModelPackFile pf = all.get(name);
+                    ModelPackPlan.Entry pf = plan.entry(name);
                     if (pf == null) throw new IOException("模型包包含未声明文件：" + name);
                     if (pf.skipped) {
                         long count = 0;
@@ -3745,14 +3293,11 @@ public class MainActivity extends Activity {
                     zis.closeEntry();
                 }
             }
-            for (ModelPackFile pf : active) {
+            for (ModelPackPlan.Entry pf : plan.active) {
                 if (!pf.verified) throw new IOException("模型包缺少文件：" + pf.path);
             }
             boolean asrChanged = false, ocrChanged = false, parakeetChanged = false, qnnChanged = false, modelsChanged = false;
-            for (ModelPackFile pf : active) {
-                if (pf.dst.exists() && !pf.dst.delete()) throw new IOException("无法替换已有文件：" + pf.dst.getName());
-                if (!pf.tmp.renameTo(pf.dst)) throw new IOException("保存文件失败：" + pf.dst.getAbsolutePath());
-                commitStarted = true;
+            for (ModelPackPlan.Entry pf : plan.active) {
                 if ("models".equals(pf.target)) {
                     modelsChanged = true;
                     if ("translation".equals(pf.kind)) translationPath = pf.dst.getAbsolutePath();
@@ -3766,6 +3311,8 @@ public class MainActivity extends Activity {
                     qnnChanged = true;
                 }
             }
+            // 先备份旧文件再替换，任一步失败回滚（避免逐文件删除/重命名导致半安装状态）
+            ModelPackCommitter.commit(plan.active);
             if (qnnChanged) deleteParakeetQnnContext(modelStore.parakeetQnnDir());
             if (asrChanged) {
                 if (asrController != null) asrController.release();
@@ -3775,17 +3322,16 @@ public class MainActivity extends Activity {
             if (ocrChanged) {
                 resetOcrEngineLocked();
             }
-            if (modelsChanged) {
-                serverGen.incrementAndGet();
-                stopServerInternal();
+            if (modelsChanged && engineHost != null) {
+                engineHost.stopBlocking();
             }
-            emitModelPackProgress(packName, installBytes, installBytes);
+            emitModelPackProgress(packName, plan.installBytes, plan.installBytes);
             JSONObject o = new JSONObject();
             o.put("type", "modelPackImported");
             o.put("packId", packId);
             o.put("displayName", packName);
             o.put("packVersion", packVersion);
-            o.put("skipped", skipped);
+            o.put("skipped", plan.skipped);
             o.put("translationPath", translationPath == null ? "" : translationPath);
             o.put("models", modelStore.collectModels());
             o.put("asr", asrJson());
@@ -3793,8 +3339,8 @@ public class MainActivity extends Activity {
             o.put("parakeet", parakeetJson());
             emit(o);
         } catch (Exception e) {
-            if (!commitStarted) {
-                for (ModelPackFile pf : active) {
+            if (plan != null) {
+                for (ModelPackPlan.Entry pf : plan.active) {
                     if (pf.tmp != null && pf.tmp.exists()) {
                         try { pf.tmp.delete(); } catch (Throwable ignored) {}
                     }
@@ -3806,6 +3352,8 @@ public class MainActivity extends Activity {
             modelPackImporting = false;
         }
     }
+
+    // ---------------- 单文件模型 / 文本 / 文档的导入与导出 ----------------
 
     private void importModelFromUri(Uri uri) {
         File tmp = null;
@@ -3819,30 +3367,8 @@ public class MainActivity extends Activity {
             File dst = new File(dir, safe);
             try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(tmp)) {
                 if (in == null) throw new IOException("无法读取选择的文件");
-                byte[] buf = new byte[1024 * 1024];
-                long copied = 0;
-                int n;
-                int lastPct = -1;
-                long lastEmit = 0;
-                while ((n = in.read(buf)) > 0) {
-                    out.write(buf, 0, n);
-                    copied += n;
-                    long now = System.currentTimeMillis();
-                    if (now - lastEmit > 120) {
-                        lastEmit = now;
-                        int pct = total > 0 ? (int) Math.min(100, copied * 100 / total) : -1;
-                        if (pct != lastPct) {
-                            lastPct = pct;
-                            JSONObject o = new JSONObject();
-                            o.put("type", "modelImportProgress");
-                            o.put("name", display);
-                            o.put("progress", pct);
-                            o.put("copied", copied);
-                            o.put("total", total);
-                            emit(o);
-                        }
-                    }
-                }
+                TransferIO.copy(in, out, total, 1024 * 1024, 120, System::currentTimeMillis,
+                        progressEmitter("modelImportProgress", null, display, total));
             }
             if (!modelStore.isGgufFile(tmp) || tmp.length() < 1_000_000L) {
                 throw new IOException("选择的文件不是有效的 GGUF 模型");
@@ -3932,72 +3458,9 @@ public class MainActivity extends Activity {
     }
 
     private String readDocx(Uri uri) throws Exception {
-        try (InputStream in = getContentResolver().openInputStream(uri); ZipInputStream zis = new ZipInputStream(in)) {
-            if (in == null) throw new IOException("无法读取文件");
-            ZipEntry ze;
-            while ((ze = zis.getNextEntry()) != null) {
-                if ("word/document.xml".equals(ze.getName())) {
-                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                    byte[] buf = new byte[16384];
-                    long totalXml = 0;
-                    int n;
-                    while ((n = zis.read(buf)) > 0) {
-                        totalXml += n;
-                        // 限制正文 XML 大小，防止压缩炸弹把内存撑爆
-                        if (totalXml > 32L * 1024 * 1024) throw new IOException("docx 正文过大（超过 32 MB）");
-                        bos.write(buf, 0, n);
-                    }
-                    String xml = new String(bos.toByteArray(), StandardCharsets.UTF_8);
-                    String x = xml.replaceAll("(?i)<w:tab[^>]*/>", "\t")
-                            .replaceAll("(?i)<w:br[^>]*/>", "\n")
-                            .replaceAll("(?i)</w:p>", "\n")
-                            .replaceAll("(?i)</w:tc>", "\t");
-                    x = x.replaceAll("<[^>]+>", "");
-                    return decodeXml(x);
-                }
-            }
-            throw new IOException("docx 内未找到正文 document.xml");
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            return DocxReader.read(in);
         }
-    }
-
-    private String decodeXml(String s) {
-        StringBuilder sb = new StringBuilder(s.length());
-        int i = 0;
-        while (i < s.length()) {
-            char c = s.charAt(i);
-            if (c == '&') {
-                int semi = s.indexOf(';', i + 1);
-                if (semi > i && semi - i <= 10) {
-                    String ent = s.substring(i + 1, semi);
-                    String rep = null;
-                    if ("amp".equals(ent)) rep = "&";
-                    else if ("lt".equals(ent)) rep = "<";
-                    else if ("gt".equals(ent)) rep = ">";
-                    else if ("quot".equals(ent)) rep = "\"";
-                    else if ("apos".equals(ent)) rep = "'";
-                    else if ("nbsp".equals(ent)) rep = " ";
-                    else if (ent.startsWith("#x") || ent.startsWith("#X")) {
-                        try {
-                            rep = new String(Character.toChars(Integer.parseInt(ent.substring(2), 16)));
-                        } catch (Exception ignored) {
-                        }
-                    } else if (ent.startsWith("#")) {
-                        try {
-                            rep = new String(Character.toChars(Integer.parseInt(ent.substring(1))));
-                        } catch (Exception ignored) {
-                        }
-                    }
-                    if (rep != null) {
-                        sb.append(rep);
-                        i = semi + 1;
-                        continue;
-                    }
-                }
-            }
-            sb.append(c);
-            i++;
-        }
-        return sb.toString();
     }
 
     private void exportToUri(Uri uri) {

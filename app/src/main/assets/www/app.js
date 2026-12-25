@@ -1,5 +1,11 @@
 'use strict';
 
+// HyTrans / VoxTrans 前端逻辑（无框架、无构建链，纯原生 JS）。
+// 分区导航：基础数据/状态/工具 → 主题/语言 → 页面切换 → 引擎与后端 → 模型管理 → 提示词/推理调用
+// → 文本/文档翻译 → 历史/术语 → 对讲 → 原生事件 → 语音识别 → 局域网翻译服务 → 事件绑定 → 初始化。
+// 与原生通信：调用 window.Android.*；原生主动推送统一进入 handleNativeEvent(e)。
+// 双版本差异集中在 isVoxVariant() / applyVariantUI()；隐藏项由 CSS body.variant-voxnexus 控制。
+
 /* ================= 基础数据 ================= */
 const LANGUAGES = [
   { code: 'zh-CN', zh: '简体中文', tts: 'zh-CN' },
@@ -96,6 +102,8 @@ function languagesForVariant() {
   return isVoxVariant() ? LANGUAGES.filter(l => VOX_SUPPORTED.has(l.code)) : LANGUAGES;
 }
 function voxCode(code) { return VOX_CODE_MAP[code] || code; }
+// VoxTrans 变体：替换品牌/标题/关于卡标题，隐藏术语/风格/加速后端/生成参数，
+// 并把不受支持的语言回落到 zh-CN/en、强制 engineBackend=auto。
 function applyVariantUI() {
   if (!isVoxVariant()) return;
   document.body.classList.add('variant-voxnexus');
@@ -126,6 +134,11 @@ let history = [];
 let deviceInfo = null;
 let models = [];
 let engineStatus = { status: 'stopped', port: 0, error: '', model: '', threads: 4, ctx: 2048, alive: false, backend: 'cpu' };
+let lanServer = null;
+let lanTokenVisible = false;
+let lanRiskAcked = false;
+let lanBusy = false;
+let lanStopping = false;
 let appVariant = 'hymt';
 let currentModel = '';
 let lastStatusJson = '';
@@ -182,6 +195,7 @@ const HISTORY_MAX_ITEMS = 100;
 const HISTORY_MAX_CHARS = 2 * 1024 * 1024;
 const HISTORY_ITEM_SRC_MAX = 120000;
 const HISTORY_ITEM_OUT_MAX = 400000;
+// 历史裁剪：限制条数、单条原文/译文长度与总 JSON 体积，避免 localStorage 配额溢出。
 function trimHistory() {
   while (history.length > HISTORY_MAX_ITEMS) history.pop();
   for (const h of history) {
@@ -215,6 +229,7 @@ function saveHistory() {
   return false;
 }
 function saveSettings() { saveJson(LS_SETTINGS, settings); }
+// 读取设置并做兼容迁移：旧版本无 autoModeV1 时把加速后端重置为 auto，非法取值回落到默认。
 function loadSettings() {
   const s = loadJson(LS_SETTINGS, {});
   const prev = (s && typeof s === 'object') ? s : {};
@@ -381,7 +396,7 @@ function switchTab(name) {
   if (main) main.scrollTop = 0;
   if (name === 'history') renderHistory();
   if (name === 'glossary') renderGlossary();
-  if (name === 'settings') { renderModels(); setEngineUI(); renderEngineCapabilities(); refreshRuntimeInfo(); renderEnginePerf(); renderAsrPerf(); refreshOcrStatus(); renderOcrUI(); }
+  if (name === 'settings') { renderModels(); setEngineUI(); renderEngineCapabilities(); refreshRuntimeInfo(); renderEnginePerf(); renderAsrPerf(); refreshOcrStatus(); renderOcrUI(); refreshLanStatus(); }
   if (name === 'doc') setDocSubTab(docSubTab);
 }
 
@@ -652,6 +667,8 @@ function loadEngineCapabilities() {
   }
   renderEngineCapabilities();
 }
+// 加速后端失败回退：HyTrans 每个加载周期只自动回退一次 CPU（engineFallbackTried 防抖），
+// 并提示原因；VoxTrans 固定走自身引擎，不参与回退。
 function fallbackEngineToCpu(reason) {
   if (isVoxVariant()) return false;
   if (settings.engineBackend === 'cpu' || engineFallbackTried) return false;
@@ -673,6 +690,8 @@ function maybeFallbackEngine() {
   return false;
 }
 
+// 启动翻译引擎。VoxTrans 固定走 voxnexus 后端；HyTrans 按设置与能力选择 CPU/Hexagon，
+// 所选后端不可用时回落到 CPU 并提示。
 function startEngine(modelPath, backend) {
   if (!window.Android) { toast('请在 Android App 中使用本地引擎'); return; }
   if (!modelPath) { toast(isVoxVariant() ? '请先导入 VoxTrans-FullPack 模型包（或 VoxNexus GGUF）' : '请先导入 HyTrans-FullPack 模型包（或 Hy-MT3 GGUF）'); return; }
@@ -729,6 +748,7 @@ function startEngine(modelPath, backend) {
     maybeFallbackEngine();
   }
 }
+// 等待引擎就绪并返回端口。未加载模型时跳到设置页并抛错；HyTrans 启动失败且未回退过时自动切 CPU 重试一次。
 async function ensureEngineReady() {
   if (engineStatus.status === 'ready' && engineStatus.port) return engineStatus.port;
   if (!currentModel) {
@@ -792,6 +812,7 @@ function getStyleName() {
   if (settings.style === 'custom') return (settings.customStyle || '自然流畅').trim() || '自然流畅';
   return STYLE_NAMES[settings.style] || '';
 }
+// HyTrans 提示词：目标语言 + 术语表参考（最多 40 条）+ 翻译风格；VoxTrans 不使用此函数。
 function buildPrompt(text, targetCode) {
   const override = targetCode ? LANGUAGES.find(l => l.code === targetCode) : null;
   const target = (override || getTargetLang()).zh;
@@ -808,6 +829,7 @@ function buildPrompt(text, targetCode) {
 }
 
 /* ================= 推理调用 ================= */
+// VoxNexus CLI 一次只处理单行文本：按标点把长行切成 ≤maxLen 的片段，找不到标点则硬切。
 function splitVoxLine(line, maxLen = 120) {
   const out = [];
   let rest = String(line || '').trim();
@@ -839,6 +861,7 @@ function prewarmIntercomLangs() {
   prewarmAsrLang(settings.icLangA);
   prewarmAsrLang(settings.icLangB);
 }
+// 翻译忙碌引用计数：仅 0→1 / 1→0 时通知原生，供并发线程预算与局域网网关让位使用。
 let translationBusyDepth = 0;
 function translationBusyEnter() {
   translationBusyDepth++;
@@ -852,6 +875,8 @@ function translationBusyLeave() {
     try { Android.setTranslationBusy(false); } catch (e) { /* ignore */ }
   }
 }
+// VoxTrans 翻译：逐行按 splitVoxLine 切片，同步调用 Android.voxTranslate；返回「过长」类错误时
+// 二分片段重试，每个片段完成即通过 opts.onDelta 推送，实现伪流式输出。
 async function voxTranslateText(text, opts = {}) {
   await ensureEngineReady();
   if (!window.Android || typeof Android.voxTranslate !== 'function') {
@@ -912,11 +937,15 @@ async function voxTranslateText(text, opts = {}) {
     translationBusyLeave();
   }
 }
+// 统一翻译入口：文本/文档/对讲均经此处；HyTrans 走 llama-server SSE，VoxTrans 走 CLI 切片。
+// opts.prompt 供对讲等场景直接传入提示词；opts.srcCode/tgtCode 主要给 VoxTrans 使用。
 async function translateText(text, opts = {}) {
   if (isVoxVariant()) return voxTranslateText(text, opts);
   return streamChat(opts.prompt || buildPrompt(text, opts.tgtCode), opts);
 }
 
+// HyTrans 流式推理：POST 本机 llama-server /v1/chat/completions（SSE），逐块回调 onDelta，
+// 结束时返回 {text, timings, usage}。
 async function streamChat(prompt, opts = {}) {
   const port = await ensureEngineReady();
   const tune = autoTune();
@@ -1009,6 +1038,7 @@ function metaLine(elapsedSec, text, res) {
   }
   return parts.join(' · ');
 }
+// 流式输出跟随：容器在底部时自动跟随；用户上滑后停止跟随，并显示「回到底部」按钮。
 function jumpButtonFor(el) {
   if (!el) return null;
   if (el.id === 'outputText') return $('#btnOutputBottom');
@@ -1043,6 +1073,7 @@ function followScrollBottom(el) {
   if (el.dataset.follow !== '0') el.scrollTop = el.scrollHeight;
   updateJumpButton(el);
 }
+// 文本翻译入口：流式渲染译文；中途停止保留已生成内容；完成后写入历史与性能统计。
 async function doTranslate() {
   if (translating) return;
   const ta = $('#inputText');
@@ -1216,6 +1247,8 @@ function addTerm() {
 }
 
 /* ================= 文档翻译 ================= */
+// 文档分块：优先按空行分段、再按句末标点切分，保证每块 ≤ maxLen 字符；
+// 尾部过短的块尽量并入上一块，减少引擎调用次数。
 function splitChunks(text, maxLen = 1100) {
   const clean = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const paras = clean.split(/\n{2,}/).map(s => s.trim()).filter(Boolean);
@@ -1281,6 +1314,7 @@ function renderDocOutput() {
   const el = $('#docOutput');
   if (el) el.textContent = docState.output;
 }
+// 逐块顺序翻译并实时刷新译文；单块失败只标记该块，不中断整体流程（可停止）。
 async function startDocTranslate() {
   if (docState.running) return;
   if (!docState.chunks.length) { toast('请先选择文档'); return; }
@@ -1391,6 +1425,9 @@ function hideImportProgress() {
   if (wrap) wrap.hidden = true;
 }
 
+// 对讲分屏：A=我（下屏），B=对方（上屏，旋转 180°）。
+// 状态 intercom.phase：idle → requesting（申请麦克风）→ recording → transcribing（识别）→ translating（翻译）→ idle；
+// 每次录音有 epoch 令牌，取消或切换后迟到的 asrResult/asrError 会被丢弃，避免串到新一轮。
 /* ================= 对讲模式（面对面翻译） ================= */
 function icLang(code) { return LANGUAGES.find(l => l.code === code) || LANGUAGES[0]; }
 function icSideLang(side) { return icLang(side === 'A' ? settings.icLangA : settings.icLangB); }
@@ -1644,6 +1681,7 @@ function handleIntercomAsrState(state, side) {
   }
 }
 function handleIntercomAsrError(error, side) {
+  if (intercom.phase === 'idle') return;
   icClearTimer();
   const sd = side || intercom.side || 'A';
   const msg = error || '语音识别失败';
@@ -1652,6 +1690,8 @@ function handleIntercomAsrError(error, side) {
   toast(msg, 3000);
 }
 function handleIntercomAsrResult(e) {
+  // 取消/离开对讲后迟到的识别结果必须丢弃（原生 voiceEpoch 已拦截，这里做前端兜底）
+  if (intercom.phase === 'idle' || intercom.phase === 'translating') return;
   icClearTimer();
   const side = e.side || intercom.side || 'A';
   const other = icOther(side);
@@ -1742,6 +1782,7 @@ function initIntercom() {
 
 /* OCR 相关状态与函数位于 ocr.js */
 
+// 原生事件总入口：按 e.type 更新对应状态并刷新 UI；字段约定见 docs/ARCHITECTURE.md 第 8 节。
 /* ================= 原生事件 ================= */
 window.onNativeEvent = function (e) {
   if (!e || !e.type) return;
@@ -1754,6 +1795,11 @@ window.onNativeEvent = function (e) {
       setEngineUI();
       maybeFallbackEngine();
       if (engineStatus.status === 'ready' && models.length) renderModels();
+      break;
+    }
+    case 'lanServerStatus': {
+      lanServer = e.data || null;
+      renderLanServer();
       break;
     }
     case 'modelImportProgress':
@@ -1961,6 +2007,9 @@ window.onNativeEvent = function (e) {
   }
 };
 
+// 语音识别：SenseVoice（中/英/日/韩/粤）与 Parakeet（25 种欧洲语言）按语种自动路由；
+// 路由表由原生 assets/asr_routes.txt 经 getAsrRoutingConfig() 注入，下面的集合仅作兜底默认值。
+// Parakeet QNN（骁龙 HTP v75）仅在 VoxTrans 可用，失败时自动回退 CPU。
 /* ================= 语音识别（SenseVoice / Parakeet） ================= */
 let PARAKEET_LANGS = new Set(['bg', 'hr', 'cs', 'da', 'nl', 'en', 'et', 'fi', 'fr', 'de', 'el', 'hu', 'it', 'lv', 'lt', 'mt', 'pl', 'pt', 'ro', 'sk', 'sl', 'es', 'sv', 'ru', 'uk']);
 let SENSE_LANGS = new Set(['zh-CN', 'zh-TW', 'yue', 'en', 'ja', 'ko']);
@@ -2417,7 +2466,243 @@ function handleFileText(e) {
   else toast('已导入：' + (e.name || '文本'));
 }
 
+// 局域网翻译服务：开关、Token/端口/地址展示与复制。真实 HTTP 服务由原生 LanServerService 提供，
+// 本段只经 Android.getLanServerStatus / setLanServerEnabled 等接口同步状态。
+/* ================= 局域网翻译服务 ================= */
+function lanPrimaryInfo() {
+  const s = lanServer || {};
+  const addrs = Array.isArray(s.addresses) ? s.addresses : [];
+  const first = addrs[0] || null;
+  return {
+    webui: s.webui || (first && first.webui) || '',
+    apiBase: s.apiBase || (first && first.apiBase) || '',
+    addresses: addrs
+  };
+}
+function refreshLanStatus() {
+  if (!window.Android || typeof Android.getLanServerStatus !== 'function') return;
+  try {
+    const raw = Android.getLanServerStatus();
+    if (raw) { lanServer = JSON.parse(raw); renderLanServer(); }
+  } catch (e) { /* ignore */ }
+}
+function lanCopy(text, label) {
+  if (!text) { toast('暂无可复制内容'); return; }
+  if (window.Android && typeof Android.copyText === 'function') { Android.copyText(text); return; }
+  try {
+    if (navigator.clipboard) navigator.clipboard.writeText(text);
+    toast('已复制' + (label || ''));
+  } catch (e) { toast('复制失败，请长按手动复制'); }
+}
+function renderLanServer() {
+  const card = $('#lanServerCard');
+  if (!card) return;
+  const s = lanServer || {};
+  const addrs = Array.isArray(s.addresses) ? s.addresses : [];
+  const status = $('#lanStatus'), errEl = $('#lanError'), body = $('#lanBody'), sw = $('#lanServerSwitch');
+  const on = !!(s.enabled || s.running || s.starting);
+  if (lanStopping) {
+    if (!on) lanStopping = false;
+    else {
+      if (sw) { sw.checked = false; sw.disabled = true; }
+      if (status) status.textContent = '正在停止服务…';
+      return;
+    }
+  }
+  if (lanBusy) {
+    if (on || (s.error && !s.starting)) {
+      lanBusy = false;
+    } else {
+      if (sw) { sw.checked = true; sw.disabled = true; }
+      if (status) status.textContent = '正在准备，请稍候…';
+      return;
+    }
+  }
+  if (sw) {
+    sw.checked = on;
+    if (!on && !addrs.length) { sw.disabled = true; sw.title = '请先连接 Wi-Fi 或开启热点'; }
+    else { sw.disabled = false; sw.title = '一个开关同时提供 WebUI 与 API'; }
+  }
+  let text = '未开启 · 一个开关同时提供 WebUI 与 API';
+  if (s.starting) text = '正在启动…';
+  else if (s.running) {
+    const st = s.stats || {};
+    text = `运行中 · 端口 ${s.port} · 请求 ${st.requests || 0} · 队列 ${st.queued || 0}`;
+    if (!addrs.length) text += ' · 未检测到局域网地址';
+    if (s.engineReady === false) text += ' · 引擎未就绪';
+  } else if (!addrs.length) {
+    text = '未开启 · 未检测到局域网地址，请先连接 Wi-Fi 或开启热点';
+  }
+  if (status) status.textContent = text;
+  if (errEl) {
+    const err = s.error || '';
+    errEl.textContent = err;
+    errEl.hidden = !err;
+  }
+  if (body) body.hidden = !(s.running || s.starting || s.enabled);
+  const p = lanPrimaryInfo();
+  const webEl = $('#lanWebui'), apiEl = $('#lanApi'), tokenEl = $('#lanToken'), curlEl = $('#lanCurl');
+  if (webEl) webEl.textContent = p.webui || '—';
+  if (apiEl) apiEl.textContent = p.apiBase || '—';
+  const token = s.token || '';
+  if (tokenEl) {
+    if (!token) tokenEl.textContent = '—';
+    else if (lanTokenVisible) tokenEl.textContent = token;
+    else tokenEl.textContent = token.slice(0, 3) + '••••••••' + token.slice(-4);
+  }
+  const tg = $('#btnToggleLanToken');
+  if (tg) tg.textContent = lanTokenVisible ? '隐藏' : '显示';
+  if (curlEl) {
+    const base = p.apiBase || 'http://<设备IP>:<端口>/v1';
+    curlEl.textContent = `curl -s "${base}/translate" -H "Authorization: Bearer ${token || '<Token>'}" -H "Content-Type: application/json" -d '{"text":"你好","target":"en"}'`;
+  }
+  const portEl = $('#lanPort');
+  if (portEl) {
+    if (document.activeElement !== portEl) portEl.value = (s.port || (appVariant === 'voxnexus' ? 8081 : 8080));
+    portEl.disabled = !!on;
+  }
+  const idleEl = $('#lanIdleToggle');
+  if (idleEl) idleEl.checked = (s.idleStopMin === undefined ? 30 : s.idleStopMin) > 0;
+  const addrBox = $('#lanAddresses');
+  if (addrBox) {
+    if (addrs.length > 1) {
+      addrBox.hidden = false;
+      addrBox.innerHTML = '';
+      addrs.forEach((a) => {
+        const row = document.createElement('div');
+        row.className = 'lan-addr';
+        const label = document.createElement('span');
+        label.textContent = `${a.label || a.iface} · `;
+        const web = document.createElement('code');
+        web.textContent = a.webui;
+        const b1 = document.createElement('button');
+        b1.type = 'button'; b1.className = 'text-btn'; b1.textContent = '复制 WebUI';
+        b1.addEventListener('click', () => lanCopy(a.webui, ' WebUI 地址'));
+        const b2 = document.createElement('button');
+        b2.type = 'button'; b2.className = 'text-btn'; b2.textContent = '复制 API';
+        b2.addEventListener('click', () => lanCopy(a.apiBase, ' API 地址'));
+        row.appendChild(label); row.appendChild(web); row.appendChild(b1); row.appendChild(b2);
+        addrBox.appendChild(row);
+      });
+    } else {
+      addrBox.hidden = true;
+      addrBox.innerHTML = '';
+    }
+  }
+}
+function lanAskConfirm(title, text, okLabel, onOk) {
+  const mask = $('#lanConfirmMask');
+  if (!mask) { if (onOk) onOk(); return; }
+  $('#lanConfirmTitle').textContent = title;
+  $('#lanConfirmText').textContent = text;
+  $('#btnLanConfirmOk').textContent = okLabel || '确认';
+  mask.hidden = false;
+  window.__lanConfirmAction = onOk;
+  window.__lanConfirmCancel = () => { mask.hidden = true; renderLanServer(); };
+}
+async function onLanSwitchToggle(checked) {
+  if (!window.Android || typeof Android.setLanServerEnabled !== 'function') {
+    toast('请在 App 中打开此页面'); renderLanServer(); return;
+  }
+  const sw = $('#lanServerSwitch');
+  if (!checked) {
+    lanStopping = true;
+    if (sw) sw.disabled = true;
+    const stEl = $('#lanStatus');
+    if (stEl) stEl.textContent = '正在停止服务…';
+    Android.setLanServerEnabled(false);
+    setTimeout(() => { if (lanStopping) { lanStopping = false; refreshLanStatus(); } }, 3000);
+    return;
+  }
+  if (!currentModel) {
+    toast('请先在设置页导入并加载翻译模型');
+    renderLanServer();
+    return;
+  }
+  lanBusy = true;
+  if (sw) sw.disabled = true;
+  const stEl = $('#lanStatus');
+  if (stEl) stEl.textContent = '正在准备翻译引擎…';
+  try {
+    await ensureEngineReady();
+  } catch (e) {
+    lanBusy = false;
+    toast((e && e.message) ? e.message : '翻译引擎未就绪');
+    renderLanServer();
+    return;
+  }
+  lanBusy = false;
+  if (stEl) stEl.textContent = '正在开启服务…';
+  const doEnable = () => {
+    lanBusy = true;
+    try { Android.setLanServerEnabled(true); }
+    catch (e) { lanBusy = false; toast('开启失败：' + e); renderLanServer(); return; }
+    setTimeout(() => { if (lanBusy) { lanBusy = false; refreshLanStatus(); } }, 2500);
+  };
+  if (!lanRiskAcked) {
+    lanAskConfirm(
+      '开启局域网翻译服务',
+      '开启后，同一 Wi-Fi 或热点内的其他设备可通过浏览器（WebUI）与 API 访问本机翻译服务。当前为 HTTP 明文传输，请仅在可信局域网使用，切勿在公共 Wi-Fi 开启。',
+      '确认开启',
+      () => { lanRiskAcked = true; doEnable(); }
+    );
+  } else {
+    doEnable();
+  }
+}
+function bindLanEvents() {
+  const sw = $('#lanServerSwitch');
+  if (sw) sw.addEventListener('change', () => onLanSwitchToggle(sw.checked));
+  const bindClick = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
+  bindClick('#btnCopyLanWebui', () => lanCopy(lanPrimaryInfo().webui, ' WebUI 地址'));
+  bindClick('#btnCopyLanApi', () => lanCopy(lanPrimaryInfo().apiBase, ' API 地址'));
+  bindClick('#btnCopyLanToken', () => lanCopy((lanServer && lanServer.token) || '', ' Token'));
+  bindClick('#btnCopyLanCurl', () => lanCopy(($('#lanCurl') && $('#lanCurl').textContent) || '', '示例命令'));
+  bindClick('#btnToggleLanToken', () => { lanTokenVisible = !lanTokenVisible; renderLanServer(); });
+  bindClick('#btnRegenLanToken', () => {
+    if (!window.Android || typeof Android.regenerateLanToken !== 'function') return;
+    lanAskConfirm('刷新 Token', '刷新后旧 Token 立即失效，已配置旧 Token 的客户端需要更新。确定继续？', '刷新 Token', () => {
+      try {
+        const raw = Android.regenerateLanToken();
+        if (raw) { lanServer = JSON.parse(raw); renderLanServer(); }
+        toast('Token 已刷新');
+      } catch (e) { toast('刷新失败：' + e); }
+    });
+  });
+  const portEl = $('#lanPort');
+  if (portEl) portEl.addEventListener('change', () => {
+    if (!window.Android || typeof Android.setLanServerPort !== 'function') return;
+    const p = parseInt(portEl.value, 10);
+    if (!(p >= 1024 && p <= 65535)) { toast('端口范围为 1024–65535'); renderLanServer(); return; }
+    try {
+      const r = JSON.parse(Android.setLanServerPort(p));
+      if (!r || !r.ok) { toast((r && r.error) || '修改端口失败'); renderLanServer(); return; }
+      toast('端口已改为 ' + r.port);
+      refreshLanStatus();
+    } catch (e) { toast('修改端口失败：' + e); renderLanServer(); }
+  });
+  const idleEl = $('#lanIdleToggle');
+  if (idleEl) idleEl.addEventListener('change', () => {
+    if (!window.Android || typeof Android.setLanIdleStopMin !== 'function') return;
+    try { Android.setLanIdleStopMin(idleEl.checked ? 30 : 0); refreshLanStatus(); } catch (e) { /* ignore */ }
+  });
+  const mask = $('#lanConfirmMask');
+  if (mask) {
+    bindClick('#btnLanConfirmCancel', () => { mask.hidden = true; if (window.__lanConfirmCancel) window.__lanConfirmCancel(); });
+    mask.addEventListener('click', ev => {
+      if (ev.target === ev.currentTarget) { mask.hidden = true; if (window.__lanConfirmCancel) window.__lanConfirmCancel(); }
+    });
+    bindClick('#btnLanConfirmOk', () => {
+      mask.hidden = true;
+      const fn = window.__lanConfirmAction;
+      window.__lanConfirmAction = null;
+      if (fn) fn();
+    });
+  }
+}
+
 /* ================= 事件绑定 ================= */
+// 集中绑定全部 DOM 事件（导航、各页按钮、弹窗遮罩关闭等）。
 function bindEvents() {
   // 底部导航
   $('#bottomNav').addEventListener('click', ev => {
@@ -2771,7 +3056,7 @@ function bindEvents() {
       updateJumpButton(el);
     });
   });
-  // 诊断/许可
+  // 关于卡片：复制诊断信息、打开/关闭开源鸣谢弹窗
   $('#btnDiag').addEventListener('click', () => {
     if (!window.Android || typeof Android.getDiagnostics !== 'function') { toast('请在 App 中使用'); return; }
     try {
@@ -2879,6 +3164,8 @@ function applyStyleUI() {
 }
 
 /* ================= 初始化 ================= */
+// 启动顺序：识别变体 → 加载本地存储 → 建语言下拉 → 绑定事件 → 刷新各模块状态
+// → 读取设备/模型信息，自动加载上次使用的模型并开始轮询引擎状态（1.2s）。
 async function init() {
   try {
     if (window.Android && typeof Android.getVariant === 'function') appVariant = Android.getVariant() || 'hymt';
@@ -2890,6 +3177,7 @@ async function init() {
   buildLanguageSelects();
   buildOcrLangSelects();
   bindEvents();
+  bindLanEvents();
   initIntercom();
   syncSettingsInputs();
   applyStyleUI();
@@ -2908,7 +3196,9 @@ async function init() {
   refreshOcrStatus();
   renderOcrUI();
   refreshRuntimeInfo();
+  refreshLanStatus();
   loadEngineCapabilities();
+  setInterval(() => { if (activeTab === 'settings') refreshLanStatus(); }, 4000);
 
   if (window.Android && typeof Android.getDeviceInfo === 'function') {
     try {
