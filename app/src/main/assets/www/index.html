@@ -502,6 +502,8 @@
       <div class="card about-card">
         <div class="card-head"><span class="card-title" id="aboutTitle">关于 HyTrans</span><span id="aboutVersion" class="muted small"></span></div>
         <div id="aboutAuthor" class="engine-detail perf-line">作者：略懂的大龙猫</div>
+        <div class="engine-detail perf-line">开源地址：<button id="aboutRepo" class="about-link" type="button">https://github.com/94486/HyTrans</button></div>
+        <div class="engine-detail perf-line">开源协议：<span id="aboutLicense">MITNC-1.0（MIT + NO CLAUDE License）</span></div>
         <div id="aboutMem" class="engine-detail perf-line" hidden></div>
         <div class="about-actions">
           <button id="btnLicenses" class="text-btn" type="button">开源鸣谢</button>
@@ -555,84 +557,39 @@
 <div id="licenseMask" class="voice-mask" hidden>
   <div class="voice-sheet license-sheet" role="dialog" aria-modal="true" aria-labelledby="licenseTitle">
     <div class="voice-head">
-      <span class="card-title" id="licenseTitle">开源许可与鸣谢</span>
+      <span class="card-title" id="licenseTitle">开源鸣谢</span>
       <button id="btnLicenseClose" class="text-btn" type="button">关闭</button>
     </div>
     <div class="license-body">
-      <div class="license-own">
-        <div class="license-own-title">原创代码许可 · MITNC-1.0</div>
-        <p class="license-own-desc">MIT + NO CLAUDE License（<code>LicenseRef-MITNC-1.0</code>），属源代码可用许可，排除 Anthropic 及其关联方与 Claude 等产品，详见根目录 LICENSE。本项目代码与说明文档使用开源大模型辅助生成。</p>
-      </div>
-
       <div class="license-sec">翻译模型</div>
       <ul class="license-list">
-        <li>
-          <div class="lic-head"><span class="lic-name">Hy-MT3-1.8B</span><span class="lic-ver hy">HyTrans</span></div>
-          <div class="lic-note">Tencent Hunyuan · Apache License 2.0</div>
-        </li>
-        <li>
-          <div class="lic-head"><span class="lic-name">VoxNexus-MT-0.6B（基于 T5Gemma 2）</span><span class="lic-ver vox">VoxTrans</span></div>
-          <div class="lic-note">VoxNexus MT Community License 1.0 + Gemma Terms of Use · <strong class="lic-powered">Powered by VoxNexus</strong></div>
-        </li>
-        <li>
-          <div class="lic-head"><span class="lic-name">Huihui-HY-MT1.5-1.8B-abliterated</span><span class="lic-opt">可选导入</span></div>
-          <div class="lic-note">huihui-ai · 以原仓库许可为准</div>
-        </li>
+        <li data-only="hymt"><span class="lic-name">Hy-MT3-1.8B</span><span class="lic-terms">Apache License 2.0</span></li>
+        <li data-only="voxnexus"><span class="lic-name">VoxNexus-MT-0.6B（基于 T5Gemma 2）</span><span class="lic-terms">VoxNexus MT Community License 1.0 + Gemma Terms of Use · <strong class="lic-powered">Powered by VoxNexus</strong></span></li>
       </ul>
 
       <div class="license-sec">语音与 OCR 模型</div>
       <ul class="license-list">
-        <li>
-          <div class="lic-head"><span class="lic-name">SenseVoiceSmall</span></div>
-          <div class="lic-note">FunAudioLLM / FunASR, Alibaba Group · FunASR Model License v1.1（须注明出处与作者并保留模型名称）</div>
-        </li>
-        <li>
-          <div class="lic-head"><span class="lic-name">Parakeet TDT 0.6B v3</span></div>
-          <div class="lic-note">NVIDIA · CC-BY-4.0 · GGUF 量化修改：handy-computer（CPU GGUF / QNN）</div>
-        </li>
-        <li>
-          <div class="lic-head"><span class="lic-name">PP-OCRv6 small &amp; PP-OCRv4 mobile cls</span></div>
-          <div class="lic-note">RapidAI RapidOCR（上游 PaddleOCR）· Apache License 2.0</div>
-        </li>
+        <li><span class="lic-name">SenseVoiceSmall</span><span class="lic-terms">FunASR Model License v1.1</span></li>
+        <li><span class="lic-name">Parakeet TDT 0.6B v3</span><span class="lic-terms">CC-BY-4.0</span></li>
+        <li><span class="lic-name">PP-OCRv6 small / PP-OCRv4 mobile cls</span><span class="lic-terms">Apache License 2.0</span></li>
       </ul>
 
       <div class="license-sec">推理引擎与原生库</div>
       <ul class="license-list">
-        <li>
-          <div class="lic-head"><span class="lic-name">llama.cpp / ggml · KleidiAI</span><span class="lic-ver hy">HyTrans</span></div>
-          <div class="lic-note">MIT License · Apache License 2.0</div>
-        </li>
-        <li>
-          <div class="lic-head"><span class="lic-name">VoxNexus MT 引擎</span><span class="lic-ver vox">VoxTrans</span></div>
-          <div class="lic-note">MIT License</div>
-        </li>
-        <li>
-          <div class="lic-head"><span class="lic-name">sherpa-onnx（含 Kotlin API）· ONNX Runtime</span></div>
-          <div class="lic-note">Apache License 2.0 · MIT License</div>
-        </li>
-        <li>
-          <div class="lic-head"><span class="lic-name">transcribe.cpp v0.6.0 · RapidOCRLite v5.0.0a18</span></div>
-          <div class="lic-note">MIT License · Apache License 2.0</div>
-        </li>
-        <li>
-          <div class="lic-head"><span class="lic-name">OpenSSL</span><span class="lic-ver hy">HyTrans</span></div>
-          <div class="lic-note">Apache License 2.0</div>
-        </li>
-        <li>
-          <div class="lic-head"><span class="lic-name">LLVM libc++</span></div>
-          <div class="lic-note">Apache License 2.0 with LLVM Exceptions</div>
-        </li>
-        <li>
-          <div class="lic-head"><span class="lic-name">Qualcomm QNN 运行库</span><span class="lic-ver vox">VoxTrans</span></div>
-          <div class="lic-note">Qualcomm Technologies 专有许可（骁龙 HTP v75）</div>
-        </li>
-        <li>
-          <div class="lic-head"><span class="lic-name">Kotlin 标准库 / JetBrains annotations</span></div>
-          <div class="lic-note">JetBrains · Apache License 2.0</div>
-        </li>
+        <li data-only="hymt"><span class="lic-name">llama.cpp / ggml</span><span class="lic-terms">MIT License</span></li>
+        <li data-only="hymt"><span class="lic-name">KleidiAI</span><span class="lic-terms">Apache License 2.0</span></li>
+        <li data-only="hymt"><span class="lic-name">OpenSSL</span><span class="lic-terms">Apache License 2.0</span></li>
+        <li data-only="voxnexus"><span class="lic-name">VoxNexus MT 引擎</span><span class="lic-terms">MIT License</span></li>
+        <li><span class="lic-name">sherpa-onnx（含 Kotlin API）</span><span class="lic-terms">Apache License 2.0</span></li>
+        <li><span class="lic-name">ONNX Runtime</span><span class="lic-terms">MIT License</span></li>
+        <li><span class="lic-name">transcribe.cpp v0.6.0</span><span class="lic-terms">MIT License</span></li>
+        <li><span class="lic-name">RapidOCRLite v5.0.0a18</span><span class="lic-terms">Apache License 2.0</span></li>
+        <li><span class="lic-name">LLVM libc++</span><span class="lic-terms">Apache License 2.0 with LLVM Exceptions</span></li>
+        <li data-only="voxnexus"><span class="lic-name">Qualcomm QNN 运行库</span><span class="lic-terms">Qualcomm Technologies 专有许可</span></li>
+        <li><span class="lic-name">Kotlin 标准库 / JetBrains annotations</span><span class="lic-terms">Apache License 2.0</span></li>
       </ul>
 
-      <p class="license-foot">未单独标注的组件两个版本均包含。完整许可文本与合规说明见工程 THIRD_PARTY_NOTICES.md、docs/OPEN_SOURCE_REVIEW.md 与 resources/licenses/。</p>
+      <p class="license-foot">以上为当前版本引入的第三方模块及其许可协议；完整许可文本与署名信息见工程 THIRD_PARTY_NOTICES.md、docs/OPEN_SOURCE_REVIEW.md 与 resources/licenses/。</p>
     </div>
   </div>
 </div>

@@ -21,9 +21,9 @@
 
 阶段产物：
 - `dist/HyTrans-1.10.0-debug.apk`（94,552,336 B ≈ 90 MiB）
-  SHA-256 `4d1ab341d154a53afd5c2301bd249acf3e2343940b794f3bb24f2af2e6254d4e`
+  SHA-256 `50bca738d7800270d6fe1e85dc49ed71bc5cadbf9b7340f1c24ba4762c500316`
 - `dist/VoxTrans-1.5.0-debug.apk`（141,442,817 B ≈ 135 MiB）
-  SHA-256 `e7fd52b0f6af0fd365480b18d95353fb07e3337096c839986891c2366042d5f5`
+  SHA-256 `7ed5f8e76c7aacac954bdfc0e6a9cb4c3740abbad57e7f7ffe4a075327336309`
 
 ---
 

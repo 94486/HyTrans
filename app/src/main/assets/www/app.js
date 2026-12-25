@@ -106,6 +106,7 @@ function voxCode(code) { return VOX_CODE_MAP[code] || code; }
 // 并把不受支持的语言回落到 zh-CN/en、强制 engineBackend=auto。
 function applyVariantUI() {
   if (!isVoxVariant()) return;
+  // variant-voxnexus 同时驱动样式隐藏与 #licenseMask 中 [data-only] 条目的版本过滤
   document.body.classList.add('variant-voxnexus');
   document.title = 'VoxTrans 离线翻译';
   const bt = $('#brandTitle');
@@ -3056,7 +3057,10 @@ function bindEvents() {
       updateJumpButton(el);
     });
   });
-  // 关于卡片：复制诊断信息、打开/关闭开源鸣谢弹窗
+  // 关于卡片：打开开源地址、复制诊断信息、打开/关闭开源鸣谢弹窗
+  $('#aboutRepo').addEventListener('click', () => {
+    if (window.Android && typeof Android.openUrl === 'function') Android.openUrl('https://github.com/94486/HyTrans');
+  });
   $('#btnDiag').addEventListener('click', () => {
     if (!window.Android || typeof Android.getDiagnostics !== 'function') { toast('请在 App 中使用'); return; }
     try {

@@ -7,8 +7,8 @@
 
 | 应用 | 包名 | 版本 | 模型 | APK | SHA-256 |
 |---|---|---|---|---|---|
-| **HyTrans 离线翻译** | `com.hytrans.app` | 1.10.0 (versionCode 41) | 轻量 APK（无模型）；导入 `HyTrans-FullPack-1.0.0.zip`（Hy-MT3 + SenseVoice + OCR + Parakeet CPU） | `dist/HyTrans-1.10.0-debug.apk`（约 90 MiB） | `4d1ab341d154a53afd5c2301bd249acf3e2343940b794f3bb24f2af2e6254d4e` |
-| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.5.0 (versionCode 31) | 轻量 APK（含 QNN 运行库，无模型）；导入 `VoxTrans-FullPack-1.0.0.zip`（VoxNexus + SenseVoice + OCR + Parakeet CPU + Parakeet QNN 条件文件） | `dist/VoxTrans-1.5.0-debug.apk`（约 135 MiB） | `e7fd52b0f6af0fd365480b18d95353fb07e3337096c839986891c2366042d5f5` |
+| **HyTrans 离线翻译** | `com.hytrans.app` | 1.10.0 (versionCode 41) | 轻量 APK（无模型）；导入 `HyTrans-FullPack-1.0.0.zip`（Hy-MT3 + SenseVoice + OCR + Parakeet CPU） | `dist/HyTrans-1.10.0-debug.apk`（约 90 MiB） | `50bca738d7800270d6fe1e85dc49ed71bc5cadbf9b7340f1c24ba4762c500316` |
+| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.5.0 (versionCode 31) | 轻量 APK（含 QNN 运行库，无模型）；导入 `VoxTrans-FullPack-1.0.0.zip`（VoxNexus + SenseVoice + OCR + Parakeet CPU + Parakeet QNN 条件文件） | `dist/VoxTrans-1.5.0-debug.apk`（约 135 MiB） | `7ed5f8e76c7aacac954bdfc0e6a9cb4c3740abbad57e7f7ffe4a075327336309` |
 
 - 两个 APK 均已通过 `zipalign -c -P 16 4` 校验，并使用同一 `keystore/debug.keystore` 调试签名，可同时安装在同一台设备。
 - 2026-12-25：局域网翻译服务版本（HyTrans 1.10.0 / VoxTrans 1.5.0）：APK 大小约 90.2 MiB / 134.9 MiB；已在 Lenovo TB710FU（Android 17）真机通过 `hymt/vox server` 冒烟、翻译/UI/runtime 回归与息屏访问验证，详见 `docs/LAN_SERVER_DESIGN.md` 与 `docs/LAN_SERVER_API.md`。
@@ -42,7 +42,7 @@
 - **OCR**：与 HyTrans 相同的 PP-OCRv6 small OCR 页（33 种语言、无自动识别源语言、支持相册选图/拍照、TXT/MD/DOCX 导出，OCR 页保留已加载 ASR 模型）。
 - **模型包**：APK 不内置模型；导入 `VoxTrans-FullPack-1.0.0.zip` 一次安装 VoxNexus+SenseVoice+OCR+Parakeet CPU+Parakeet QNN（QNN 按设备约束条件安装，不支持设备自动跳过）。
 - **Parakeet QNN（v1.4.x 新增，可选）**：在骁龙 SM8650/SM8635/SM7675（HTP v75）上可导入 sherpa-onnx QNN 模型（`libencoder.so`/`libdecoder.so`/`libjoiner.so`/`tokens.txt`，导入到内部 `files/parakeet_qnn/`），通过 sherpa-onnx 2.0.2 `provider="qnn"` + `htpPerfMode=true` 在 Hexagon NPU 上运行 Parakeet；加载/识别失败或非 HTP v75 平台自动使用 CPU GGUF。VoxTrans 翻译固定 CPU，不与 QNN 争用 HTP。QNN 运行库增加约 86 MiB；轻量 APK（不含模型）约 135 MiB。
-- **限制**：不支持术语表/翻译风格，仅 33 种语言；许可为 VoxNexus MT Community License 1.0 + Gemma Terms（商业化需注册并署名，年营收 > 100 万美元需企业许可，详见 `resources/licenses/voxnexus-mt/`）；**开源鸣谢弹窗（设置 → 关于 →「开源鸣谢」）内展示 “Powered by VoxNexus” 署名及许可名称（仅 VoxTrans 条目，许可全文不随 APK 打包；合规映射与分发职责见 `THIRD_PARTY_NOTICES.md`）**；QNN 运行库受 Qualcomm 许可约束（见 `resources/licenses/qnn/`），模型 + context 约 1.2 GB 内部存储。
+- **限制**：不支持术语表/翻译风格，仅 33 种语言；许可为 VoxNexus MT Community License 1.0 + Gemma Terms（商业化需注册并署名，年营收 > 100 万美元需企业许可，详见 `resources/licenses/voxnexus-mt/`）；**开源鸣谢弹窗（设置 → 关于 →「开源鸣谢」，仅 VoxTrans 显示该条目）内展示 “Powered by VoxNexus” 署名及许可名称（许可全文不随 APK 打包；合规映射与分发职责见 `THIRD_PARTY_NOTICES.md`）**；QNN 运行库受 Qualcomm 许可约束（见 `resources/licenses/qnn/`），模型 + context 约 1.2 GB 内部存储。
 - 与 HyTrans 功能差异：翻译引擎没有 Hexagon NPU 加速，但 0.6B 模型在 CPU 上已经很快；ASR 在骁龙 HTP v75 上可选 QNN 加速（HyTrans 不启用）。
 
 ## 3. 翻译速度实测：HyTrans vs VoxTrans
@@ -224,14 +224,19 @@
 - 抽取 `TransferIO/HttpDownloader/DocxReader/ModelPackPlan/ModelPackCommitter`，统一下载/复制/文档解析/manifest 校验；模型包落盘改为备份+失败回滚。
 - `verify-release.sh` 增加 apksigner 签名校验、模型包 SHA256SUMS 校验与文档版本头校验（`scripts/check-doc-versions.sh`）。
 - 局域网翻译服务：设置页单开关同时开启 WebUI 与 API，前台服务常驻；新增 `EngineHost`/`LanServerService`/`LanGateway`/`GatewayCore`/`MiniHttpServer` 等，详见 `docs/LAN_SERVER_DESIGN.md`、`docs/LAN_SERVER_API.md`。
-- 产物：`dist/HyTrans-1.10.0-debug.apk`（SHA-256 `4d1ab341d154a53afd5c2301bd249acf3e2343940b794f3bb24f2af2e6254d4e`，94,552,336 字节 ≈ 90 MiB）、`dist/VoxTrans-1.5.0-debug.apk`（SHA-256 `e7fd52b0f6af0fd365480b18d95353fb07e3337096c839986891c2366042d5f5`，141,442,817 字节 ≈ 135 MiB）。双版本 `server/translate/ui/runtime` 冒烟与设置页开关交互已在 Lenovo TB710FU（Android 17）真机通过。
+- 产物：`dist/HyTrans-1.10.0-debug.apk`（SHA-256 `50bca738d7800270d6fe1e85dc49ed71bc5cadbf9b7340f1c24ba4762c500316`，94,552,336 字节 ≈ 90 MiB）、`dist/VoxTrans-1.5.0-debug.apk`（SHA-256 `7ed5f8e76c7aacac954bdfc0e6a9cb4c3740abbad57e7f7ffe4a075327336309`，141,442,817 字节 ≈ 135 MiB）。双版本 `server/translate/ui/runtime` 冒烟与设置页开关交互已在 Lenovo TB710FU（Android 17）真机通过。
 
 ### 4.17 文档、代码注释与界面文案优化（v1.10.0 / v1.5.0 重建）
 - **文档**：重写 `README.md`（两版本对照、功能、构建与安装、离线模型包、工程结构、开发规范、能力对比、文档地图、合规）与 `docs/ARCHITECTURE.md`（总体结构与文件职责、翻译/ASR/OCR/TTS 链路、Bridge 与原生事件表、模型包安装、局域网服务、权限、自测清单）；`THIRD_PARTY_NOTICES.md`、`docs/OPEN_SOURCE_REVIEW.md` 同步弹窗结构与署名位置。
 - **代码注释**：`MainActivity.java` 补类级职责说明、分区标题及生命周期/ASR/OCR/Bridge/模型包/LAN 方法注释；`app.js` 补各功能函数、对讲状态机、`onNativeEvent` 字段、ASR 路由与启动顺序说明；`serverweb/app.js` 补 Token/SSE 协议说明并简化请求体构造。
 - **界面**：关于卡片只保留标题、版本、作者、内存与「开源鸣谢 / 复制诊断信息」；开源鸣谢弹窗左对齐、固定标题栏 + 独立滚动区、组件三组卡片化、版本专属条目带 `HyTrans` / `VoxTrans` 标签，VoxNexus 署名与许可名称在 VoxNexus-MT-0.6B 条目内；OCR 保存按钮文案改为「保存 TXT / 保存 MD / 保存 DOCX」。
-- **验证**：Headless Chrome 390×844 截图核对浅色/深色弹窗与滚动、`node --check`、`scripts/ci.sh`、`scripts/build-and-sign.sh`、`scripts/verify-release.sh` 通过；未连接真机，界面改动仅经模拟 Bridge 页面级验证。
-- 产物：`dist/HyTrans-1.10.0-debug.apk`（SHA-256 `4d1ab341d154a53afd5c2301bd249acf3e2343940b794f3bb24f2af2e6254d4e`，94,552,336 字节 ≈ 90 MiB）、`dist/VoxTrans-1.5.0-debug.apk`（SHA-256 `e7fd52b0f6af0fd365480b18d95353fb07e3337096c839986891c2366042d5f5`，141,442,817 字节 ≈ 135 MiB）。
+- **验证**：`node --check`、`scripts/ci.sh`、`scripts/build-and-sign.sh`、`scripts/verify-release.sh` 通过；随后真机 TB710FU 完成 `hymt/vox` × `ui|translate` 冒烟与关于页/鸣谢弹窗截图核对。
+
+### 4.18 关于卡片与开源鸣谢职责重划（v1.10.0 / v1.5.0 重建）
+- **关于卡片**：展示软件名称（关于 HyTrans / 关于 VoxTrans）、版本号、作者「略懂的大龙猫」、开源地址 `https://github.com/94486/HyTrans`（可点击打开）、开源协议 `MITNC-1.0（MIT + NO CLAUDE License）`、内存与「开源鸣谢 / 复制诊断信息」入口；不再承载任何第三方许可内容。
+- **开源鸣谢弹窗**：标题改为「开源鸣谢」，去掉顶部 MITNC 卡片与来源/义务说明，按「翻译模型 / 语音与 OCR 模型 / 推理引擎与原生库」三组、每条只列**模块名称与许可协议**；通过 `[data-only="hymt|voxnexus"]` 按当前版本过滤，只显示该版本实际引入的模块（HyTrans 不显示 VoxNexus/QNN，VoxTrans 不显示 Hy-MT3/KleidiAI/OpenSSL）。VoxNexus-MT-0.6B 条目保留 `Powered by VoxNexus` 署名（许可 §5.2），FunASR/CC-BY-4.0 等署名由随 FullPack 的 `LICENSE`/`NOTICE` 与 `THIRD_PARTY_NOTICES.md` 承载。
+- **文档同步**：`THIRD_PARTY_NOTICES.md`、`docs/OPEN_SOURCE_REVIEW.md`、`docs/ARCHITECTURE.md`、`README.md`、`docs/CHANGELOG.md` 同步展示职责与合规落地方式。
+- 产物：`dist/HyTrans-1.10.0-debug.apk`（SHA-256 `50bca738d7800270d6fe1e85dc49ed71bc5cadbf9b7340f1c24ba4762c500316`，94,552,336 字节 ≈ 90 MiB）、`dist/VoxTrans-1.5.0-debug.apk`（SHA-256 `7ed5f8e76c7aacac954bdfc0e6a9cb4c3740abbad57e7f7ffe4a075327336309`，141,442,817 字节 ≈ 135 MiB）。
 
 ## 5. 部署与模型目录注意事项
 

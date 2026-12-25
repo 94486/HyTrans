@@ -207,7 +207,7 @@ HyTrans/
 
 - **原创代码**：**MITNC-1.0（MIT + NO CLAUDE License，SPDX：`LicenseRef-MITNC-1.0`）**，见根目录 `LICENSE`。除排除对象外保留 MIT 式自由使用、修改、分发与商用权利；Anthropic, PBC 及其关联方、员工/代理、爬虫、训练与评测管线及产品（含 Claude、Claude Code 等）被排除在授权范围外。该许可属 **source-available**，并非 OSI 定义的开源许可证。
 - **第三方组件**：完整组件、来源、许可与义务对照见 `THIRD_PARTY_NOTICES.md`，逐项审查结论与发布前待办见 `docs/OPEN_SOURCE_REVIEW.md`。使用时须遵守各自上游条款（VoxNexus MT Community License、Qualcomm QNN 运行库条款、SenseVoiceSmall FunASR Model License v1.1、CC-BY-4.0 / Apache-2.0 等）。
-- **App 内展示**：仅设置页「关于」卡片进入的「开源鸣谢」弹窗列出全部第三方组件与许可名称（版本专属条目带 `HyTrans` / `VoxTrans` 标签，VoxNexus 条目含 `Powered by VoxNexus` 署名）；许可全文不随 APK 打包，保留在 `resources/licenses/` 与 `resources/models/parakeet/`。
+- **App 内展示**：设置页「关于」卡片展示软件名称、作者「略懂的大龙猫」、开源地址 `https://github.com/94486/HyTrans` 与开源协议 `MITNC-1.0`；「开源鸣谢」弹窗按当前版本只列引入的其它开源模块名称与许可协议（VoxTrans 的 VoxNexus 条目含 `Powered by VoxNexus` 署名），关于卡片不展示第三方许可内容。许可全文不随 APK 打包，保留在 `resources/licenses/` 与 `resources/models/parakeet/`。
 - **对外分发**：随 FullPack 或含模型产物分发时须附对应许可原文；商业使用 VoxNexus 前须按许可完成注册并遵守营收门槛。待办清单见 `docs/OPEN_SOURCE_REVIEW.md` 第 5 节。
 - 模型权重、APK 与模型包 zip 不纳入 Git 仓库。
 

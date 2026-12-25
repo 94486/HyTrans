@@ -245,7 +245,7 @@ MainActivity（按 R.string.variant_mode 区分版本）
 - 历史：最多 100 条，单条 `src` ≤12 万字符、`out` ≤40 万字符，总 JSON ≤约 2 MB；超限裁剪旧记录/长文本，`saveHistory()` 捕获 `QuotaExceededError` 逐级降级；`renderHistory()` 按 `mode` 显示文本 / 文档（文件名）/ 对讲 / OCR（文件名）。
 - 运行时状态：`ocrStatus {ready,loaded,size}`、`ocrResult {name,source,translation}`；`parakeetStatus` 含 CPU 与 QNN 字段（`qnnSupported/qnnReady/qnnSize/qnnContextReady/qnnReason/qnnLoaded/backend`）；`lastAsrPerf.backend` 记录 `qnn/cpu`。
 - 性能展示：推理引擎卡 `#enginePerf` 显示模型加载耗时与上次翻译耗时/tok/s（VoxTrans 无 tok/s 显示字数）；语音识别卡 `#asrPerf` 显示上次识别引擎/线程/耗时/RTF 或分段停止后等待时间；模型徽章首次使用后由「已就绪」变为「已加载」；关于卡 `#aboutMem` 显示 App 内存与系统可用内存（进入设置页与每 3 秒刷新）。
-- 关于卡与鸣谢：`#aboutVersion` 由 `getDeviceInfo().versionName` 注入；「开源鸣谢」弹窗 `#licenseMask` 为两个版本共用，按「翻译模型 / 语音与 OCR 模型 / 推理引擎与原生库」列出全部第三方组件，版本专属条目带 `HyTrans` / `VoxTrans` 标签；VoxNexus-MT-0.6B 条目内含 `Powered by VoxNexus` 署名（许可 §5.2）。关于卡本体只保留标题、版本、作者、内存与「开源鸣谢 / 复制诊断信息」两个按钮。许可全文不随 APK 打包，见 [OPEN_SOURCE_REVIEW.md](OPEN_SOURCE_REVIEW.md) 与根目录 `THIRD_PARTY_NOTICES.md`。
+- 关于卡与鸣谢：关于卡片展示软件名称（`#aboutTitle`）、版本号（`#aboutVersion` 由 `getDeviceInfo().versionName` 注入）、作者、开源地址 `#aboutRepo`（点击调用 `openUrl` 打开 `https://github.com/94486/HyTrans`）、开源协议 `MITNC-1.0`、内存（`#aboutMem`）与「开源鸣谢 / 复制诊断信息」两个按钮；不展示第三方许可内容。「开源鸣谢」弹窗 `#licenseMask` 两个版本共用同一份 HTML，按 `body.variant-voxnexus` 与 `[data-only="hymt|voxnexus"]` 只显示当前版本实际引入的模块，按「翻译模型 / 语音与 OCR 模型 / 推理引擎与原生库」三组、每条只列模块名称与许可协议；VoxTrans 的 VoxNexus-MT-0.6B 条目保留 `Powered by VoxNexus` 署名（许可 §5.2）。许可全文不随 APK 打包，见 [OPEN_SOURCE_REVIEW.md](OPEN_SOURCE_REVIEW.md) 与根目录 `THIRD_PARTY_NOTICES.md`。
 - 无障碍与动效：`prefers-reduced-motion` 关闭动画；全局 `[hidden] { display:none !important; }` 防止局部 `display` 覆盖 `hidden`。
 
 ## 10. 离线模型包导入与跨 App HTP 互斥

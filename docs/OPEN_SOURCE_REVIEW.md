@@ -41,21 +41,21 @@
 
 | 展示位置 | 内容 | 说明 |
 |---|---|---|
-| 关于卡「开源鸣谢」按钮 → `#licenseMask`（两版本共用） | 顶部卡片：原创代码 MITNC-1.0 与“使用开源大模型辅助生成”说明；下方按「翻译模型 / 语音与 OCR 模型 / 推理引擎与原生库」三组列出全部第三方组件、来源与许可名称；未单独标注的组件两个版本均包含，版本专属条目带 `HyTrans` / `VoxTrans` 标签 | 左对齐、卡片内独立滚动区域（标题与关闭按钮固定）；组件条目含名称、来源与许可，VoxNexus-MT-0.6B 条目带主色加粗 `Powered by VoxNexus`（满足 VoxNexus 许可 §5.2，位于从“关于”卡片打开的产品界面中） |
-| 关于卡片本体（标题/版本/作者/内存） | 版本号、作者、App 内存与系统可用内存 | 不再单独放 VoxNexus 署名块，所有署名/鸣谢统一收口到「开源鸣谢」弹窗 |
+| 关于卡片本体 | 软件名称（关于 HyTrans / 关于 VoxTrans）、版本号、作者「略懂的大龙猫」、开源地址 `https://github.com/94486/HyTrans`（可点击）、开源协议 `MITNC-1.0（MIT + NO CLAUDE License）`、内存与「开源鸣谢 / 复制诊断信息」入口 | 关于卡片只体现本软件信息，不展示第三方许可内容 |
+| 关于卡「开源鸣谢」按钮 → `#licenseMask`（两版本共用 HTML，按 `[data-only]` 过滤当前版本条目） | 按「翻译模型 / 语音与 OCR 模型 / 推理引擎与原生库」三组，每条只列**模块名称与开源许可协议**；VoxNexus-MT-0.6B 条目保留主色加粗 `Powered by VoxNexus` | 左对齐、固定标题栏 + 独立滚动区；HyTrans 不显示 VoxNexus/QNN 条目，VoxTrans 不显示 Hy-MT3/KleidiAI/OpenSSL 条目；不含来源链接、义务说明与许可全文 |
 | 关于卡「复制诊断信息」 | 版本/设备/引擎/模型/日志尾部 | 不含许可文本 |
 
-**不放进 App 的内容**：许可全文、注册表单/链接列表、完整合规条款对照、体积较大的通用 Apache-2.0 文本。App 只做许可要求的署名/鸣谢与许可名称展示，避免把许可证整份塞进 APK。
+**不放进 App 的内容**：许可全文、注册表单/链接列表、完整合规条款对照、体积较大的通用 Apache-2.0 文本。App 只做本软件协议/地址展示、第三方模块名称与许可协议展示以及必要的 `Powered by VoxNexus` 署名；FunASR / CC-BY-4.0 的出处、作者与修改署名随 `LICENSE`/`NOTICE` 与 `THIRD_PARTY_NOTICES.md` 承载。
 
 ## 4. 审查发现与已处理项
 
-1. **SenseVoiceSmall 许可标注不准确**：原文档与 App 弹窗写「以原仓库许可为准」。官方模型页（`iic/SenseVoiceSmall`）标注为 **`funasr-model-license-v1.1`（FunASR Model License v1.1）**，允许商用/再分发，但要求注明出处与作者并保留模型名称，建议署名 `SenseVoiceSmall by FunAudioLLM / FunASR, Alibaba Group`。已更新 App 鸣谢与全部文档，并新增 `resources/licenses/funasr-sensevoice/{MODEL_LICENSE,NOTICE}`（原文取自 FunASR 官方仓库 `MODEL_LICENSE`，`resources/SHA256SUMS` 同步为 36 项）。
-2. **App 鸣谢遗漏组件**：原弹窗缺少 RapidOCRLite、PP-OCRv6/PP-OCRv4 模型、Kotlin 标准库/JetBrains annotations、Huihui 可选模型；已全部补入并按类别分组。
-3. **Parakeet CC-BY-4.0 署名不完整**：补充量化修改方 `handy-computer`（GGUF 转换/量化）与 NOTICE 指向；CPU GGUF 与 QNN 两个分发形态均覆盖。
+1. **SenseVoiceSmall 许可标注不准确**：原文档与 App 弹窗写「以原仓库许可为准」。官方模型页（`iic/SenseVoiceSmall`）标注为 **`funasr-model-license-v1.1`（FunASR Model License v1.1）**，允许商用/再分发，但要求注明出处与作者并保留模型名称，建议署名 `SenseVoiceSmall by FunAudioLLM / FunASR, Alibaba Group`。已更新 App 鸣谢与全部文档，并新增 `resources/licenses/funasr-sensevoice/{MODEL_LICENSE,NOTICE}`（原文取自 FunASR 官方仓库 `MODEL_LICENSE`，`resources/SHA256SUMS` 同步为 36 项）；署名随 FullPack 的 NOTICE 与 `THIRD_PARTY_NOTICES.md` 承载。
+2. **App 鸣谢遗漏组件**：原弹窗缺少 RapidOCRLite、PP-OCRv6/PP-OCRv4 模型、Kotlin 标准库/JetBrains annotations；已全部补入并按类别分组，同时拆分为每条「模块名称 + 许可协议」一一对应。Huihui 可选模型不在 APK/FullPack 引入范围，仅保留在 `THIRD_PARTY_NOTICES.md` 第 3 节。
+3. **Parakeet CC-BY-4.0 署名不完整**：补充量化修改方 `handy-computer`（GGUF 转换/量化）与 NOTICE 指向；CPU GGUF 与 QNN 两个分发形态均覆盖，署名随 `resources/models/parakeet/{LICENSE,NOTICE}` 分发。
 4. **VoxNexus 署名位置**：按 §5.2 展示 `Powered by VoxNexus`，不侵入翻译主界面；许可全文不随 APK 打包。署名与许可名称统一放在「开源鸣谢」弹窗的 VoxNexus-MT-0.6B 条目中，避免关于页重复堆叠许可说明。
-5. **Qualcomm QNN 措辞**：App 内原写「见 resources/licenses/qnn/」（对用户无意义），改为「Qualcomm Technologies 专有许可（骁龙 HTP v75）」，原文归档路径保留在开发文档。
-6. **弹窗命名**：关于卡按钮「第三方许可」→「开源鸣谢」，弹窗标题「许可与开源说明」→「开源许可与鸣谢」，与“鸣谢”定位一致。
-7. **弹窗版式**：原弹窗继承 `.voice-sheet` 的居中对齐，条目是一整段居中文字且滚动区不可靠；改为左对齐、固定标题栏 + 独立滚动区，条目按「组件名 + 版本标签 + 来源/许可」结构化显示，深浅色主题均复核。
+5. **Qualcomm QNN 措辞**：App 内原写「见 resources/licenses/qnn/」（对用户无意义），改为「Qualcomm Technologies 专有许可」，原文归档路径保留在开发文档。
+6. **弹窗命名与职责分离**：关于卡按钮「第三方许可」→「开源鸣谢」，弹窗标题「许可与开源说明」→「开源鸣谢」；关于卡片只放软件名称、作者、开源地址与 MITNC 协议，第三方模块内容统一只出现在鸣谢弹窗。
+7. **弹窗版式与版本过滤**：原弹窗继承 `.voice-sheet` 的居中对齐，条目是一整段居中文字且滚动区不可靠；改为左对齐、固定标题栏 + 独立滚动区，条目按「模块名称 + 许可协议」结构化显示，并按 `[data-only]` 只显示当前版本实际引入的模块，深浅色主题均复核。
 
 ## 5. 未闭环项与发布前检查清单
 
