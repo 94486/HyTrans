@@ -1,7 +1,7 @@
 # 局域网翻译服务（LAN Server）落地设计
 
 > 状态：已实现并真机验证（2026-12-25）
-> 适用版本：HyTrans **1.12.8**（versionCode 64） / VoxTrans **1.7.8**（versionCode 54）
+> 适用版本：HyTrans **1.12.9**（versionCode 65） / VoxTrans **1.7.9**（versionCode 55）
 > 关联任务：任务 1–6（共享逻辑 → EngineHost → 前台服务 → 网关 → UI/WebUI → 测试发布）
 > 落地版本：HyTrans **1.11.0**（versionCode 42） / VoxTrans **1.6.0**（versionCode 32）
 >

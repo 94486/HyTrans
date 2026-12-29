@@ -8,6 +8,7 @@ import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /** 悬浮翻译纯逻辑单测：预补偿数学、自适应配色、OCR 分块、原位排版、均衡折行。 */
@@ -269,6 +270,41 @@ public class FloatingTranslateLogicTest {
     }
 
     @Test
+    public void grouper_dropsLowConfidenceSingleHanIconBesideStrongText() {
+        // Wi-Fi 图标被 OCR 认成低置信度「川」，与右侧高置信度 SSID 同一行时应丢弃，避免合成 "川 CMCC…"
+        List<OcrBlockGrouper.OcrLine> lines = Arrays.asList(
+                new OcrBlockGrouper.OcrLine("川", 0.898f, 1360, 1180, 76, 54),
+                new OcrBlockGrouper.OcrLine("Office-AP-2.4G", 0.999f, 1430, 1180, 396, 46),
+                new OcrBlockGrouper.OcrLine("2.4G", 0.999f, 1846, 1180, 110, 50));
+        List<OcrBlockGrouper.TextBlock> blocks = OcrBlockGrouper.group(lines);
+        assertEquals(1, blocks.size());
+        assertEquals("Office-AP-2.4G 2.4G", blocks.get(0).text);
+        // 高置信度单字或孤立单字不应被误删
+        List<OcrBlockGrouper.OcrLine> keep = Arrays.asList(
+                new OcrBlockGrouper.OcrLine("译", 0.98f, 1360, 1180, 76, 54),
+                new OcrBlockGrouper.OcrLine("Office-AP-2.4G", 0.999f, 1430, 1180, 396, 46));
+        List<OcrBlockGrouper.TextBlock> kept = OcrBlockGrouper.group(keep);
+        assertEquals(1, kept.size());
+        assertTrue(kept.get(0).text.startsWith("译"));
+    }
+
+    @Test
+    public void needsTranslation_skipsLatinOnlyForEnglishTarget() {
+        // 目标英文时，纯拉丁/数字/符号（SSID、品牌、已是英文控件）不送模型，保留原始像素
+        assertFalse(FloatingTranslator.needsTranslation("Office-AP-2.4G 2.4G", "en"));
+        assertFalse(FloatingTranslator.needsTranslation("Office-AP_5G", "en-US"));
+        assertFalse(FloatingTranslator.needsTranslation("403 2.4G/5G", "en"));
+        assertFalse(FloatingTranslator.needsTranslation("", "en"));
+        // 含中文/日文等非拉丁文字必须翻译
+        assertTrue(FloatingTranslator.needsTranslation("设置", "en"));
+        assertTrue(FloatingTranslator.needsTranslation("川 Office-AP", "en"));
+        assertTrue(FloatingTranslator.needsTranslation("Wi-Fi 设置", "en"));
+        // 其他目标语言不做该跳过
+        assertTrue(FloatingTranslator.needsTranslation("Office-AP_5G", "zh-CN"));
+        assertTrue(FloatingTranslator.needsTranslation("Wi-Fi", "ja"));
+    }
+
+    @Test
     public void grouper_filtersLowConfidenceAndEmptyNoise() {
         List<OcrBlockGrouper.OcrLine> lines = new ArrayList<>();
         lines.add(new OcrBlockGrouper.OcrLine("   ", 0.99f, 10, 10, 100, 20));
@@ -421,5 +457,37 @@ public class FloatingTranslateLogicTest {
         List<String> runs = OverlayText.unbreakableRuns("translate this sentence");
         assertEquals(Arrays.asList("translate ", "this ", "sentence").size(), runs.size());
         assertEquals("translate", runs.get(0).trim());
+    }
+
+    @Test
+    public void prompt_batchBuildAndParseStrict() {
+        String prompt = ServerPrompt.buildBatch(
+                Arrays.asList("无线局域网", "蓝牙", "个人热点"), "en", "general", null);
+        assertTrue(prompt.contains("[1] 无线局域网"));
+        assertTrue(prompt.contains("[3] 个人热点"));
+        assertTrue(prompt.contains(ServerLanguages.nameOf("en")));
+        List<String> ok = ServerPrompt.parseBatchResult(3,
+                "```\n[1] WLAN\n[2] Bluetooth\n[3] Personal hotspot\n```");
+        assertEquals(Arrays.asList("WLAN", "Bluetooth", "Personal hotspot"), ok);
+        // 也接受 1. 格式与续行合并
+        List<String> alt = ServerPrompt.parseBatchResult(2, "1. Settings\n2. Personal\n   hotspot");
+        assertEquals(Arrays.asList("Settings", "Personal hotspot"), alt);
+        // 缺条/编号越界/重复都无法严格对应 → 必须返回 null 走逐块回退，绝不把错位结果硬套到原文
+        assertNull(ServerPrompt.parseBatchResult(3, "[1] A\n[2] B"));
+        assertNull(ServerPrompt.parseBatchResult(2, "[1] A\n[4] D"));
+        assertNull(ServerPrompt.parseBatchResult(2, "[1] A\n[1] B"));
+        // 编号前的说明/寒暄行会被忽略
+        assertEquals(Arrays.asList("Hello"), ServerPrompt.parseBatchResult(1, "Here is the translation:\n[1] Hello"));
+    }
+
+    @Test
+    public void floatingTranslator_detectsTranslatableText() {
+        assertTrue(FloatingTranslator.isTranslatable("无线局域网"));
+        assertTrue(FloatingTranslator.isTranslatable("Wi-Fi"));
+        assertFalse(FloatingTranslator.isTranslatable("12345"));
+        assertFalse(FloatingTranslator.isTranslatable("2026-12-29 12:30"));
+        assertFalse(FloatingTranslator.isTranslatable("— · %"));
+        assertFalse(FloatingTranslator.isTranslatable(""));
+        assertFalse(FloatingTranslator.isTranslatable(null));
     }
 }

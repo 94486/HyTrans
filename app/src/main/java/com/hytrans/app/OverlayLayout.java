@@ -71,26 +71,38 @@ public final class OverlayLayout {
     }
 
     /**
-     * 推断对齐方式。{@code viewW > 0} 时，单行块仅当在屏幕水平居中且宽度不超过页宽 72%
-     * 才按居中处理（如文档标题/图注），其余单行按左对齐（正文/列表项）。
+     * 推断对齐方式。{@code viewW > 0} 时，单行块只有**严格**在屏幕水平居中且明显窄于页面
+     * 才按居中标题/图注处理：容差收紧到页宽 0.6%（平板双栏里靠近屏幕中线的列表行常会落入
+     * 旧 3.5% 容差而被误判为居中，居中扩张时面板会大幅向左偏移盖住图标/越过分栏）。
+     * 其余单行默认左对齐（正文/列表项）。
      */
     public static Align inferAlign(List<FRect> lineRects, float viewW) {
         if (lineRects == null || lineRects.isEmpty()) return Align.LEFT;
         if (lineRects.size() == 1) {
             FRect r = lineRects.get(0);
             if (viewW > 0f) {
-                boolean centeredOnScreen = Math.abs(r.cx() - viewW * 0.5f)
-                        <= Math.max(viewW * 0.035f, r.height() * 0.5f);
-                boolean narrow = r.width() <= viewW * 0.72f;
+                float tol = Math.max(viewW * 0.006f, Math.min(r.height() * 0.18f, viewW * 0.01f));
+                boolean centeredOnScreen = Math.abs(r.cx() - viewW * 0.5f) <= tol;
+                boolean narrow = r.width() <= viewW * 0.55f;
                 if (centeredOnScreen && narrow) return Align.CENTER;
             }
             return Align.LEFT;
         }
+        return inferAlignByEdges(lineRects);
+    }
+
+    /**
+     * 只看多行行边缘（左缘/右缘/中线各自的离散度）判断对齐；单行始终按起点（左）处理。
+     * 用于正文/列表/表格单元格/标签等块，避免单行靠近屏幕中线被误判为居中后向两侧扩宽。
+     */
+    public static Align inferAlignByEdges(List<FRect> lineRects) {
+        if (lineRects == null || lineRects.isEmpty()) return Align.LEFT;
+        if (lineRects.size() == 1) return Align.LEFT;
         float minL = Float.MAX_VALUE, maxL = -Float.MAX_VALUE;
         float minR = Float.MAX_VALUE, maxR = -Float.MAX_VALUE;
         float minC = Float.MAX_VALUE, maxC = -Float.MAX_VALUE;
         for (FRect r : lineRects) {
-            if (r.width() <= 1f || r.height() <= 1f) continue;
+            if (r == null || r.width() <= 1f || r.height() <= 1f) continue;
             minL = Math.min(minL, r.left); maxL = Math.max(maxL, r.left);
             minR = Math.min(minR, r.right); maxR = Math.max(maxR, r.right);
             minC = Math.min(minC, r.cx()); maxC = Math.max(maxC, r.cx());
@@ -103,6 +115,28 @@ public final class OverlayLayout {
         if (centerSpread <= best + 0.5f) return Align.CENTER;
         if (leftSpread <= best + 0.5f) return Align.LEFT;
         return Align.RIGHT;
+    }
+
+    /**
+     * 按起始边锚定计算面板水平矩形（返回 y=0 的 FRect，仅 left/right 有效）：
+     * LEFT 固定 left=src.left 只向右扩；RIGHT 固定 right=src.right 只向左扩；CENTER 对称扩且不越界。
+     * 宽度受限时收窄面板而不是把左对齐面板向左平移。
+     */
+    public static FRect anchorRect(FRect src, Align align, float prefW, float freeL, float freeR) {
+        float w = Math.max(src.width(), prefW);
+        float left;
+        if (align == Align.RIGHT) {
+            w = Math.min(w, Math.max(src.width(), src.right - freeL));
+            left = src.right - w;
+        } else if (align == Align.CENTER) {
+            w = Math.min(w, Math.max(src.width(), 2f * Math.min(src.cx() - freeL, freeR - src.cx())));
+            left = src.cx() - w * 0.5f;
+            left = Math.max(freeL, Math.min(Math.max(freeL, freeR - w), left));
+        } else {
+            w = Math.min(w, Math.max(src.width(), freeR - src.left));
+            left = src.left;
+        }
+        return new FRect(left, 0f, left + w, 0f);
     }
 
     public static List<Slot> resolve(List<Block> blocks, float viewW, float viewH, float margin,
@@ -145,9 +179,13 @@ public final class OverlayLayout {
             float mw = minWidth == null ? 0f : minWidth.get(i);
             float wantW = Math.max(src.width() + 2f * padX, Math.max(src.width(), mw));
             float prefW = Math.min(wantW, maxW);
-            float left = cx - prefW * 0.5f;
-            left = Math.max(freeL, Math.min(Math.max(freeL, freeR - prefW), left));
-            float right = left + prefW;
+            Align align = inferAlign(b.lineRects, viewW);
+            // 起始边锚定：左对齐贴原文左缘向右扩展、右对齐贴原文右缘向左扩展、居中才对称扩展；
+            // 不再以源框中心向两侧扩宽（旧实现会让长译文大幅左移盖住图标/跨分栏）。
+            FRect anchored = anchorRect(src, align, prefW, freeL, freeR);
+            float left = anchored.left;
+            float right = anchored.right;
+            prefW = anchored.width();
 
             // 2) 竖向自由区间：在面板水平范围内，被上下障碍限制
             float freeT = topBound;

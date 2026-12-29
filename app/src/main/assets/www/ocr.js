@@ -167,9 +167,6 @@ async function doOcrTranslate() {
       outChars: current.length
     };
     renderEnginePerf();
-    if (current.trim()) {
-      addHistory({ mode: 'ocr', name: ocrResult.name, src: source, tgt: ocrTargetLangInfo().zh, out: current });
-    }
   } catch (e) {
     if (e && e.name === 'AbortError') {
       if (outText) outText.textContent = current;

@@ -1,3 +1,17 @@
+## HyTrans v1.12.9 (versionCode 65) / VoxTrans v1.7.9 (versionCode 55)
+- **P0 全部修复**
+  - OCR 成功分支残留 `addHistory` 异常收口：译文正确后不再被历史写入失败覆盖成「出错」。
+  - 悬浮翻译原位覆盖与起始边锚定：`AdaptiveLayout.coreRegion` 新增列/分栏边界重载，其他分栏同高块不再挡住本栏上下扩展；新增右对齐值列推断，`已开启/已关闭/查看` 等右缘成列的单行块改用右缘锚定向左扩宽到标签空隙，同级字号保持一致。
+  - 译文层完全不透明：Android 17 会对 `FLAG_NOT_TOUCHABLE` 悬浮窗强制 alpha≤0.8，改用 4 层同内容穿透窗口叠加（等效不透明度 0.9984），真机画面无原文重影且触摸穿透正常。
+  - 稳定帧与主题切换重绘：翻译期间底层帧变化 ≥5.5% 放弃旧坐标译文并提示重译；深浅底切换复用缓存重渲染。
+- **P1-5 / P1-6 / P1-8**
+  - 拉丁文字按词换行不硬拆，扩宽优先、受限缩字兜底；OCR 新增低置信度单汉字图标噪声过滤（Wi‑Fi 图标误识成「川」会与 SSID 合并成 "CHUAN CMCC…"）；目标为英文时纯拉丁/数字/符号块（SSID、型号、已是英文的控件）直接保留原始像素，不送模型。
+  - 排版质量指标与回归集补齐原位率、起始边偏移、容器越界、压原文、词中断行、不透明等门禁；新增 `coreRegion_boundedByColumnIgnoresOtherColumnObstacle`、`grouper_dropsLowConfidenceSingleHanIconBesideStrongText`、`needsTranslation_skipsLatinOnlyForEnglishTarget` 回归。
+  - 25~26 块 HyTrans 批处理（每批 ≤6 条）+ 进度提示与 Toast 避让：WLAN 页 26 块 OCR 1722ms、翻译 3833ms、排版 62ms、总计 5617ms。
+- **自动化**：双 flavor 单测 132 项通过；`scripts/build-and-sign.ps1` 构建签名成功。
+- **真机（骁龙验证机 / HyTrans 1.12.9(65) / 横屏 3200×2000 / 系统 WLAN 设置页）**：`total=15, complete=15, truncated=0, nearby=0, inPlace=15, readable=15, completeRate=1.000, truncationRate=0.000, inPlaceRate=1.000, readableRate=1.000, minFontSp=18.71, avgFontSp=20.13, avgTargetSp=20.23, avgShrinkRatio=0.995, peerSpread=0.013, containerOverflow=0, sourceOverlap=0, midWordBreak=0, opaque=15, opaqueRate=1.000`。截图确认同级字号相近、面板不透明无重影、SSID 行保持原始像素不臆改；触摸穿透正常（WLAN 列表可响应操作）。
+- **产物**：`dist/HyTrans-1.12.9-debug.apk`（SHA-256 `0e9c7a645629f67dda39729bd346d37894453dcec7cea847f3cf3824f063fa17`，94823951 字节）、`dist/VoxTrans-1.7.9-debug.apk`（SHA-256 `de37206475f1029c4354523f1c6d6c34cff23f9c8e98145a194f131a5525a193`，141714432 字节）。
+
 ## HyTrans v1.12.8 (versionCode 64) / VoxTrans v1.7.8 (versionCode 54)
 - **悬浮翻译 OCR 与覆盖边界收口**
   - `OcrBlockGrouper.isLikelyIconNoise` 增加单拉丁字母过滤：小方框内的单个字母（刷新图标误识 `C`、底部图标误识 `P`）即使高置信度也直接剔除；单个数字/CJK 仍仅在偏低置信度（`<0.86`）且小框时过滤，避免误伤真实单字。

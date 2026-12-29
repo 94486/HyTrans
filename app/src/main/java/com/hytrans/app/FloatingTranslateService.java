@@ -27,7 +27,9 @@ import org.json.JSONObject;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -51,7 +53,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   <li>抓屏前隐藏自家悬浮球/译文/提示，抓「干净帧」后立刻恢复悬浮球；</li>
  *   <li>OCR 在屏幕缩放图上识别（最长边 1600），坐标按比例映射回全分辨率帧；</li>
  *   <li>OCR 行按段落合并为块，译文逐块返回、逐块原位替换骨架占位（渐进渲染）；</li>
- *   <li>译文层用 0.8 透明 + FLAG_NOT_TOUCHABLE 窗口，位图按捕获帧逐像素亮度预补偿，触摸穿透且无原文残影。</li>
+ *   <li>译文层用完全不透明（alpha=1.0）+ FLAG_NOT_TOUCHABLE 窗口，触摸穿透且不透明底板完全覆盖原文（无重影）。</li>
  * </ul>
  */
 public class FloatingTranslateService extends Service {
@@ -394,6 +396,12 @@ public class FloatingTranslateService extends Service {
     /** worker 线程：对最新镜像帧与干净基准帧做屏蔽自家窗口后的亮度网格比较。 */
     private void checkFrameChanged(final int gen, final int token, final List<FRect> screenMasks) {
         if (token != staleWatchToken || gen != generation.get() || destroyed || translating) return;
+        // 长按设置面板/完整译文弹窗的半透明全屏遮罩会改变底帧，此时稳定帧监视必须暂停，
+        // 否则切换浅/深底色时会被误判为「页面已变化」而清空现有译文（P0-4）。
+        if (overlay != null && overlay.isDialogShowing()) {
+            staleHits = 0;
+            return;
+        }
         Bitmap base = cachedFrame;
         ScreenCapturer cap = capturer;
         if (base == null || base.isRecycled() || cap == null) return;
@@ -593,11 +601,15 @@ public class FloatingTranslateService extends Service {
             notifyUi();
             return;
         }
+        // 重绘期间暂停稳定帧监视，避免旧面板/新旧底色交替的瞬间被误判为页面变化而清空译文
+        stopStaleWatch();
+        staleHits = 0;
         final int gen = generation.get();
         final boolean dark = FloatingTranslateConfig.isDarkBg(this);
         try {
             worker.execute(() -> rerenderForTheme(gen, dark));
         } catch (Throwable ignored) {
+            scheduleStaleWatch(gen);
             notifyUi();
         }
         notifyUi();
@@ -657,6 +669,7 @@ public class FloatingTranslateService extends Service {
             refreshOverflowMain();
             // 仅更新内容，保留当前显示/隐藏状态（隐藏时仍保持隐藏）
             overlay.updateTranslationPanels(new ArrayList<>(panels));
+            scheduleStaleWatch(gen);
             notifyUi();
         });
     }
@@ -712,7 +725,7 @@ public class FloatingTranslateService extends Service {
                 }
             });
             if (!hidden[0]) return;
-            frame = capturer == null ? null : capturer.grabCleanFrame(90, 280);
+            frame = capturer == null ? null : capturer.grabCleanFrame(90, 380);
             final Bitmap grabbed = frame;
             onMainSync(() -> {
                 if (gen == generation.get() && overlay != null) {
@@ -732,6 +745,8 @@ public class FloatingTranslateService extends Service {
             int fh = frame.getHeight();
             float scale = Math.min(1f, (float) OCR_MAX_SIDE / Math.max(fw, fh));
             Bitmap ocrBmp = null;
+            final long ocrStart = System.currentTimeMillis();
+            long ocrMs = 0L;
             try {
                 if (scale < 1f) {
                     ocrBmp = Bitmap.createScaledBitmap(frame, Math.max(1, Math.round(fw * scale)), Math.max(1, Math.round(fh * scale)), true);
@@ -757,7 +772,7 @@ public class FloatingTranslateService extends Service {
                 if (isStale(gen, cancel)) return;
                 long t0 = System.currentTimeMillis();
                 String raw = OcrEngine.INSTANCE.recognize(rgb, ow, oh);
-                Log.i(TAG, "OCR done in " + (System.currentTimeMillis() - t0) + "ms size=" + ow + "x" + oh);
+                Log.i(TAG, "OCR recognize in " + (System.currentTimeMillis() - t0) + "ms size=" + ow + "x" + oh);
                 if (isStale(gen, cancel)) return;
                 JSONObject parsed = new JSONObject(raw);
                 if (!parsed.optBoolean("ok", false)) {
@@ -788,6 +803,7 @@ public class FloatingTranslateService extends Service {
                     }
                 }
                 List<OcrBlockGrouper.TextBlock> blocks = OcrBlockGrouper.group(rawLines);
+                ocrMs = Math.max(0L, System.currentTimeMillis() - ocrStart);
                 if (blocks.isEmpty()) {
                     finishEmpty(gen);
                     return;
@@ -816,39 +832,152 @@ public class FloatingTranslateService extends Service {
                     recyclePanels(skeletons);
                     return;
                 }
-                Log.i(TAG, "OCR blocks=" + n + " totalOCRms=" + (System.currentTimeMillis() - t0));
+                Log.i(TAG, "OCR blocks=" + n + " ocrMs=" + ocrMs);
 
                 String src = FloatingTranslateConfig.source(this);
                 String style = FloatingTranslateConfig.style(this);
                 String glossary = FloatingTranslateConfig.glossaryJson(this);
+                boolean vox = host != null && host.isVoxVariant();
+                final int BATCH_MAX = 6;
                 int okCount = 0;
                 int errCount = 0;
                 String firstErr = "";
                 List<String> translatedTexts = new ArrayList<>(Collections.nCopies(n, ""));
-                // Pass 1：按优先级逐块翻译，先收齐全部译文（骨架保持占位），不做单块渲染
-                int done = 0;
-                for (int i : session.priorityOrder()) {
+                int[] order = session.priorityOrder();
+                boolean[] handled = new boolean[n];
+                Map<String, String> doneByText = new HashMap<>();
+                int completed = 0;
+                final long translateStart = System.currentTimeMillis();
+                transLoop:
+                for (int pos = 0; pos < order.length; pos++) {
                     if (isStale(gen, cancel)) return;
-                    done++;
-                    final int progress = done;
+                    int i = order[pos];
+                    if (handled[i]) continue;
+                    handled[i] = true;
+                    String orig = session.originalText(i);
+                    if (orig == null) orig = "";
+                    String key = orig.trim();
+                    if (key.isEmpty()) {
+                        translatedTexts.set(i, "");
+                        completed++;
+                        continue;
+                    }
+                    String cached = doneByText.get(key);
+                    if (cached != null) {
+                        translatedTexts.set(i, cached);
+                        okCount++;
+                        completed++;
+                        continue;
+                    }
+                    if (!FloatingTranslator.needsTranslation(key, tgt)) {
+                        // 纯数字/符号或已是目标语言（如英文界面下的 SSID/产品名）直接保留原始像素，
+                        // 不生成译文面板：既省请求，也避免把英文名称再次排版缩字或臆改
+                        translatedTexts.set(i, "");
+                        completed++;
+                        continue;
+                    }
+                    // P1-8：HyTrans 下把后续短文本合并为一个批处理请求（最多 6 条），
+                    // 减少 25~26 块的总请求次数；Vox（CLI）或长文本仍走逐块翻译。
+                    List<Integer> batchIdx = new ArrayList<>();
+                    List<String> batchOrig = new ArrayList<>();
+                    // 先暂存该块（含重复原文的键集合）
+                    List<String> batchKeys = new ArrayList<>();
+                    batchIdx.add(i);
+                    batchOrig.add(orig);
+                    batchKeys.add(key);
+                    if (!vox && key.length() <= 80 && orig.indexOf('\n') < 0) {
+                        for (int q = pos + 1; q < order.length && batchIdx.size() < BATCH_MAX; q++) {
+                            int j = order[q];
+                            if (handled[j]) continue;
+                            String oj = session.originalText(j);
+                            if (oj == null) continue;
+                            String jk = oj.trim();
+                            if (jk.isEmpty() || jk.length() > 80 || oj.indexOf('\n') >= 0) continue;
+                            if (doneByText.containsKey(jk) || batchKeys.contains(jk)) continue;
+                            if (!FloatingTranslator.needsTranslation(jk, tgt)) continue;
+                            handled[j] = true;
+                            batchIdx.add(j);
+                            batchOrig.add(oj);
+                            batchKeys.add(jk);
+                        }
+                    }
+                    final int progress = Math.min(n, completed + batchIdx.size());
                     onMainSync(() -> {
                         if (gen == generation.get() && overlay != null) {
                             overlay.showHint("正在翻译 " + progress + "/" + n + "…");
                         }
                     });
-                    FloatingTranslator.Result r = FloatingTranslator.translateBlock(
-                            this, host, session.originalText(i), src, tgt, style, glossary, cancel);
-                    if (r.cancelled || isStale(gen, cancel)) return;
-                    if (r.ok && !r.text.isEmpty()) {
-                        translatedTexts.set(i, r.text);
-                        okCount++;
-                    } else {
-                        errCount++;
-                        if (firstErr.isEmpty()) firstErr = r.error == null ? "翻译失败" : r.error;
-                        if (host == null || !host.isReady()) break;
+                    int doneBefore = completed;
+                    completed += batchIdx.size();
+                    boolean batchDone = false;
+                    if (batchIdx.size() > 1) {
+                        List<FloatingTranslator.Result> br = FloatingTranslator.translateBatch(
+                                this, host, new ArrayList<>(batchOrig), src, tgt, style, glossary, cancel);
+                        if (isStale(gen, cancel)) return;
+                        if (br != null && br.size() == batchIdx.size()) {
+                            batchDone = true;
+                            for (int k = 0; k < batchIdx.size(); k++) {
+                                int bi = batchIdx.get(k);
+                                FloatingTranslator.Result r = br.get(k);
+                                if (r != null && r.ok && !r.text.isEmpty()) {
+                                    translatedTexts.set(bi, r.text);
+                                    doneByText.put(batchKeys.get(k), r.text);
+                                    okCount++;
+                                } else {
+                                    // 单条批处理失败：回退逐块请求该条
+                                    FloatingTranslator.Result fr = FloatingTranslator.translateBlock(
+                                            this, host, batchOrig.get(k), src, tgt, style, glossary, cancel);
+                                    if (fr.cancelled || isStale(gen, cancel)) return;
+                                    if (fr.ok && !fr.text.isEmpty()) {
+                                        translatedTexts.set(bi, fr.text);
+                                        doneByText.put(batchKeys.get(k), fr.text);
+                                        okCount++;
+                                    } else {
+                                        errCount++;
+                                        if (firstErr.isEmpty()) firstErr = fr.error == null ? "翻译失败" : fr.error;
+                                        if (host == null || !host.isReady()) break transLoop;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (batchDone) continue;
+                    // 批处理不可用/解析失败/单块：逐块翻译（批处理失败绝不错位硬套结果）
+                    for (int k = 0; k < batchIdx.size(); k++) {
+                        if (isStale(gen, cancel)) return;
+                        if (k > 0) {
+                            final int p2 = Math.min(n, doneBefore + k + 1);
+                            onMainSync(() -> {
+                                if (gen == generation.get() && overlay != null) {
+                                    overlay.showHint("正在翻译 " + p2 + "/" + n + "…");
+                                }
+                            });
+                        }
+                        int bi = batchIdx.get(k);
+                        FloatingTranslator.Result r = FloatingTranslator.translateBlock(
+                                this, host, batchOrig.get(k), src, tgt, style, glossary, cancel);
+                        if (r.cancelled || isStale(gen, cancel)) return;
+                        if (r.ok && !r.text.isEmpty()) {
+                            translatedTexts.set(bi, r.text);
+                            doneByText.put(batchKeys.get(k), r.text);
+                            okCount++;
+                        } else {
+                            errCount++;
+                            if (firstErr.isEmpty()) firstErr = r.error == null ? "翻译失败" : r.error;
+                            if (host == null || !host.isReady()) break transLoop;
+                        }
                     }
                 }
                 if (isStale(gen, cancel)) return;
+                long translateMs = Math.max(0L, System.currentTimeMillis() - translateStart);
+                Log.i(TAG, "translation done ok=" + okCount + " err=" + errCount + " translateMs=" + translateMs);
+                // P0-4：翻译期间底层页面若已刷新（如 WLAN 列表扫描重排），不再把旧坐标译文硬贴到新画面，
+                // 直接放弃本轮结果并提示重译，避免错行/残留。
+                if (okCount > 0 && !isBaseFrameStillCurrent(frame)) {
+                    if (isStale(gen, cancel)) return;
+                    onMainSync(() -> finishFrameChangedDuringTranslate(gen));
+                    return;
+                }
 
                 // Pass 2：两次规划整屏排版（含局部重排、语义约束、气泡归属与可读字号下限），一次替换骨架
                 List<TranslationRenderer.Panel> finalPanels;
@@ -857,6 +986,7 @@ public class FloatingTranslateService extends Service {
                     onMainSync(() -> {
                         if (gen == generation.get() && overlay != null) overlay.showHint("正在排版译文…");
                     });
+                    session.setPreTimings(ocrMs, translateMs);
                     finalPanels = session.renderAll(arr);
                     lastLayoutMetrics = session.metricsJson();
                     Log.i(TAG, "layout metrics " + lastLayoutMetrics);
@@ -907,6 +1037,67 @@ public class FloatingTranslateService extends Service {
             });
             notifyUi();
         }
+    }
+
+    /** worker 线程：翻译完成前后对比最新镜像帧与干净基准帧（屏蔽自家骨架/提示/悬浮球），判断页面是否已变化。 */
+    private boolean isBaseFrameStillCurrent(Bitmap base) {
+        if (base == null || base.isRecycled()) return true;
+        ScreenCapturer cap = capturer;
+        if (cap == null) return true;
+        final List<FRect>[] masksRef = new List[1];
+        onMainSync(() -> {
+            if (overlay != null) masksRef[0] = overlay.getOcclusionRects();
+        });
+        Bitmap cur = null, smallBase = null, smallCur = null;
+        try {
+            cur = cap.peekLatestFrame();
+            if (cur == null || cur.isRecycled()) return true;
+            int fw = base.getWidth(), fh = base.getHeight();
+            if (fw <= 0 || fh <= 0) return true;
+            int cols = STALE_GRID_COLS, rows = STALE_GRID_ROWS;
+            smallBase = Bitmap.createScaledBitmap(base, cols, rows, true);
+            smallCur = Bitmap.createScaledBitmap(cur, cols, rows, true);
+            int[] bp = new int[cols * rows];
+            int[] cp = new int[cols * rows];
+            smallBase.getPixels(bp, 0, cols, 0, 0, cols, rows);
+            smallCur.getPixels(cp, 0, cols, 0, 0, cols, rows);
+            List<FRect> gridMasks = new ArrayList<>();
+            List<FRect> masks = masksRef[0];
+            if (masks != null) {
+                float sx = cols / (float) fw, sy = rows / (float) fh;
+                for (FRect m : masks) {
+                    if (m == null) continue;
+                    gridMasks.add(new FRect(m.left * sx, m.top * sy, m.right * sx, m.bottom * sy));
+                }
+            }
+            FrameChangeDetector.Grid gb = FrameChangeDetector.sample(bp, cols, rows, cols, rows, gridMasks);
+            FrameChangeDetector.Grid gc = FrameChangeDetector.sample(cp, cols, rows, cols, rows, gridMasks);
+            float diff = FrameChangeDetector.diff(gb, gc);
+            if (FrameChangeDetector.isContentChanged(diff)) {
+                Log.i(TAG, "base frame changed during translation diff=" + diff);
+                return false;
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return true;
+        } finally {
+            if (smallBase != null && !smallBase.isRecycled()) smallBase.recycle();
+            if (smallCur != null && !smallCur.isRecycled()) smallCur.recycle();
+            if (cur != null && !cur.isRecycled()) cur.recycle();
+        }
+    }
+
+    /** 主线程：翻译期间页面已刷新，放弃旧译文并清理骨架，提示重新点击翻译。 */
+    private void finishFrameChangedDuringTranslate(int gen) {
+        if (gen != generation.get() || destroyed || overlay == null) return;
+        translating = false;
+        clearPanelsMain();
+        overlay.restoreAfterCapture();
+        overlay.setBallState(FloatingBallView.State.IDLE);
+        overlay.showHint("屏幕内容已变化，请重新点击悬浮球翻译");
+        lastError = "";
+        updateNotification();
+        notifyUi();
     }
 
     private String ensureOcrEngine() {

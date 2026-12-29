@@ -13,8 +13,8 @@
 
 | 应用 | 包名 | 版本 | 翻译模型 | 定位 |
 |---|---|---|---|---|
-| **HyTrans** | `com.hytrans.app` | **1.12.8**（versionCode 64） | Hy-MT3-1.8B Q4_K_M | 功能完整：78 语种、术语表/风格、Hexagon NPU 加速 |
-| **VoxTrans** | `com.hytrans.vox` | **1.7.8**（versionCode 54） | VoxNexus-MT-0.6B Q4_0 | 轻量快速：33 语种，可与 HyTrans 并存安装 |
+| **HyTrans** | `com.hytrans.app` | **1.12.9**（versionCode 65） | Hy-MT3-1.8B Q4_K_M | 功能完整：78 语种、术语表/风格、Hexagon NPU 加速 |
+| **VoxTrans** | `com.hytrans.vox` | **1.7.9**（versionCode 55） | VoxNexus-MT-0.6B Q4_0 | 轻量快速：33 语种，可与 HyTrans 并存安装 |
 
 两版本共用同一套界面与引擎代码，通过 Gradle flavor 区分为两个独立 App；APK 均**不内置模型**，首次使用需导入对应的离线模型包（见第 4 节）。程序内顶栏/关于卡品牌图标、冷启动页与通知栏单色图标均与桌面图标保持一致（龙猫气泡 + H/V 字幕标记）。**图标底色按版本区分：HyTrans 绿色底、VoxTrans 蓝色底**，前景字幕气泡与描边随底色协调（HyTrans 薄荷青气泡 + 深绿描边，VoxTrans 银蓝气泡 + 深蓝描边）；前景按 66dp 安全圆收到 94%，右下角 H 角标为圆角方形、V 角标为圆形（不靠颜色也能区分两版本）。两个版本各自拥有独立的品牌色，界面配色与图标底色一一对应：**HyTrans 墨玉青（Jade）**——深松石绿主色 `#0B6B59`、薄荷青点缀 `#16A085`、暖纸感浅底 `#F4F6F2`、深林墨绿深底 `#071411`，沉稳耐读，对应全能旗舰定位；**VoxTrans 雾海蓝（Mist Sea）**——低饱和钢蓝主色 `#1E5F94`、雾蓝点缀 `#5C9BC8`、雾瓷冷灰浅底 `#F3F5F7`、深灰蓝深底 `#0A1118`，轻快清透又耐看，对应轻量快速定位（v1.11.13 起取代高饱和钴蓝，避免大面积蓝色带来的视觉疲劳）。顶栏、主按钮、选中态、分段控件、关于卡品牌块、悬浮按钮、系统状态栏/导航栏与冷启动背景全部跟随对应品牌色（浅/深色主题均满足 WCAG AA 对比度）；外观与译文底色等选择控件统一为分段样式，首页未就绪时显示模型引导条。
 
@@ -55,8 +55,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-and-sign.ps1
 
 脚本依次执行 `assembleHymtDebug assembleVoxnexusDebug` → `zipalign -f -P 16 4` → `apksigner` 重签 → 对齐校验，输出：
 
-- `dist/HyTrans-1.12.8-debug.apk`（约 90 MiB）
-- `dist/VoxTrans-1.7.8-debug.apk`（约 135 MiB，含 QNN 运行库）
+- `dist/HyTrans-1.12.9-debug.apk`（约 90 MiB）
+- `dist/VoxTrans-1.7.9-debug.apk`（约 135 MiB，含 QNN 运行库）
 
 注意：
 
@@ -64,8 +64,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-and-sign.ps1
 - 调试签名默认在 `keystore/debug.keystore`（不入库，首次构建自动生成），仅用于内部测试；可用 `HYTRANS_KEYSTORE` / `HYTRANS_KEYSTORE_PASS` / `HYTRANS_KEY_ALIAS` 指定其他本地签名；正式发布请使用独立 release keystore。
 
 ```bash
-adb install -r dist/HyTrans-1.12.8-debug.apk
-adb install -r dist/VoxTrans-1.7.8-debug.apk
+adb install -r dist/HyTrans-1.12.9-debug.apk
+adb install -r dist/VoxTrans-1.7.9-debug.apk
 adb logcat -s HyTrans:* AndroidRuntime:E
 ```
 
@@ -154,7 +154,7 @@ HyTrans/
 
 ## 7. 能力对比
 
-| 能力 | HyTrans 1.12.8 | VoxTrans 1.7.8 |
+| 能力 | HyTrans 1.12.9 | VoxTrans 1.7.9 |
 |---|---|---|
 | 翻译模型 | Hy-MT3-1.8B Q4_K_M | VoxNexus-MT-0.6B Q4_0 |
 | 目标语言 | 78 种 | 33 种（映射 `zh-CN→zh-Hans`、`zh-TW→zh-Hant`、`tl→fil`） |

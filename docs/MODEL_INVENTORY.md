@@ -1,6 +1,6 @@
 # 模型与内存占用清单（Model Inventory）
 
-> 适用版本：HyTrans **1.12.8**（versionCode 64） / VoxTrans **1.7.8**（versionCode 54）
+> 适用版本：HyTrans **1.12.9**（versionCode 65） / VoxTrans **1.7.9**（versionCode 55）
 > 更新日期：2026-12-25
 > 数据来源：`resources/models/` 实际文件大小、`resources/packs/manifests/*.json`、`docs/RUNTIME_TEST_MATRIX.md`、`docs/FINAL_REPORT.md`
 > 说明：**文件大小/磁盘占用为精确值；运行时内存为“估算/实测锚点”混合，已在列中标注**（mmap 共享、NPU/ION 内存不一定计入 App PSS，故不能简单相加）。

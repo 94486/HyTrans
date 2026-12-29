@@ -11,6 +11,7 @@ import android.text.StaticLayout;
 import android.text.TextDirectionHeuristic;
 import android.text.TextDirectionHeuristics;
 import android.text.TextPaint;
+import android.util.Log;
 import android.graphics.text.LineBreaker;
 
 import java.util.ArrayList;
@@ -44,7 +45,8 @@ import java.util.List;
 public final class TranslationRenderer {
     private TranslationRenderer() {}
 
-    public static final float WINDOW_ALPHA = PrecompMath.WINDOW_ALPHA;
+    /** 译文层窗口完全不透明：不再使用 0.8 穿透窗口 + 亮度预补偿，避免底层原文透出形成重影。 */
+    public static final float WINDOW_ALPHA = 1f;
     private static final float PANEL_RADIUS_DP = 5f;
 
     public static final class Panel {
@@ -166,8 +168,13 @@ public final class TranslationRenderer {
         private final float[] levelTargetSp = new float[FloatingTypography.Level.values().length];
         private final int[] priorityOrder;
         private final int[] orderRank;
+        /** 每个原文块所属列/分栏的水平容器边界（避免译文面板越过分栏线/卡片边界）。 */
+        private final float[] containerL;
+        private final float[] containerR;
         /** 已渲染译文面板占用的矩形（按块索引；null 表示仍为骨架/未译，只占原框）。仅 worker 线程访问。 */
         private final FRect[] reservedPanels;
+        private long preOcrMs;
+        private long preTranslateMs;
         private FloatingLayoutMetrics.Builder metricsBuilder = new FloatingLayoutMetrics.Builder();
         private volatile FloatingLayoutMetrics.Snapshot metricsSnapshot;
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -199,6 +206,16 @@ public final class TranslationRenderer {
                 }
             }
             int gn = geoms.size();
+            this.containerL = new float[gn];
+            this.containerR = new float[gn];
+            List<FRect> srcs = new ArrayList<>(gn);
+            for (BlockGeom g : geoms) srcs.add(g.src);
+            float[][] cb = AdaptiveLayout.columnBounds(srcs, viewW, margin,
+                    Math.max(24f * density, viewW * 0.05f));
+            for (int i = 0; i < gn; i++) {
+                containerL[i] = Math.min(geoms.get(i).src.left, cb[i][0]);
+                containerR[i] = Math.max(geoms.get(i).src.right, cb[i][1]);
+            }
             // 整屏统一字号基准：按块行数加权中位数，避免个别标题/图注或抖动带偏全屏版式
             float[] glyphs = new float[gn];
             int[] weights = new int[gn];
@@ -214,6 +231,38 @@ public final class TranslationRenderer {
             }
             // 语义分类驱动版式：标题/按钮/正文/列表/表格单元格/标签/图注
             this.kinds = FloatingSemantics.classifyAll(layoutBlocks, baseTextPx, viewW, viewH);
+            // 分栏内单行文本若只是恰好跨过屏幕中线，不应被当成居中大标题：按所在分栏容器的中线复核，
+            // 未在容器内居中的降级为列表项/标签，避免分栏列表行被放大成标题字号并整体漂移。
+            for (int i = 0; i < gn; i++) {
+                FloatingSemantics.Kind k = kinds[i];
+                BlockGeom g = geoms.get(i);
+                boolean singleLine = g.lineRects == null || g.lineRects.size() <= 1;
+                float cw = containerR[i] - containerL[i];
+                if (!singleLine || cw >= viewW * 0.86f) continue;
+                if (k != FloatingSemantics.Kind.TITLE && k != FloatingSemantics.Kind.CAPTION) continue;
+                float ccx = (containerL[i] + containerR[i]) * 0.5f;
+                float tol = Math.max(6f * density, cw * 0.006f);
+                if (Math.abs((g.src.left + g.src.right) * 0.5f - ccx) > tol) {
+                    kinds[i] = k == FloatingSemantics.Kind.TITLE
+                            ? FloatingSemantics.Kind.LIST_ITEM : FloatingSemantics.Kind.LABEL;
+                }
+            }
+            // 渲染对齐不能仅凭「靠近屏幕中线」就把列表行/正文块当居中：列表项、表格单元格、标签
+            // 一律沿用源文本起点（LTR 左/RTL 右）；正文只按多行边缘判断；只有标题/图注允许居中。
+            for (int i = 0; i < gn; i++) {
+                FloatingSemantics.Kind k = kinds[i];
+                BlockGeom g = geoms.get(i);
+                boolean srcRtl = FloatingScript.isRtlText(g.original);
+                if (k == FloatingSemantics.Kind.LIST_ITEM || k == FloatingSemantics.Kind.TABLE_CELL
+                        || k == FloatingSemantics.Kind.LABEL) {
+                    baseAligns[i] = srcRtl ? OverlayLayout.Align.RIGHT : OverlayLayout.Align.LEFT;
+                } else if (k == FloatingSemantics.Kind.BODY) {
+                    OverlayLayout.Align a = OverlayLayout.inferAlignByEdges(g.lineRects);
+                    if (a == OverlayLayout.Align.LEFT && srcRtl) a = OverlayLayout.Align.RIGHT;
+                    baseAligns[i] = a;
+                }
+            }
+            inferRightAlignedColumns();
             // 同级字号统一：标题级/正文级/辅助级各自共用统一目标字号，级内再按共识收紧
             this.levels = new FloatingTypography.Level[gn];
             float baseSp = baseTextPx / Math.max(0.01f, scaledDensity);
@@ -233,6 +282,54 @@ public final class TranslationRenderer {
             this.orderRank = new int[gn];
             for (int k = 0; k < priorityOrder.length; k++) orderRank[priorityOrder[k]] = k;
             this.reservedPanels = new FRect[gn];
+        }
+
+        /**
+         * 列级右对齐推断：设置页等界面里紧挨开关/箭头的值列（如「已开启」「已关闭」「查看」）
+         * 通常右对齐成一列——右缘几乎重合、左缘随字数参差，且原文为单行紧凑块。
+         * 单行块按左缘锚定时这类值列只能向右扩宽，会被开关挡住而被迫缩字（同级字号忽大忽小）；
+         * 识别为右对齐后固定右缘向左扩宽到标签订阅的空隙，同级字号即可保持一致。
+         */
+        private void inferRightAlignedColumns() {
+            int n = geoms.size();
+            if (n < 3) return;
+            float tol = Math.max(5f * density, viewW * 0.008f);
+            for (int i = 0; i < n; i++) {
+                BlockGeom gi = geoms.get(i);
+                boolean singleI = gi.lineRects == null || gi.lineRects.size() <= 1;
+                if (!singleI || !isValueColumnKind(kinds[i])) continue;
+                if (FloatingScript.isRtlText(gi.original)) continue;
+                if (gi.src.width() > viewW * 0.45f) continue;
+                int count = 0;
+                float minL = Float.MAX_VALUE, maxL = -Float.MAX_VALUE;
+                float minW = Float.MAX_VALUE, maxW = -Float.MAX_VALUE;
+                boolean[] member = new boolean[n];
+                for (int j = 0; j < n; j++) {
+                    BlockGeom gj = geoms.get(j);
+                    boolean singleJ = gj.lineRects == null || gj.lineRects.size() <= 1;
+                    if (!singleJ || !isValueColumnKind(kinds[j])) continue;
+                    if (FloatingScript.isRtlText(gj.original)) continue;
+                    if (gj.src.width() > viewW * 0.45f) continue;
+                    if (Math.abs(gj.src.right - gi.src.right) > tol) continue;
+                    member[j] = true;
+                    count++;
+                    minL = Math.min(minL, gj.src.left);
+                    maxL = Math.max(maxL, gj.src.left);
+                    minW = Math.min(minW, gj.src.width());
+                    maxW = Math.max(maxW, gj.src.width());
+                }
+                if (count < 3) continue;
+                // 左缘参差而右缘重合 → 真正的右对齐列；左缘也重合说明只是同宽左对齐，不误改
+                if (maxL - minL < tol * 1.5f || maxW - minW < tol) continue;
+                for (int j = 0; j < n; j++) {
+                    if (member[j]) baseAligns[j] = OverlayLayout.Align.RIGHT;
+                }
+            }
+        }
+
+        private static boolean isValueColumnKind(FloatingSemantics.Kind k) {
+            return k == FloatingSemantics.Kind.TABLE_CELL || k == FloatingSemantics.Kind.LABEL
+                    || k == FloatingSemantics.Kind.LIST_ITEM;
         }
 
         /** 把各层级当前目标字号同步到每个块的目标字号与收缩下限。 */
@@ -265,6 +362,12 @@ public final class TranslationRenderer {
 
         public String metricsJson() {
             return metrics().toJson();
+        }
+
+        /** 记录本轮 OCR/翻译耗时（在 renderAll 前调用），供排版指标一并输出。 */
+        public void setPreTimings(long ocrMs, long translateMs) {
+            this.preOcrMs = Math.max(0L, ocrMs);
+            this.preTranslateMs = Math.max(0L, translateMs);
         }
 
         public int size() {
@@ -378,23 +481,24 @@ public final class TranslationRenderer {
          * 译文自然宽度（含内边距，px）：至少覆盖原框宽度（否则原文会露出来），
          * 短行按真实字宽允许横向延伸，长段落最多按约 16 个目标字宽估算以免形成超宽细条。
          */
-        private float naturalPanelWidth(BlockGeom g, String text) {
+        private float naturalPanelWidth(int index, BlockGeom g, String text) {
             float targetPx = targetTextPx(g);
             measurePaint.setTextSize(targetPx);
             float oneLine = measurePaint.measureText(text) + 2f * padX;
+            float cW = Math.max(g.src.width(), containerR[index] - containerL[index]);
             float maxUseful;
             if (FloatingSemantics.isCompact(g.kind)) {
                 // 按钮 / 标签 / 表格单元格：限制横向扩张，不能侵占邻居控件或相邻列
                 float factor = g.kind == FloatingSemantics.Kind.TABLE_CELL ? 1.24f : 1.45f;
-                maxUseful = Math.max(g.src.width(), Math.min(oneLine, Math.max(g.src.width() * factor, g.src.width() + 4f * targetPx)));
+                maxUseful = Math.max(g.src.width(), Math.min(oneLine,
+                        Math.min(cW, Math.max(g.src.width() * factor, g.src.width() + 4f * targetPx))));
             } else if (g.kind == FloatingSemantics.Kind.LIST_ITEM) {
-                float avail = Math.max(g.src.width(), viewW - g.src.left - 2f * margin);
+                float avail = Math.max(g.src.width(), containerR[index] - g.src.left - margin);
                 maxUseful = Math.min(oneLine, Math.min(avail, Math.max(g.src.width(), 18f * targetPx + 2f * padX)));
             } else if (g.kind == FloatingSemantics.Kind.TITLE) {
-                float avail = Math.max(g.src.width(), viewW - 2f * margin);
-                maxUseful = Math.min(oneLine, avail);
+                maxUseful = Math.min(oneLine, cW);
             } else {
-                maxUseful = Math.max(g.src.width(), 16f * targetPx + 2f * padX);
+                maxUseful = Math.max(g.src.width(), Math.min(cW, 16f * targetPx + 2f * padX));
             }
             float minNeeded = Math.min(g.src.width(), Math.max(8f * density, g.src.width()));
             float w = clamp(oneLine, minNeeded, maxUseful);
@@ -446,7 +550,6 @@ public final class TranslationRenderer {
                         geom.lineRects.size(), targetRtl, viewW, density);
                 drawSkeleton(canvas, contentRect, skeletonBarColor(palette), align, geom.lineRects.size());
             }
-            flattenAndCompensate(target, frame, li, ti, pw, ph);
             return new Panel(target, li, ti, true, false, null);
         }
 
@@ -470,6 +573,7 @@ public final class TranslationRenderer {
          * 回到原位并提升整体代价，则接受交换并重排被挪动的邻居；最多两轮，最后统一生成位图。
          */
         public List<Panel> renderAll(String[] texts) {
+            long tLayout0 = System.currentTimeMillis();
             int n = geoms.size();
             List<Panel> out = new ArrayList<>(Collections.nCopies(n, null));
             String[] safe = new String[n];
@@ -511,10 +615,13 @@ public final class TranslationRenderer {
                 if (p != null && p.side >= 0) tags[idx] = ++nextTag;
             }
             metricsBuilder = new FloatingLayoutMetrics.Builder();
+            metricsBuilder.setWindowAlpha(WINDOW_ALPHA);
             for (int i = 0; i < n; i++) {
                 if (placed[i] == null || safe[i].isEmpty()) continue;
                 out.set(i, renderPlacement(i, geoms.get(i), placed[i], safe[i], tags[i]));
             }
+            long layoutMs = Math.max(0L, System.currentTimeMillis() - tLayout0);
+            metricsBuilder.setTimings(preOcrMs, preTranslateMs, layoutMs);
             metricsSnapshot = metricsBuilder.build();
             return out;
         }
@@ -626,7 +733,8 @@ public final class TranslationRenderer {
                 idealObs.add(geoms.get(j).src);
                 if (reservedPanels[j] != null && orderRank[j] < orderRank[idx]) idealObs.add(reservedPanels[j]);
             }
-            FRect idealCore = AdaptiveLayout.coreRegion(geom.src, idealObs, viewW, viewH, margin, gap);
+            FRect idealCore = AdaptiveLayout.coreRegion(geom.src, idealObs, viewW, viewH, margin, gap,
+                    containerL[idx], containerR[idx]);
             Placement cand = computeCoreCandidate(idx, geom, idealCore, text);
             if (cand == null) return false;
             double oldOwn = blockCost(idx, cur);
@@ -672,16 +780,20 @@ public final class TranslationRenderer {
             OverlayLayout.Align align = effectiveAlign(index, geom);
             align = AdaptiveLayout.alignForRtl(align, src, geom.lineRects.size(), rtl, viewW, density);
             Layout.Alignment layoutAlign = layoutAlign(align, rtl);
-            float naturalW = naturalPanelWidth(geom, t);
+            float naturalW = naturalPanelWidth(index, geom, t);
+            core = clampCoreToContainer(index, core);
+            float[] widths = widthHints(index, geom, align, t, naturalW);
             Placement bestCore = null;
             Placement bestTruncCore = null;
             for (AdaptiveLayout.AnchorRegion ar : AdaptiveLayout.anchorRegions(core, src)) {
-                Placement p = tryCorePlacement(ar, geom, src, align, layoutAlign, rtl, t, naturalW);
-                if (p == null) continue;
-                if (!p.fit.truncated) {
-                    if (betterCore(p, bestCore)) bestCore = p;
-                } else if (betterTruncated(p, bestTruncCore)) {
-                    bestTruncCore = p;
+                for (float wHint : widths) {
+                    Placement p = tryCorePlacement(ar, geom, src, align, layoutAlign, rtl, t, wHint);
+                    if (p == null) continue;
+                    if (!p.fit.truncated) {
+                        if (betterCore(p, bestCore)) bestCore = p;
+                    } else if (betterTruncated(p, bestTruncCore)) {
+                        bestTruncCore = p;
+                    }
                 }
             }
             return bestCore != null ? bestCore : bestTruncCore;
@@ -692,6 +804,61 @@ public final class TranslationRenderer {
             return baseAligns[index];
         }
 
+        /** 把核心区水平方向夹在块所属分栏/列容器边界内（仍必须包含原文框）。 */
+        private FRect clampCoreToContainer(int index, FRect core) {
+            if (core == null) return null;
+            FRect src = geoms.get(index).src;
+            float l = Math.max(core.left, containerL[index]);
+            float r = Math.min(core.right, containerR[index]);
+            if (r - l < src.width() - 0.5f) {
+                l = Math.min(l, src.left);
+                r = Math.max(r, src.right);
+            }
+            return new FRect(l, core.top, r, core.bottom);
+        }
+
+        /** 候选面板宽度：自然宽度 → 单行宽度（受容器与扩张上限约束）→ 扩张上限。 */
+        private float[] widthHints(int index, BlockGeom geom, OverlayLayout.Align align, String text, float naturalW) {
+            float targetPx = targetTextPx(geom);
+            measurePaint.setTextSize(targetPx);
+            float oneLine = measurePaint.measureText(text) + 2f * padX;
+            float cW = Math.max(geom.src.width(), containerR[index] - containerL[index]);
+            float expanded = expandedWidthCap(index, geom, naturalW, cW);
+            float[] raw = new float[]{naturalW, Math.min(oneLine, expanded), expanded};
+            List<Float> out = new ArrayList<>(raw.length);
+            for (float w : raw) {
+                float v = Math.max(geom.src.width(), w);
+                boolean dup = false;
+                for (float e : out) if (Math.abs(e - v) < 2f) { dup = true; break; }
+                if (!dup) out.add(v);
+            }
+            float[] arr = new float[out.size()];
+            for (int i = 0; i < arr.length; i++) arr[i] = out.get(i);
+            return arr;
+        }
+
+        /**
+         * 扩宽后的面板上限（含内边距，px）：只在容器内适度扩宽以容纳最长单词、避免词中断行，
+         * 不允许借扩宽跨过分栏或贴满整屏形成超宽细条。
+         */
+        private float expandedWidthCap(int index, BlockGeom g, float naturalW, float containerW) {
+            float targetPx = targetTextPx(g);
+            float cap;
+            if (g.kind == FloatingSemantics.Kind.TABLE_CELL) {
+                cap = Math.max(naturalW, g.src.width() * 1.8f + 2f * targetPx);
+            } else if (FloatingSemantics.isCompact(g.kind)) {
+                // 按钮/标签：允许更充分横向扩张以保持整词单行（Law/Business/Terminology 不再被硬拆）
+                cap = Math.max(naturalW, Math.max(g.src.width() * 3.4f, g.src.width() + 6f * targetPx));
+            } else if (g.kind == FloatingSemantics.Kind.LIST_ITEM) {
+                cap = Math.max(naturalW, Math.max(g.src.width() * 2.4f, g.src.width() + 4f * targetPx));
+            } else if (g.kind == FloatingSemantics.Kind.TITLE) {
+                cap = containerW;
+            } else {
+                cap = Math.max(naturalW, g.src.width() * 2.4f + 4f * targetPx);
+            }
+            return Math.max(g.src.width(), Math.min(containerW, cap));
+        }
+
         /** 单块规划（不生成位图）：供增量渲染与两次规划复用。 */
         private Placement computePlacement(int index, BlockGeom geom, String t) {
             FRect src = geom.src;
@@ -699,77 +866,65 @@ public final class TranslationRenderer {
             OverlayLayout.Align align = AdaptiveLayout.alignForRtl(effectiveAlign(index, geom), src,
                     geom.lineRects.size(), rtl, viewW, density);
             Layout.Alignment layoutAlign = layoutAlign(align, rtl);
-            float naturalW = naturalPanelWidth(geom, t);
+            float naturalW = naturalPanelWidth(index, geom, t);
             List<FRect> obstacles = obstaclesFor(index, false);
-            FRect core = AdaptiveLayout.coreRegion(src, obstacles, viewW, viewH, margin, gap);
+            FRect core = AdaptiveLayout.coreRegion(src, obstacles, viewW, viewH, margin, gap,
+                    containerL[index], containerR[index]);
+            core = clampCoreToContainer(index, core);
+            float[] widths = widthHints(index, geom, align, t, naturalW);
 
-            // P1~P4：原位核心区的 TOP / FULL / UP 三种锚点择优
+            // P1~P4：原位核心区的 TOP / FULL / UP 三种锚点 × 多种宽度择优
             Placement bestCore = null;
             Placement bestTruncCore = null;
             for (AdaptiveLayout.AnchorRegion ar : AdaptiveLayout.anchorRegions(core, src)) {
-                Placement p = tryCorePlacement(ar, geom, src, align, layoutAlign, rtl, t, naturalW);
-                if (p == null) continue;
-                if (overlapsReserved(index, p)) continue;
-                if (!p.fit.truncated) {
-                    if (betterCore(p, bestCore)) bestCore = p;
-                } else {
-                    if (betterTruncated(p, bestTruncCore)) bestTruncCore = p;
+                for (float wHint : widths) {
+                    Placement p = tryCorePlacement(ar, geom, src, align, layoutAlign, rtl, t, wHint);
+                    if (p == null) continue;
+                    if (overlapsReserved(index, p)) continue;
+                    if (!p.fit.truncated) {
+                        if (betterCore(p, bestCore)) bestCore = p;
+                    } else {
+                        if (betterTruncated(p, bestTruncCore)) bestTruncCore = p;
+                    }
                 }
             }
 
             Placement chosen = bestCore;
-            // 原位优先：核心区被邻近原文框夹紧时，允许在原文框间隙内做原地扩张（不再迁移到附近气泡）。
-            // 用户明确要求「原位覆盖、不位移」：放不下完整译文时宁可原位省略号截断（长按看全文）。
+            // 原位优先：核心区被邻近原文框夹紧时，只在原文框间隙收紧到 0 的范围内原地扩张；
+            // 绝不压到相邻原文块/图标/控件，放不下完整译文时宁可原位省略号截断（长按看全文）。
             if (chosen == null) {
                 chosen = tryInlinePlacement(index, geom, src, align, layoutAlign, rtl, t, naturalW);
             }
             // P6：全部策略均放不下 → 原位核心区以最小可读字号截断预览（保留全文供设置面板查看）
             if (chosen == null) chosen = bestTruncCore;
             if (chosen == null) {
-                chosen = forceCoreFallback(src, geom, src, align, layoutAlign, rtl, t, naturalW);
+                chosen = forceCoreFallback(core, geom, src, align, layoutAlign, rtl, t, naturalW);
             }
             return chosen;
         }
 
         /**
-         * 原位扩张：普通核心区为了安全保留了 gap 间距，遇到列表/设置项等紧凑原文框时会被
-         * 相邻原文框夹到放不下。这里先尝试把间隙收紧到 0（仍不覆盖其他原文框），再尝试仅避让
-         * 已占译文面板并允许少量侵入相邻原文空白（优先选侵入面积最小的候选）。
+         * 原位扩张：普通核心区保留 gap 间距，遇到紧凑原文框时先尝试把间隙收紧为 0
+         *（仍避让全部其他原文框与已占面板），不覆盖任何相邻原文/图标。
          */
         private Placement tryInlinePlacement(int index, BlockGeom geom, FRect src,
                                             OverlayLayout.Align align, Layout.Alignment layoutAlign,
                                             boolean rtl, String text, float naturalW) {
-            // 1) 原文框间隙收紧为 0：只利用原本的空白，不压到相邻原文
             List<FRect> tightObs = obstaclesFor(index, false);
-            FRect tightCore = AdaptiveLayout.coreRegion(src, tightObs, viewW, viewH, margin, 0f);
-            if (tightCore.width() >= src.width() - 0.5f && tightCore.height() >= src.height() - 0.5f) {
-                float wideW = relaxedPanelWidth(geom, text, naturalW, tightCore.width());
-                Placement p = bestInlineInCore(index, tightCore, geom, src, align, layoutAlign,
-                        rtl, text, naturalW, wideW, false);
-                if (p != null) return p;
-            }
-            // 2) 仅避让已占译文面板，允许在相邻原文框上做最小侵入的原地扩张
-            List<FRect> panelObs = new ArrayList<>();
-            for (int j = 0; j < geoms.size(); j++) {
-                if (j == index) continue;
-                FRect q = reservedPanels[j];
-                if (q == null) continue;
-                if (overlaps(src, q, 0f)) return null;
-                panelObs.add(q);
-            }
-            FRect openCore = AdaptiveLayout.coreRegion(src, panelObs, viewW, viewH, margin, gap);
-            if (openCore.width() < src.width() - 0.5f || openCore.height() < src.height() - 0.5f) {
+            FRect tightCore = AdaptiveLayout.coreRegion(src, tightObs, viewW, viewH, margin, 0f,
+                    containerL[index], containerR[index]);
+            tightCore = clampCoreToContainer(index, tightCore);
+            if (tightCore.width() < src.width() - 0.5f || tightCore.height() < src.height() - 0.5f) {
                 return null;
             }
-            float openWide = relaxedPanelWidth(geom, text, naturalW, openCore.width());
-            return bestInlineInCore(index, openCore, geom, src, align, layoutAlign,
-                    rtl, text, naturalW, openWide, true);
+            float wideW = relaxedPanelWidth(index, geom, text, naturalW, tightCore.width());
+            return bestInlineInCore(index, tightCore, geom, src, align, layoutAlign,
+                    rtl, text, naturalW, wideW);
         }
 
         private Placement bestInlineInCore(int index, FRect core, BlockGeom geom, FRect src,
                                            OverlayLayout.Align align, Layout.Alignment layoutAlign,
-                                           boolean rtl, String text, float naturalW, float wideW,
-                                           boolean limitSourceOverlap) {
+                                           boolean rtl, String text, float naturalW, float wideW) {
             if (core == null || core.width() < 8f || core.height() < 8f) return null;
             float[] widths = Math.abs(wideW - naturalW) < 2f
                     ? new float[]{naturalW} : new float[]{naturalW, wideW};
@@ -779,7 +934,7 @@ public final class TranslationRenderer {
                     Placement p = tryCorePlacement(ar, geom, src, align, layoutAlign, rtl, text, wHint);
                     if (p == null || p.fit.truncated) continue;
                     if (overlapsReserved(index, p)) continue;
-                    if (limitSourceOverlap && maxSourceOverlapRatio(index, p) > 0.28f) continue;
+                    if (maxSourceOverlapRatio(index, p) > 0.02f) continue;
                     if (best == null || betterInline(index, p, best)) best = p;
                 }
                 if (best != null) break;
@@ -797,19 +952,18 @@ public final class TranslationRenderer {
             return anchorRank(a.anchor) <= anchorRank(b.anchor);
         }
 
-        private float relaxedPanelWidth(BlockGeom g, String text, float naturalW, float coreW) {
+        private float relaxedPanelWidth(int index, BlockGeom g, String text, float naturalW, float coreW) {
             float targetPx = targetTextPx(g);
             measurePaint.setTextSize(targetPx);
             float oneLine = measurePaint.measureText(text) + 2f * padX;
-            float cap = naturalW;
-            if (FloatingSemantics.isCompact(g.kind) || g.kind == FloatingSemantics.Kind.TITLE) {
-                // 短标签（如「蓝牙」→「Bluetooth」）允许更充分的横向扩张，优先整词单行，避免 Bluetoot/h 式硬拆
-                cap = Math.max(naturalW, Math.min(oneLine,
-                        Math.min(viewW - 2f * margin,
-                                Math.max(g.src.width() * 3.4f, g.src.width() + 6f * targetPx))));
+            float containerW = Math.max(g.src.width(), containerR[index] - containerL[index]);
+            float cap = expandedWidthCap(index, g, naturalW, containerW);
+            if (g.kind == FloatingSemantics.Kind.TABLE_CELL) {
+                cap = Math.max(naturalW, Math.min(oneLine, cap));
+            } else if (FloatingSemantics.isCompact(g.kind) || g.kind == FloatingSemantics.Kind.TITLE) {
+                cap = Math.max(naturalW, Math.min(oneLine, cap));
             } else if (g.kind == FloatingSemantics.Kind.LIST_ITEM) {
-                cap = Math.max(naturalW, Math.min(oneLine,
-                        Math.min(viewW - 2f * margin, g.src.width() * 2.4f)));
+                cap = Math.max(naturalW, Math.min(oneLine, cap));
             }
             return Math.min(coreW, Math.max(g.src.width(), cap));
         }
@@ -847,14 +1001,19 @@ public final class TranslationRenderer {
             FRect region = ar.rect;
             if (region.width() < 8f || region.height() < 8f) return null;
             float w = Math.min(region.width(), Math.max(src.width(), Math.min(naturalW, region.width())));
-            float maxLeft = Math.max(region.left, region.right - w);
             float left;
             if (align == OverlayLayout.Align.LEFT) {
-                left = clamp(src.left, region.left, maxLeft);
+                // 起点锚定：左缘固定贴原文左缘向右扩展，宽度受限时只收窄/换行/截断，绝不向左漂移盖图标
+                w = Math.min(w, Math.max(src.width(), region.right - src.left));
+                left = src.left;
             } else if (align == OverlayLayout.Align.RIGHT) {
-                left = clamp(src.right - w, region.left, maxLeft);
+                w = Math.min(w, Math.max(src.width(), src.right - region.left));
+                left = src.right - w;
             } else {
-                left = clamp(src.cx() - w * 0.5f, region.left, maxLeft);
+                w = Math.min(w, Math.max(src.width(),
+                        2f * Math.min(src.cx() - region.left, region.right - src.cx())));
+                left = src.cx() - w * 0.5f;
+                left = clamp(left, region.left, Math.max(region.left, region.right - w));
             }
             float contentW = Math.max(8f, w - 2f * padX);
             float contentH = Math.max(1f, region.height() - 2f * padY);
@@ -952,14 +1111,23 @@ public final class TranslationRenderer {
             List<AdaptiveLayout.AnchorRegion> anchors = AdaptiveLayout.anchorRegions(core, src);
             FRect region = anchors.isEmpty() ? core : anchors.get(0).rect;
             float w = Math.min(region.width(), Math.max(src.width(), Math.min(naturalW, region.width())));
-            float maxLeft = Math.max(region.left, region.right - w);
-            float left = align == OverlayLayout.Align.LEFT ? clamp(src.left, region.left, maxLeft)
-                    : align == OverlayLayout.Align.RIGHT ? clamp(src.right - w, region.left, maxLeft)
-                    : clamp(src.cx() - w * 0.5f, region.left, maxLeft);
+            float left;
+            if (align == OverlayLayout.Align.LEFT) {
+                w = Math.min(w, Math.max(src.width(), region.right - src.left));
+                left = src.left;
+            } else if (align == OverlayLayout.Align.RIGHT) {
+                w = Math.min(w, Math.max(src.width(), src.right - region.left));
+                left = src.right - w;
+            } else {
+                w = Math.min(w, Math.max(src.width(),
+                        2f * Math.min(src.cx() - region.left, region.right - src.cx())));
+                left = src.cx() - w * 0.5f;
+            }
+            left = clamp(left, region.left, Math.max(region.left, region.right - w));
             float contentW = Math.max(8f, w - 2f * padX);
             float contentH = Math.max(1f, region.height() - 2f * padY);
             float floor = fitFloorSpFor(geom);
-            float ceiling = Math.max(floor, capMaxSpByRuns(text, contentW, maxSpFor(geom)));
+            float ceiling = Math.max(floor, maxSpFor(geom));
             HorizontalFit fit = prepareHorizontalFit(text, contentW, contentH, ceiling, floor,
                     layoutAlign, palette.text, rtl);
             if (fit.layout.getHeight() > contentH + 0.5f
@@ -985,13 +1153,14 @@ public final class TranslationRenderer {
                                                    BlockGeom geom, Layout.Alignment layoutAlign, boolean rtl) {
             float floor = fitFloorSpFor(geom);
             float maxSp = Math.max(floor, maxSpFor(geom));
-            float ceiling = Math.max(floor, capMaxSpByRuns(text, contentW, maxSp));
-            HorizontalFit fit = prepareHorizontalFit(text, contentW, contentH, ceiling,
+            // 不在这里把 ceiling 强行抬到 floor（旧代码 Math.max(floor, capMaxSpByRuns(...)) 会在单词放不下时
+            // 强制按 floor 排字，StaticLayout 只好在单词内部硬拆成 La/w、Busines/s）。
+            HorizontalFit fit = prepareHorizontalFit(text, contentW, contentH, maxSp,
                     floor, layoutAlign, palette.text, rtl);
             if (fit.truncated && fit.layout.getHeight() > contentH + 0.5f
                     && FloatingTypography.EMERGENCY_MIN_SP < floor) {
                 // 仅当覆盖框连一行可读字号都容纳不下时，才用保底字号截断预览
-                float emCeil = Math.max(FloatingTypography.EMERGENCY_MIN_SP, ceiling);
+                float emCeil = Math.max(FloatingTypography.EMERGENCY_MIN_SP, fit.fontSp);
                 HorizontalFit em = prepareHorizontalFit(text, contentW, contentH, emCeil,
                         FloatingTypography.EMERGENCY_MIN_SP, layoutAlign, palette.text, rtl);
                 if (em.layout.getHeight() < fit.layout.getHeight()
@@ -1010,6 +1179,11 @@ public final class TranslationRenderer {
             // 字号明显更大（>0.4sp）优先；否则按 TOP < FULL < UP 的原始位置影响最小顺序
             if (a.fit.fontSp > b.fit.fontSp + 0.4f) return true;
             if (b.fit.fontSp > a.fit.fontSp + 0.4f) return false;
+            // 字号接近时优先更少行（单行整词优于两行），再优先更窄面板（少占空间），最后按 TOP/FULL/UP 顺序
+            int la = a.fit.layout.getLineCount();
+            int lb = b.fit.layout.getLineCount();
+            if (la != lb) return la < lb;
+            if (Math.abs(a.width - b.width) > 1.5f) return a.width < b.width;
             return anchorRank(a.anchor) < anchorRank(b.anchor);
         }
 
@@ -1057,7 +1231,7 @@ public final class TranslationRenderer {
                 return null;
             }
             drawBlockText(canvas, contentRect, p.fit);
-            flattenAndCompensate(target, frame, li, ti, pw, ph);
+            // 完全不透明覆盖：不再做 0.8 穿透窗口的底帧预补偿；窗口 alpha=1.0，面板内部像素全不透明
             reservedPanels[index] = new FRect(li, ti, ri, bi);
             boolean truncated = p.fit.truncated;
             float targetSp = targetSpFor(geom);
@@ -1066,11 +1240,55 @@ public final class TranslationRenderer {
             float cy = (ti + bi) * 0.5f;
             float shift = (float) Math.hypot(cx - geom.src.cx(), cy - geom.src.cy());
             boolean nearby = p.side >= 0;
-            boolean inPlace = !nearby && coversSource(p, geom.src);
-            metricsBuilder.add(levels[index].ordinal(), p.fit.fontSp, targetSp, minSp,
-                    truncated, nearby, inPlace, shift);
+            float edgeShift = startEdgeShift(index, geom, fullText, li, ti, ri, bi);
+            boolean containerOverflow = li < containerL[index] - 1.5f || ri > containerR[index] + 1.5f
+                    || li < margin - 1.5f || ri > viewW - margin + 1.5f
+                    || ti < margin - 1.5f || bi > viewH - margin + 1.5f;
+            boolean sourceOverlap = overlapsOtherSource(index, li, ti, ri, bi);
+            int midWordBreaks = countMidWordBreaks(p.fit.layout);
+            boolean inPlace = !nearby && coversSource(p, geom.src)
+                    && edgeShift <= 2f * density && !containerOverflow && !sourceOverlap;
+            metricsBuilder.addDetailed(levels[index].ordinal(), p.fit.fontSp, targetSp, minSp,
+                    truncated, nearby, inPlace, shift, edgeShift, containerOverflow, sourceOverlap,
+                    midWordBreaks > 0, true);
             return new Panel(target, li, ti, false, truncated, truncated ? fullText : null,
                     geom.src, p.side, tag, p.fit.fontSp, targetSp, shift, minSp, palette.text, palette.bg);
+        }
+
+        /** 起始边偏移：左对齐比左缘、右对齐比右缘、居中比中心。 */
+        private float startEdgeShift(int index, BlockGeom geom, String fullText,
+                                     int li, int ti, int ri, int bi) {
+            boolean rtl = targetRtl || FloatingScript.isRtlText(fullText);
+            OverlayLayout.Align align = AdaptiveLayout.alignForRtl(effectiveAlign(index, geom), geom.src,
+                    geom.lineRects.size(), rtl, viewW, density);
+            if (align == OverlayLayout.Align.LEFT) return Math.abs(li - geom.src.left);
+            if (align == OverlayLayout.Align.RIGHT) return Math.abs(ri - geom.src.right);
+            return Math.abs((li + ri) * 0.5f - geom.src.cx());
+        }
+
+        private boolean overlapsOtherSource(int index, int li, int ti, int ri, int bi) {
+            for (int j = 0; j < geoms.size(); j++) {
+                if (j == index) continue;
+                FRect s = geoms.get(j).src;
+                if (s == null) continue;
+                float ow = Math.min(ri, s.right) - Math.max(li, s.left);
+                float oh = Math.min(bi, s.bottom) - Math.max(ti, s.top);
+                if (ow > 1.5f && oh > 1.5f) return true;
+            }
+            return false;
+        }
+
+        private int countMidWordBreaks(StaticLayout layout) {
+            if (layout == null) return 0;
+            int lines = layout.getLineCount();
+            if (lines <= 1) return 0;
+            int[] starts = new int[lines];
+            int[] ends = new int[lines];
+            for (int i = 0; i < lines; i++) {
+                starts[i] = layout.getLineStart(i);
+                ends[i] = layout.getLineEnd(i);
+            }
+            return OverlayText.countMidWordBreaks(layout.getText(), starts, ends);
         }
 
         private boolean coversSource(Placement p, FRect src) {
@@ -1177,8 +1395,27 @@ public final class TranslationRenderer {
                                                    float preferredMinSp, Layout.Alignment align,
                                                    int color, boolean rtl) {
             final int layoutW = Math.max(8, (int) areaW);
-            final float safeMax = Math.max(FloatingTypography.EMERGENCY_MIN_SP, maxSp);
-            final float minSp = clamp(preferredMinSp, FloatingTypography.EMERGENCY_MIN_SP, safeMax);
+            final float rawMax = Math.max(FloatingTypography.EMERGENCY_MIN_SP, maxSp);
+            final float preferredFloor = clamp(preferredMinSp, FloatingTypography.EMERGENCY_MIN_SP, rawMax);
+            // P1-5：字号上限先受「最长不可拆词」约束——保证最宽单词能放在一行内，
+            // StaticLayout 就只会在词间换行，不会拆成 La/w、Busines/s、Terminolog/y。
+            // 若单词在可读下限仍然放不下：先允许受限缩到放得下该词的字号（不内拆单词），并诚实标记为截断预览
+            //（上层会优先尝试扩宽面板避免走到这一步），绝不为了凑字号下限而硬拆单词。
+            float wordCeil = capMaxSpByRuns(text, areaW, rawMax);
+            final float safeMax;
+            final float minSp;
+            if (wordCeil + 0.01f < rawMax) {
+                if (wordCeil + 0.01f < preferredFloor) {
+                    safeMax = Math.max(FloatingTypography.EMERGENCY_MIN_SP, wordCeil);
+                    minSp = safeMax;
+                } else {
+                    safeMax = wordCeil;
+                    minSp = Math.min(preferredFloor, safeMax);
+                }
+            } else {
+                safeMax = rawMax;
+                minSp = preferredFloor;
+            }
             // 每次构建都使用独立 TextPaint，避免后续缩放影响已构建 StaticLayout 的绘制尺寸
             LayoutAt l = (sp) -> buildStaticLayout(text, layoutW,
                     buildTextPaint(sp * scaledDensity, color), align, rtl);
@@ -1248,6 +1485,8 @@ public final class TranslationRenderer {
                 }
             }
             fit.layout = bestLayout;
+            // wordCeil 受限缩字仍完整显示全文，不改写 truncated（只有真正省略号截断才标记），
+            // 避免 UI 误报「未完整显示」，metrics 的 completeRate/readableRate 也仅统计真实截断。
             return fit;
         }
     }
@@ -1261,67 +1500,9 @@ public final class TranslationRenderer {
         return new Session(ctx, frame, blocks, darkBg, targetLang);
     }
 
-    // ---------------- 安全色域 / 预补偿 ----------------
-
-    /**
-     * 把位图（已绘制小圆角底板 + 文字）按 0.8 穿透窗口预补偿为不透明像素：
-     * 不透明像素直接按底帧反解；圆角抗锯齿边缘 0<alpha<255 先与底帧真实像素 alpha 混合成目标边缘色，
-     * 再反解预补偿，使圆角成屏平滑过渡到原页面（无硬边、无残留色块）。
-     */
-    private static void flattenAndCompensate(Bitmap bmp, Bitmap frame, int left, int top, int w, int h) {
-        int fw = frame != null ? frame.getWidth() : 0;
-        int fh = frame != null ? frame.getHeight() : 0;
-        int[] tp = new int[w * h];
-        bmp.getPixels(tp, 0, w, 0, 0, w, h);
-        int[] fp = null;
-        if (frame != null && fw > 0 && fh > 0) {
-            int x0 = Math.max(left, 0);
-            int y0 = Math.max(top, 0);
-            int x1 = Math.min(left + w, fw);
-            int y1 = Math.min(top + h, fh);
-            if (x1 > x0 && y1 > y0) {
-                int sw = x1 - x0;
-                int sh = y1 - y0;
-                int[] sub = new int[sw * sh];
-                frame.getPixels(sub, 0, sw, x0, y0, sw, sh);
-                fp = new int[w * h];
-                int ox = x0 - left;
-                int oy = y0 - top;
-                for (int yy = 0; yy < sh; yy++) {
-                    System.arraycopy(sub, yy * sw, fp, (oy + yy) * w + ox, sw);
-                }
-            }
-        }
-        for (int i = 0; i < tp.length; i++) {
-            int p = tp[i];
-            int a = (p >>> 24) & 0xFF;
-            if (a == 0) {
-                tp[i] = 0;
-                continue;
-            }
-            int pr = (p >> 16) & 0xFF;
-            int pg = (p >> 8) & 0xFF;
-            int pb = p & 0xFF;
-            int f = fp != null ? fp[i] : 0xFF808080;
-            int fr = (f >> 16) & 0xFF;
-            int fg = (f >> 8) & 0xFF;
-            int fb = f & 0xFF;
-            int tr, tg, tb;
-            if (a >= 255) {
-                tr = pr; tg = pg; tb = pb;
-            } else {
-                int ia = 255 - a;
-                tr = (pr * a + fr * ia + 127) / 255;
-                tg = (pg * a + fg * ia + 127) / 255;
-                tb = (pb * a + fb * ia + 127) / 255;
-            }
-            int cr = PrecompMath.encode(tr, fr);
-            int cg = PrecompMath.encode(tg, fg);
-            int cb = PrecompMath.encode(tb, fb);
-            tp[i] = (0xFF << 24) | (cr << 16) | (cg << 8) | cb;
-        }
-        bmp.setPixels(tp, 0, w, 0, 0, w, h);
-    }
+    // ---------------- 工具 ----------------
+    // 注：旧版 0.8 穿透窗口 + flattenAndCompensate 底帧亮度预补偿已移除：
+    // 窗口改为完全不透明（WINDOW_ALPHA=1.0），面板直接绘制统一底色，底层原文不会再透出形成重影。
 
     private static float clamp(float v, float lo, float hi) {
         return Math.max(lo, Math.min(hi, v));

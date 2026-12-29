@@ -74,6 +74,7 @@ public final class OcrBlockGrouper {
                 lines.add(new OcrLine(t, l.confidence, l.rect.left, l.rect.top, l.rect.width(), l.rect.height()));
             }
         }
+        lines = dropIconGlyphNoise(lines);
         lines = mergeSameLineFragments(lines);
         Collections.sort(lines, new Comparator<OcrLine>() {
             @Override
@@ -110,6 +111,44 @@ public final class OcrBlockGrouper {
             }
         }
         return blocks;
+    }
+
+    /**
+     * 过滤图标误识别噪声：WLAN 等系统图标常被 OCR 认成一个低置信度的孤立汉字（实测把 Wi‑Fi 图标认成「川」，
+     * 随后与同行 SSID 合并翻译成 "CHUAN CMCC-…"）。规则保守：仅删「单汉字 + 置信度 < 0.93 + 同一行紧邻
+     * 另一条高置信度多字符文本」的行，不误伤正常短标签。
+     */
+    private static List<OcrLine> dropIconGlyphNoise(List<OcrLine> lines) {
+        if (lines == null || lines.size() < 2) return lines;
+        List<OcrLine> out = new ArrayList<>(lines.size());
+        for (int i = 0; i < lines.size(); i++) {
+            OcrLine a = lines.get(i);
+            String s = a.text == null ? "" : a.text.trim();
+            if (s.codePointCount(0, s.length()) == 1 && isHan(s.codePointAt(0))
+                    && a.confidence < 0.93f && hasStrongSameRowNeighbor(a, lines)) {
+                continue;
+            }
+            out.add(a);
+        }
+        return out;
+    }
+
+    private static boolean isHan(int cp) {
+        return Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN;
+    }
+
+    private static boolean hasStrongSameRowNeighbor(OcrLine a, List<OcrLine> lines) {
+        float hA = Math.max(1f, a.rect.height());
+        for (OcrLine b : lines) {
+            if (b == a) continue;
+            String bs = b.text == null ? "" : b.text.trim();
+            if (bs.length() < 2 || b.confidence < 0.97f) continue;
+            float maxH = Math.max(hA, Math.max(1f, b.rect.height()));
+            if (Math.abs(a.rect.cy() - b.rect.cy()) > 0.45f * maxH) continue;
+            float gap = Math.max(b.rect.left - a.rect.right, a.rect.left - b.rect.right);
+            if (gap <= 2.5f * maxH) return true;
+        }
+        return false;
     }
 
     /**

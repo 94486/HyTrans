@@ -105,8 +105,21 @@ public final class AdaptiveLayout {
      */
     public static FRect coreRegion(FRect src, List<FRect> obstacles, float viewW, float viewH,
                                    float margin, float gap) {
-        float minX = margin;
-        float maxX = Math.max(margin, viewW - margin);
+        return coreRegion(src, obstacles, viewW, viewH, margin, gap, margin, viewW - margin);
+    }
+
+    /**
+     * 列/分栏受限版核心区：水平扩展限制在 [boundL, boundR]，竖向避让也只考虑与该列横向相交的障碍。
+     * 否则其他分栏里恰好同高的块会挡住本栏块的上下扩展，导致本栏译文被迫缩字或截断。
+     */
+    public static FRect coreRegion(FRect src, List<FRect> obstacles, float viewW, float viewH,
+                                   float margin, float gap, float boundL, float boundR) {
+        float minX = Math.max(margin, Math.min(boundL, src.left));
+        float maxX = Math.min(Math.max(margin, viewW - margin), Math.max(boundR, src.right));
+        if (maxX < minX + 2f) {
+            minX = margin;
+            maxX = Math.max(margin, viewW - margin);
+        }
         float minY = margin;
         float maxY = Math.max(margin, viewH - margin);
         float l = clamp(src.left, minX, maxX);
@@ -275,6 +288,64 @@ public final class AdaptiveLayout {
             if (dedup.size() >= 24) break;
         }
         return dedup;
+    }
+
+    /**
+     * 估算每个原文块的列/分栏容器水平边界 {@code [left, right]}：
+     * 在扫描全屏所有原文块的占用桶后，找出「空的竖向通道」（两侧都有内容、宽度 ≥ minGutterPx 的连续空列），
+     * 把块限制在其所在栏内，避免译文面板越过分栏线/卡片边界侵占相邻栏。
+     * 单栏页面（右侧空白后没有其它内容）不会产生内部通道，边界保持 [margin, viewW-margin]。
+     */
+    public static float[][] columnBounds(List<FRect> srcs, float viewW, float margin, float minGutterPx) {
+        int n = srcs == null ? 0 : srcs.size();
+        float[][] out = new float[n][2];
+        float safeW = Math.max(1f, viewW);
+        for (int i = 0; i < n; i++) {
+            out[i][0] = margin;
+            out[i][1] = Math.max(margin, safeW - margin);
+        }
+        if (n == 0) return out;
+        float bucket = Math.max(2f, safeW / 512f);
+        int nb = Math.max(1, (int) Math.ceil(safeW / bucket));
+        boolean[] occ = new boolean[nb];
+        for (FRect r : srcs) {
+            if (r == null || r.width() <= 0f) continue;
+            int a = Math.max(0, (int) Math.floor(r.left / bucket));
+            int b = Math.min(nb - 1, (int) Math.floor(Math.max(r.left, r.right - 0.01f) / bucket));
+            for (int k = a; k <= b; k++) occ[k] = true;
+        }
+        List<float[]> gutters = new ArrayList<>();
+        int i = 0;
+        while (i < nb) {
+            if (occ[i]) { i++; continue; }
+            int j = i;
+            while (j < nb && !occ[j]) j++;
+            float gL = i * bucket;
+            float gR = Math.min(safeW, j * bucket);
+            // 只认内部通道：左右两侧都必须有内容，避免把页面右侧大片留白当成分栏
+            if (i > 0 && j < nb && (gR - gL) >= minGutterPx) {
+                gutters.add(new float[]{gL, gR});
+            }
+            i = j;
+        }
+        if (gutters.isEmpty()) return out;
+        for (int k = 0; k < n; k++) {
+            FRect r = srcs.get(k);
+            if (r == null) continue;
+            float l = margin;
+            float rr = Math.max(margin, safeW - margin);
+            for (float[] g : gutters) {
+                if (r.right <= g[0] + 0.5f) {
+                    rr = Math.min(rr, g[0]);
+                } else if (r.left >= g[1] - 0.5f) {
+                    l = Math.max(l, g[1]);
+                }
+            }
+            // 容器边界必须始终包住原块
+            out[k][0] = Math.min(l, r.left);
+            out[k][1] = Math.max(rr, r.right);
+        }
+        return out;
     }
 
     /**

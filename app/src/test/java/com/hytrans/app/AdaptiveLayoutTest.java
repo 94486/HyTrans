@@ -115,10 +115,10 @@ public class AdaptiveLayoutTest {
         assertEquals(16f, FloatingTypography.consensusSp(16f, 18f, new float[0], 9.5f), 0.001f);
         assertEquals(14.04f, FloatingTypography.consensusSp(14.04f, 18f,
                 new float[]{10f, 10f, 10f}, 9.5f), 0.001f);
-        // 同级排版收缩下限 = max(类型下限, 同级共识 * 0.90)，不会静默缩成一半大小
-        assertEquals(16.2f, FloatingTypography.peerFitFloorSp(18f, 9.5f), 0.001f);
+        // 同级排版收缩下限 = max(类型下限, 同级共识 * 0.95)，同级字号差 ≤5%，不会静默缩成一半大小
+        assertEquals(17.1f, FloatingTypography.peerFitFloorSp(18f, 9.5f), 0.001f);
         assertEquals(8.5f, FloatingTypography.peerFitFloorSp(8.5f, 8.5f), 0.001f);
-        assertEquals(13.5f, FloatingTypography.peerFitFloorSp(15f, 9.5f), 0.001f);
+        assertEquals(14.25f, FloatingTypography.peerFitFloorSp(15f, 9.5f), 0.001f);
     }
 
     // ---------------- 优先级 ----------------
@@ -210,6 +210,22 @@ public class AdaptiveLayoutTest {
         FRect core = AdaptiveLayout.coreRegion(src, obs, 1000f, 2000f, 4f, 2f);
         assertTrue(core.width() >= src.width());
         assertTrue(core.left <= src.left && core.right >= src.right);
+    }
+
+    @Test
+    public void coreRegion_boundedByColumnIgnoresOtherColumnObstacle() {
+        // 左栏同高下方块不应挡住右栏块向下扩展（实测导致右栏小标题被压到 56px 高而缩字截断）
+        FRect src = new FRect(1332, 833, 1555, 888);
+        List<FRect> obs = Arrays.asList(
+                new FRect(296, 896, 464, 964),    // 左栏块，横向不相交
+                new FRect(1434, 984, 1746, 1036) // 同栏下方块
+        );
+        FRect core = AdaptiveLayout.coreRegion(src, obs, 3200f, 2000f, 6f, 4f, 1320f, 3100f);
+        assertEquals(980f, core.bottom, 0.01f);
+        assertTrue(core.top <= src.top);
+        // 无分栏约束时会被左栏块卡在 892，验证新旧行为差异
+        FRect unbounded = AdaptiveLayout.coreRegion(src, obs, 3200f, 2000f, 6f, 4f);
+        assertEquals(892f, unbounded.bottom, 0.01f);
     }
 
     @Test
@@ -324,6 +340,36 @@ public class AdaptiveLayoutTest {
         assertTrue(regions.isEmpty());
         assertTrue(AdaptiveLayout.nearbyRegions(null, null, new float[]{10f}, 1000, 2000, 4, 2, 500).isEmpty());
         assertTrue(AdaptiveLayout.nearbyRegions(src, Collections.emptyList(), new float[0], 1000, 2000, 4, 2, 500).isEmpty());
+    }
+
+    // ---------------- 分栏容器边界 ----------------
+
+    @Test
+    public void columnBounds_dualPaneClampsEachPaneAndSinglePaneStaysFullWidth() {
+        // 双栏：左栏 [40..900]，右栏 [1300..2950]，中间空通道 [900..1300]
+        List<FRect> dual = Arrays.asList(
+                new FRect(40, 100, 400, 140), new FRect(300, 300, 900, 340),
+                new FRect(1300, 100, 2950, 150), new FRect(1500, 400, 2400, 450));
+        float[][] cb = AdaptiveLayout.columnBounds(dual, 3200f, 16f, 160f);
+        for (int i = 0; i < 2; i++) {
+            assertTrue(cb[i][0] <= dual.get(i).left);
+            assertTrue(cb[i][1] >= dual.get(i).right);
+            assertTrue("left pane right=" + cb[i][1] + " must not cross gutter", cb[i][1] <= 1300f);
+        }
+        for (int i = 2; i < 4; i++) {
+            assertTrue("right pane left=" + cb[i][0] + " must stay right of gutter", cb[i][0] >= 900f);
+            assertTrue(cb[i][1] >= dual.get(i).right);
+        }
+        // 单栏（右侧没有内容）不会把右侧留白识别成内部通道
+        List<FRect> single = Arrays.asList(
+                new FRect(40, 100, 400, 140), new FRect(40, 300, 700, 340));
+        float[][] sb = AdaptiveLayout.columnBounds(single, 3200f, 16f, 160f);
+        for (int i = 0; i < 2; i++) {
+            assertEquals(16f, sb[i][0], 0.01f);
+            assertEquals(3184f, sb[i][1], 0.01f);
+        }
+        // 边界始终包住原块
+        assertTrue(cb[0][0] <= dual.get(0).left && cb[0][1] >= dual.get(0).right);
     }
 
     // ---------------- RTL 对齐 ----------------

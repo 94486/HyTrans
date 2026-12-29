@@ -188,7 +188,7 @@ public class FloatingLayoutRegressionTest {
 
     @Test
     public void metrics_peerSpreadPenalizesMixedSizesWithinSameLevel() {
-        // 同级字号相近：正文级 17.2/18、标题级 22/23 → 最大相对差 <= 10%，门禁通过
+        // 同级字号相近：正文级 17.2/18、标题级 22/23 → 最大相对差 4.4% ≤5%，门禁通过
         FloatingLayoutMetrics.Builder good = new FloatingLayoutMetrics.Builder();
         good.add(FloatingTypography.Level.BODY.ordinal(), 17.2f, 18f, 9.5f, false, false, 0f);
         good.add(FloatingTypography.Level.BODY.ordinal(), 18f, 18f, 9.5f, false, false, 0f);
@@ -211,6 +211,124 @@ public class FloatingLayoutRegressionTest {
         assertEquals(0f, bs.nearbyRate(), 0.001f);
         assertTrue(bs.peerSpread > 0.30f);
         assertFalse(FloatingLayoutMetrics.passesRegressionGate(bs));
+    }
+
+    @Test
+    public void metrics_strictGateRejectsEdgeShiftOverflowOverlapWordBreakTransparencySlow() {
+        FloatingLayoutMetrics.Snapshot good = strictGoodSnapshot();
+        assertEquals(0f, good.maxEdgeShiftPx, 0.001f);
+        assertEquals(0, good.containerOverflow);
+        assertEquals(0, good.sourceOverlap);
+        assertEquals(0, good.midWordBreak);
+        assertEquals(1f, good.opaqueRate(), 0.001f);
+        assertEquals(1f, good.windowAlpha, 0.001f);
+        assertEquals(100L, good.layoutMs);
+        assertTrue(good.toJson().contains("\"maxEdgeShiftPx\":0.0"));
+        assertTrue(good.toJson().contains("\"windowAlpha\":1.000"));
+        assertTrue(good.toJson().contains("\"translateMs\":2000"));
+        assertTrue(FloatingLayoutMetrics.passesRegressionGate(good));
+
+        // 起点左右漂移 30px（旧 inPlace 只看盖住原框仍判 true）→ 严格门禁必须拦截
+        FloatingLayoutMetrics.Builder shifted = new FloatingLayoutMetrics.Builder();
+        for (int i = 0; i < 10; i++) {
+            shifted.addDetailed(FloatingTypography.Level.BODY.ordinal(), 18f, 18f, 9.5f,
+                    false, false, true, 10f, i == 0 ? 30f : 0f, false, false, false, true);
+        }
+        FloatingLayoutMetrics.Snapshot ss = shifted.build();
+        assertEquals(1f, ss.inPlaceRate(), 0.001f); // 错误地把漂移块也计入 inPlace（旧口径）
+        assertFalse(FloatingLayoutMetrics.passesRegressionGate(ss));
+
+        // 容器越界 / 压到其他原文 / 词中断行 / 不透明不足 / 窗口 alpha=0.8 / 耗时超限 均单独拦截
+        FloatingLayoutMetrics.Builder overflow = new FloatingLayoutMetrics.Builder();
+        for (int i = 0; i < 10; i++) {
+            overflow.addDetailed(FloatingTypography.Level.BODY.ordinal(), 18f, 18f, 9.5f,
+                    false, false, true, 0f, 0f, i == 0, false, false, true);
+        }
+        assertFalse(FloatingLayoutMetrics.passesRegressionGate(overflow.build()));
+
+        FloatingLayoutMetrics.Builder overlap = new FloatingLayoutMetrics.Builder();
+        for (int i = 0; i < 10; i++) {
+            overlap.addDetailed(FloatingTypography.Level.BODY.ordinal(), 18f, 18f, 9.5f,
+                    false, false, true, 0f, 0f, false, i == 0, false, true);
+        }
+        assertFalse(FloatingLayoutMetrics.passesRegressionGate(overlap.build()));
+
+        FloatingLayoutMetrics.Builder word = new FloatingLayoutMetrics.Builder();
+        for (int i = 0; i < 10; i++) {
+            word.addDetailed(FloatingTypography.Level.BODY.ordinal(), 18f, 18f, 9.5f,
+                    false, false, true, 0f, 0f, false, false, i == 0, true);
+        }
+        FloatingLayoutMetrics.Snapshot ws = word.build();
+        assertEquals(1, ws.midWordBreak);
+        assertFalse(FloatingLayoutMetrics.passesRegressionGate(ws));
+
+        FloatingLayoutMetrics.Builder translucent = new FloatingLayoutMetrics.Builder();
+        for (int i = 0; i < 10; i++) {
+            translucent.addDetailed(FloatingTypography.Level.BODY.ordinal(), 18f, 18f, 9.5f,
+                    false, false, true, 0f, 0f, false, false, false, i != 0);
+        }
+        translucent.setWindowAlpha(0.8f);
+        assertFalse(FloatingLayoutMetrics.passesRegressionGate(translucent.build()));
+
+        FloatingLayoutMetrics.Builder slow = new FloatingLayoutMetrics.Builder();
+        for (int i = 0; i < 10; i++) {
+            slow.addDetailed(FloatingTypography.Level.BODY.ordinal(), 18f, 18f, 9.5f,
+                    false, false, true, 0f, 0f, false, false, false, true);
+        }
+        slow.setTimings(600, 15000, 400);
+        assertFalse(FloatingLayoutMetrics.passesRegressionGate(slow.build()));
+
+        // 同级字号差 >5% 也不再放行
+        FloatingLayoutMetrics.Builder peers = new FloatingLayoutMetrics.Builder();
+        peers.add(FloatingTypography.Level.BODY.ordinal(), 17.0f, 18f, 9.5f, false, false, true, 0f);
+        peers.add(FloatingTypography.Level.BODY.ordinal(), 18f, 18f, 9.5f, false, false, true, 0f);
+        assertFalse(FloatingLayoutMetrics.passesRegressionGate(peers.build()));
+    }
+
+    private static FloatingLayoutMetrics.Snapshot strictGoodSnapshot() {
+        FloatingLayoutMetrics.Builder b = new FloatingLayoutMetrics.Builder();
+        for (int i = 0; i < 10; i++) {
+            b.addDetailed(FloatingTypography.Level.BODY.ordinal(), 17.6f + (i % 2) * 0.4f, 18f, 9.5f,
+                    i == 9, false, true, i == 9 ? 0f : 8f,
+                    0f, false, false, false, true);
+        }
+        b.setWindowAlpha(1f);
+        b.setTimings(300, 2000, 100);
+        return b.build();
+    }
+
+    @Test
+    public void overlayLayout_anchorRectStartsAtSourceEdgeAndNeverDriftsLeft() {
+        FRect src = new FRect(1500f, 600f, 1800f, 650f);
+        FRect left = OverlayLayout.anchorRect(src, OverlayLayout.Align.LEFT, 900f, 1200f, 3100f);
+        assertEquals(1500f, left.left, 0.01f);
+        assertEquals(2400f, left.right, 0.01f);
+        // 右侧空间不足：收窄宽度，左缘仍固定原起点，绝不向左漂移盖住图标/分栏
+        FRect clipped = OverlayLayout.anchorRect(src, OverlayLayout.Align.LEFT, 900f, 1200f, 2100f);
+        assertEquals(1500f, clipped.left, 0.01f);
+        assertEquals(2100f, clipped.right, 0.01f);
+        FRect right = OverlayLayout.anchorRect(src, OverlayLayout.Align.RIGHT, 900f, 300f, 3100f);
+        assertEquals(1800f, right.right, 0.01f);
+        assertEquals(900f, right.left, 0.01f);
+        FRect center = OverlayLayout.anchorRect(src, OverlayLayout.Align.CENTER, 500f, 1000f, 2300f);
+        assertEquals(1650f, (center.left + center.right) * 0.5f, 0.01f);
+        // 屏幕中线附近但不精确居中的右栏列表行，不再被 inferAlign 误判为居中
+        assertEquals(OverlayLayout.Align.LEFT, OverlayLayout.inferAlign(
+                Collections.singletonList(src), 3200f));
+        assertEquals(OverlayLayout.Align.CENTER, OverlayLayout.inferAlign(
+                Collections.singletonList(new FRect(1550f, 100f, 1650f, 140f)), 3200f));
+    }
+
+    @Test
+    public void overlayText_detectsMidWordBreaksOnlyForSplitWords() {
+        // StaticLayout 在单词宽度超过行宽时自动换行：行界两侧都是按词字符且无空白 → 计 1 次
+        assertEquals(1, OverlayText.countMidWordBreaks("Law", new int[]{0, 2}, new int[]{2, 3}));
+        assertEquals(2, OverlayText.countMidWordBreaks("Business", new int[]{0, 4, 7}, new int[]{4, 7, 8}));
+        // wrapBalanced 插入的显式换行 / 正常按词换行（含空格）不算硬拆
+        assertEquals(0, OverlayText.countMidWordBreaks("translate\nthis", new int[]{0, 10}, new int[]{9, 14}));
+        assertEquals(0, OverlayText.countMidWordBreaks("hello world", new int[]{0, 6}, new int[]{5, 11}));
+        // 中文逐字换行不算拉丁词内硬拆
+        assertEquals(0, OverlayText.countMidWordBreaks("悬浮翻译", new int[]{0, 2}, new int[]{2, 4}));
     }
 
     // ---------------- 滚动/内容变化检测回归 ----------------

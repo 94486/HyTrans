@@ -221,6 +221,43 @@ public final class OverlayText {
         return sb.toString();
     }
 
+    /** 拉丁/西里尔等按词断行的文字字符（CJK 逐字换行不算断词）。 */
+    public static boolean isWordLikeChar(char ch) {
+        return Character.isLetterOrDigit(ch) && !isCjk(ch) && ch < 0x2E80;
+    }
+
+    /**
+     * 统计相邻两行之间「单词内部被硬拆」的次数：上一行末与下一行首都是按词文字字符，
+     * 且两者之间没有空白/显式换行（wrapBalanced 插入的 '\n' 属显式换行，不算硬拆）。
+     */
+    public static int countMidWordBreaks(CharSequence text, int[] lineStarts, int[] lineEnds) {
+        if (text == null || lineStarts == null || lineEnds == null) return 0;
+        int n = Math.min(lineStarts.length, lineEnds.length);
+        int count = 0;
+        for (int i = 1; i < n; i++) {
+            int prevStart = lineStarts[i - 1];
+            int prevEnd = Math.min(lineEnds[i - 1], text.length());
+            int nextStart = Math.max(0, lineStarts[i]);
+            int nextEnd = Math.min(lineEnds[i], text.length());
+            if (prevStart < 0 || prevEnd <= prevStart || nextEnd <= nextStart) continue;
+            int p = prevEnd - 1;
+            while (p >= prevStart && Character.isWhitespace(text.charAt(p))) p--;
+            int q = nextStart;
+            while (q < nextEnd && Character.isWhitespace(text.charAt(q))) q++;
+            if (p < prevStart || q >= nextEnd) continue;
+            boolean separated = false;
+            for (int k = p + 1; k < q; k++) {
+                if (Character.isWhitespace(text.charAt(k))) {
+                    separated = true;
+                    break;
+                }
+            }
+            if (separated) continue;
+            if (isWordLikeChar(text.charAt(p)) && isWordLikeChar(text.charAt(q))) count++;
+        }
+        return count;
+    }
+
     /**
      * 按 BreakIterator 的行断规则切出“不可跨行拆分的片段”：西文按单词、CJK 按单字、泰文按词典段。
      * 用于限制最大字号，避免竖向空间富余时把英文长词从中间折断。

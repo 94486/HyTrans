@@ -1,14 +1,14 @@
 # 最终方案与真机验收报告（定版）
 
 > 定版日期：2026-12-28　｜　作者：**略懂的大龙猫**
-> 结论：主应用 **HyTrans 1.12.8**、备选 **VoxTrans 1.7.8**；语音识别默认 **SenseVoice-Small**（中/英/日/韩/粤），可选 **Parakeet TDT 0.6B v3 Q4_K_M** 外语引擎（25 种欧洲语言，自动路由）；**离线模型包策略（APK 轻量不含模型，每个 App 导入一个 FullPack 一次安装全部模型；HyTrans-FullPack / VoxTrans-FullPack）**；**VoxTrans 1.4.x 新增可选 Parakeet QNN（骁龙 HTP v75，CPU 自动兜底），HyTrans 保持原方案不启用 QNN**；**OCR 图片翻译模式（PP-OCRv6 small，RapidOCRLite CPU）** 结果可保存 TXT/MD/DOCX；**悬浮翻译**持续迭代（1.11.0 新增、1.11.1 修复采样越界、1.11.2 文档式原位覆盖、1.11.4 独立子页、1.11.6 统一底色 + 浅/深色 + 长按设置、1.11.7 小圆角 + RTL/优先级碰撞/附近气泡、1.11.9 悬浮按钮重设计、1.11.10 图标安全区与对比度修正、1.11.12 双品牌独立色、1.11.13 Vox 收敛为低饱和雾海蓝，**1.12.0 落地悬浮翻译六项 + 排版质量回归集：语义分类与可读字号下限、归属连线/角标、两次规划替代逐块贪心、两阶段流水线、滚动失效检测；并移除翻译历史、新增原文/译文对照、增强 txt/md/docx（DOCX 样式/表格/页眉页脚保留、双语/仅译文导出、大文件前台任务）、局域网可选 API Key、VoxTrans `/v1/chat/completions` 翻译包装、统一 SSE/错误码与 WebUI 重写，**1.12.1 起悬浮翻译改为三级统一字号 + 同级字号共识与 90% 收缩下限（标题 1.22× / 正文 1.0× / 辅助 0.86×，同级字号相对差 peerSpread ≤ 0.12），解决同层级文字大小参差；1.12.2 修复保底字号绕过同级收缩下限被计为完整展示的问题，真机 peerSpread 0.553 → 0.100；1.12.3~1.12.7 改为原位优先覆盖（移除附近气泡/角标位移路径），三级字号比例收敛为 1.10/1.00/0.92，真机 inPlaceRate=1.000、nearby=0；1.12.8 补齐单字母图标噪声过滤、频段徽标放宽合并与 OCR 框外扩边界**）；**设置页卡片顺序（1.11.5 起）：局域网翻译服务置顶、外观第二，后接离线模型包/模型/语音识别/OCR 模型/推理引擎/关于**；**双品牌视觉（1.11.12 起）：HyTrans 墨玉青（图标绿底 + 圆角方形 H 角标 + 界面 #0B6B59/#16A085），VoxTrans 雾海蓝（图标蓝底 + 圆形 V 角标 + 界面 #1E5F94/#5C9BC8，1.11.13 起低饱和防蓝疲劳），图标底色—界面主色—原生组件同品牌一致**；Qwen3-ASR 经实测后放弃；SenseVoice QNN、RapidOCRLite Vulkan 暂不落地。
+> 结论：主应用 **HyTrans 1.12.9**、备选 **VoxTrans 1.7.9**；语音识别默认 **SenseVoice-Small**（中/英/日/韩/粤），可选 **Parakeet TDT 0.6B v3 Q4_K_M** 外语引擎（25 种欧洲语言，自动路由）；**离线模型包策略（APK 轻量不含模型，每个 App 导入一个 FullPack 一次安装全部模型；HyTrans-FullPack / VoxTrans-FullPack）**；**VoxTrans 1.4.x 新增可选 Parakeet QNN（骁龙 HTP v75，CPU 自动兜底），HyTrans 保持原方案不启用 QNN**；**OCR 图片翻译模式（PP-OCRv6 small，RapidOCRLite CPU）** 结果可保存 TXT/MD/DOCX；**悬浮翻译**持续迭代（1.11.0 新增、1.11.1 修复采样越界、1.11.2 文档式原位覆盖、1.11.4 独立子页、1.11.6 统一底色 + 浅/深色 + 长按设置、1.11.7 小圆角 + RTL/优先级碰撞/附近气泡、1.11.9 悬浮按钮重设计、1.11.10 图标安全区与对比度修正、1.11.12 双品牌独立色、1.11.13 Vox 收敛为低饱和雾海蓝，**1.12.0 落地悬浮翻译六项 + 排版质量回归集：语义分类与可读字号下限、归属连线/角标、两次规划替代逐块贪心、两阶段流水线、滚动失效检测；并移除翻译历史、新增原文/译文对照、增强 txt/md/docx（DOCX 样式/表格/页眉页脚保留、双语/仅译文导出、大文件前台任务）、局域网可选 API Key、VoxTrans `/v1/chat/completions` 翻译包装、统一 SSE/错误码与 WebUI 重写，**1.12.1 起悬浮翻译改为三级统一字号 + 同级字号共识与 90% 收缩下限（标题 1.22× / 正文 1.0× / 辅助 0.86×，同级字号相对差 peerSpread ≤ 0.12），解决同层级文字大小参差；1.12.2 修复保底字号绕过同级收缩下限被计为完整展示的问题，真机 peerSpread 0.553 → 0.100；1.12.3~1.12.7 改为原位优先覆盖（移除附近气泡/角标位移路径），三级字号比例收敛为 1.10/1.00/0.92，真机 inPlaceRate=1.000、nearby=0；1.12.8 补齐单字母图标噪声过滤、频段徽标放宽合并与 OCR 框外扩边界**）；**设置页卡片顺序（1.11.5 起）：局域网翻译服务置顶、外观第二，后接离线模型包/模型/语音识别/OCR 模型/推理引擎/关于**；**双品牌视觉（1.11.12 起）：HyTrans 墨玉青（图标绿底 + 圆角方形 H 角标 + 界面 #0B6B59/#16A085），VoxTrans 雾海蓝（图标蓝底 + 圆形 V 角标 + 界面 #1E5F94/#5C9BC8，1.11.13 起低饱和防蓝疲劳），图标底色—界面主色—原生组件同品牌一致**；Qwen3-ASR 经实测后放弃；SenseVoice QNN、RapidOCRLite Vulkan 暂不落地。
 
 ## 1. 定版产物
 
 | 应用 | 包名 | 版本 | 模型 | APK | SHA-256 |
 |---|---|---|---|---|---|
-| **HyTrans 离线翻译** | `com.hytrans.app` | 1.12.8 (versionCode 64) | 轻量 APK（无模型）；导入 `HyTrans-FullPack-1.0.0.zip`（Hy-MT3 + SenseVoice + OCR + Parakeet CPU） | `dist/HyTrans-1.12.8-debug.apk` | `9e4b8aacbb7f99bd37b70cef801ca54e7b0ab701c0d254eeaa9dad93ec64fccb` |
-| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.7.8 (versionCode 54) | 轻量 APK（含 QNN 运行库，无模型）；导入 `VoxTrans-FullPack-1.0.0.zip`（VoxNexus + SenseVoice + OCR + Parakeet CPU + Parakeet QNN 条件文件） | `dist/VoxTrans-1.7.8-debug.apk` | `a44478f1e8e9878414d147ce021473f993863db785db9700ac99d557c40bafb2` |
+| **HyTrans 离线翻译** | `com.hytrans.app` | 1.12.9 (versionCode 65) | 轻量 APK（无模型）；导入 `HyTrans-FullPack-1.0.0.zip`（Hy-MT3 + SenseVoice + OCR + Parakeet CPU） | `dist/HyTrans-1.12.8-debug.apk` | `9e4b8aacbb7f99bd37b70cef801ca54e7b0ab701c0d254eeaa9dad93ec64fccb` |
+| **VoxTrans 离线翻译** | `com.hytrans.vox` | 1.7.9 (versionCode 55) | 轻量 APK（含 QNN 运行库，无模型）；导入 `VoxTrans-FullPack-1.0.0.zip`（VoxNexus + SenseVoice + OCR + Parakeet CPU + Parakeet QNN 条件文件） | `dist/VoxTrans-1.7.8-debug.apk` | `a44478f1e8e9878414d147ce021473f993863db785db9700ac99d557c40bafb2` |
 
 - 两个 APK 均已通过 `zipalign -c -P 16 4` 校验，并使用同一 `keystore/debug.keystore` 调试签名，可同时安装在同一台设备。
 - 2026-12-26：悬浮翻译版本（HyTrans 1.11.0 / VoxTrans 1.6.0）新增功能，随后 1.11.1 / 1.6.1 修复 `sampleBackground` 采样坐标数组越界（24 容量写 40 点导致 `悬浮翻译失败：length=24; index=24`）；随后 1.11.2 / 1.6.2 将悬浮翻译渲染与段落分组改为文档/阅读式原位覆盖（参考 PlayTranslate），1.11.3 / 1.6.3 换用龙猫气泡 + 右下角字幕 H/V 自适应图标，1.11.4 / 1.6.4 把悬浮翻译入口提升为与「图片 OCR」平级的独立子页（三段切换 + 共享语言卡），1.11.5 / 1.6.5 将设置页「局域网翻译服务」置顶、「外观」放第二，1.11.6 / 1.6.6 悬浮翻译统一底色并支持浅/深色切换、长按悬浮球打开设置、字号按整屏基准协调并适配覆盖区域，1.11.7 / 1.6.7 将悬浮译文底色改为 5dp 小圆角并落地 RTL/语言敏感排版、优先级碰撞管理（实际面板尺寸避让）、密集降级（附近气泡 + 省略号标记可展开全文），1.11.8 / 1.6.8 将启动器龙猫 H/V 图标同步到程序内顶栏/关于卡、冷启动页与通知栏单色图标，并把前端/悬浮层/窗口配色统一到深靛蓝 + 银蓝体系，1.11.9 / 1.6.9 将程序配色回归青绿、悬浮按钮重设计为青绿圆角方形「译」按钮（外圈旋转弧 + 右下角 ✓/–/! 状态角标），并将图标底色改为 HyTrans 绿色 / VoxTrans 蓝色、同步协调前景气泡/描边与冷启动渐变，1.11.10 / 1.6.10 围绕 UI 综合评审落地图标安全区与角标放大（HH 圆角方形 H / Vox 圆形 V）、浅色弱文字与主按钮对比度修正（`--muted:#5B6B80`、主按钮渐变终点 `#0C7F77`）、VoxTrans 蓝色品牌面、外观/译文底色统一 `.seg` 分段控件、首页模型引导条与悬浮按钮角标出现时「译」字微缩让位，1.11.11 / 1.6.11 移除 VoxTrans 蓝色品牌面，两个版本的程序界面配色完全统一为青绿色系；随后 1.11.12 / 1.6.12 升级为双品牌独立色，HyTrans 墨玉青（主色 `#0B6B59`）、VoxTrans 钴蓝（主色 `#1F55D8`），界面配色与图标底色一一对应（详见 4.32）；随后 1.11.13 / 1.6.13 仅细化 VoxTrans 蓝色：高饱和钴蓝收敛为低饱和雾海蓝（浅底转中性雾瓷冷灰 #F3F5F7、深底 #0A1118、主色 #1E5F94、实心蓝只留主操作与选中项，详见 4.33），HyTrans 墨玉青保持不变；`test`（双 flavor 各 96 项）、`lint`、`scripts/build-and-sign.ps1` 通过；真机悬浮翻译交互与新版 UI 待设备连接后按 `docs/ARCHITECTURE.md` 第 14 节第 10、11 项验收。
@@ -22,7 +22,7 @@
 
 > 阶段开发逻辑与核心数据总览见 [DEVELOPMENT_LOGIC.md](DEVELOPMENT_LOGIC.md)；各模型/引擎的选型理由、落选对比、硬件分工、验证规范与后续提升路线见 [ENGINE_SELECTION.md](ENGINE_SELECTION.md)。
 
-### 2.1 主应用 HyTrans 1.12.8（功能完整，保持原方案）
+### 2.1 主应用 HyTrans 1.12.9（功能完整，保持原方案）
 - **翻译模型**：Hy-MT3-1.8B Q4_K_M（1286 MB），78 种目标语言、翻译风格、术语表、历史记录、文档翻译、对讲模式。
 - **加速策略（默认「最优模式」自动选择，可手动切换，失败自动回退 CPU）**：
   - 骁龙 8 Gen 3：**Hexagon NPU**（llama.cpp 官方 b13368 Snapdragon 构建，`-ngl 99 --device HTP0`）。实测 prefill 1083.6 t/s、decode 36.3 t/s（CPU 为 115.8 / 28.3）；App 内端到端 35.7–36.5 tok/s。
@@ -35,7 +35,7 @@
 - **模型包**：APK 不内置模型；导入 `HyTrans-FullPack-1.0.0.zip` 一次安装 Hy-MT3+SenseVoice+OCR+Parakeet CPU；单文件导入/下载仍保留作备用。
 - **QNN 策略**：HyTrans 不启用 QNN：设置页 QNN 行保持隐藏（`parakeetQnnSupported=false`，原因「仅 VoxTrans 支持 QNN 加速」），Parakeet 继续使用 CPU transcribe.cpp，翻译继续使用 Hexagon NPU / KleidiAI CPU 原方案。
 
-### 2.2 备选应用 VoxTrans 1.7.8（轻量快速 + 模型包 + 可选 QNN ASR）
+### 2.2 备选应用 VoxTrans 1.7.9（轻量快速 + 模型包 + 可选 QNN ASR）
 - **翻译模型**：VoxNexus-MT-0.6B Q4_0（346 MB，T5Gemma2，33 语言）。
 - **引擎**：VoxNexus MT v0.1.3 官方 arm64 引擎，CPU 常驻 CLI worker 池（按语言对缓存，最多 4 个）。
 - **UI 差异**：品牌/包名/模型目录独立；隐藏术语表、翻译风格、加速后端、生成参数等不支持的 UI；语言限定 33 种（`zh-CN→zh-Hans`、`zh-TW→zh-Hant`、`tl→fil`）。
@@ -422,6 +422,15 @@
   - 天玑验证机 / VoxTrans 1.7.8(54)：系统设置首页 22 块，`complete=22, truncated=0, nearby=0, inPlace=22, readable=22, completeRate=1.000, inPlaceRate=1.000, readableRate=1.000, minFontSp=16.13, avgFontSp=17.82, avgTargetSp=17.86, avgShrinkRatio=0.997, peerSpread=0.037`；译文面板干净无残影；残留头像图标误识为 `NU` 的小面板待后续过滤。
   - 骁龙验证机 / HyTrans 1.12.8(64)：系统设置页 26 块指标 `complete=26, truncated=0, nearby=0, inPlace=26, readable=26, inPlaceRate=1.000, readableRate=1.000, peerSpread=0.015, minFontSp=18.71`；WLAN 列表部分 SSID 行仍存在面板残影/边界显示问题，列为已知残留待后续处理。
 - **交付**：`dist/HyTrans-1.12.8-debug.apk`（SHA-256 `9e4b8aacbb7f99bd37b70cef801ca54e7b0ab701c0d254eeaa9dad93ec64fccb`，94791183 字节）、`dist/VoxTrans-1.7.8-debug.apk`（SHA-256 `a44478f1e8e9878414d147ce021473f993863db785db9700ac99d557c40bafb2`，141681664 字节）；两台设备均已安装并核对版本号。
+### 4.39 v1.12.9 / v1.7.9 悬浮翻译 P0 全部与 P1-5/6/8 修复
+
+- **实现**：
+  - OCR 成功分支残留 `addHistory` 异常修复；`AdaptiveLayout.coreRegion` 按所属分栏边界计算核心区，其他分栏同高块不再挡住本栏上下扩展；右对齐值列（`已开启/已关闭/查看` 等）按右缘锚定向左扩宽；4 层穿透悬浮窗叠加实现等效 0.9984 不透明；稳定帧与深浅底切换重绘保留。
+  - 拉丁文字按词换行不硬拆、扩宽优先受限缩字兜底；图标误识单汉字（如 Wi‑Fi→「川」）过滤；目标英文时纯拉丁/数字/符号块保留原始像素不送模型；25~26 块批处理（每批 ≤6 条）带进度提示与 Toast 避让。
+- **自动化**：双 flavor 单测 132 项通过（新增分栏核心区、图标噪声过滤、英文目标跳过回归）；`scripts/build-and-sign.ps1` 通过。
+- **真机**：骁龙验证机 / HyTrans 1.12.9(65) / 横屏 3200×2000 / 系统 WLAN 设置页：`total=15, complete=15, truncated=0, nearby=0, inPlace=15, readable=15, completeRate=1.000, truncationRate=0.000, inPlaceRate=1.000, readableRate=1.000, minFontSp=18.71, avgFontSp=20.13, avgTargetSp=20.23, avgShrinkRatio=0.995, peerSpread=0.013, containerOverflow=0, sourceOverlap=0, midWordBreak=0, opaqueRate=1.000, windowAlpha=1.000, ocrMs=1722, translateMs=3833, layoutMs=62, totalMs=5617`；截图确认同级字号相近、不透明无重影、SSID 原样保留；触摸穿透正常。VoxTrans 1.7.9(55) 以相同源码构建，尚未在天玑真机测试。
+- **交付**：`dist/HyTrans-1.12.9-debug.apk`（SHA-256 `0e9c7a645629f67dda39729bd346d37894453dcec7cea847f3cf3824f063fa17`，94823951 字节）、`dist/VoxTrans-1.7.9-debug.apk`（SHA-256 `de37206475f1029c4354523f1c6d6c34cff23f9c8e98145a194f131a5525a193`，141714432 字节）；HyTrans 已安装骁龙并验证。
+
 ## 5. 部署与模型目录注意事项
 
 - **模型不随 APK 打包**，推荐通过 App 设置页「离线模型包」卡片「导入离线模型包」一次安装；也可放在 App 外部私有目录 `Android/data/<包名>/files/models/` 或通过「导入 GGUF（备用）」单个导入。

@@ -1,6 +1,6 @@
 # 开发逻辑与核心数据总览（阶段总结）
 
-> 适用版本：HyTrans **1.12.8**（versionCode 64） / VoxTrans **1.7.8**（versionCode 54）
+> 适用版本：HyTrans **1.12.9**（versionCode 65） / VoxTrans **1.7.9**（versionCode 55）
 > 更新日期：2026-12-26
 > 作者：**略懂的大龙猫**
 
@@ -22,10 +22,10 @@
 5. **品牌与 UI 统一（v1.11.3 / v1.6.3 起启动图标为龙猫气泡 + 字幕 H/V；v1.11.8 / v1.6.8 补齐程序内图标、冷启动页与通知栏单色图标；v1.11.9 / v1.6.9 界面配色回归青绿，图标底色 HyTrans 绿 / VoxTrans 蓝；v1.11.10 / v1.6.10 图标安全区与角标放大、对比度修正与分段控件、首页模型引导条；v1.11.11 / v1.6.11 两版本程序界面配色完全统一青绿色系；v1.11.12 / v1.6.12 升级为双品牌独立色：HyTrans 墨玉青（Jade）+ VoxTrans 钴蓝（Cobalt）；v1.11.13 / v1.6.13 VoxTrans 由高饱和钴蓝收敛为低饱和"雾海蓝（Mist Sea）"——浅底转中性雾瓷冷灰、实心蓝只留主操作与选中项，解决大面积蓝色视觉疲劳，HyTrans 墨玉青保持不变）**：顶栏/关于卡复用同源 SVG 品牌图（`brand-mark-h/v.svg`），冷启动页、状态栏/导航栏与通知栏单色图标（`ic_stat_notify`）同步龙猫 H/V；**HyTrans 图标绿色渐变底 + 薄荷青字幕气泡 + 深绿描边，VoxTrans 蓝色渐变底 + 银蓝字幕气泡 + 深蓝描边**，两版本前景五官/投影/启动背景同步协调；前景整体缩至 94% 收进 66dp 安全圆，右下角角标放大加粗并区分形状（HyTrans 圆角方形 H、VoxTrans 圆形 V），单色通知图标与 SVG 同步；前端主题令牌、主按钮、选中态、悬浮层设置/全文面板统一为青绿主色（浅色 `--primary:#0F766E`、深色 `--primary:#2DD4BF`，浅色 `--muted:#5B6B80` 与主按钮渐变终点 `#0C7F77` 满足 4.5:1 对比度）；v1.11.12 / v1.6.12 起两个版本各自一套品牌色：**HyTrans 墨玉青（Jade）**（主色 `#0B6B59`、辅色 `#16A085`、浅底 `#F4F6F2`、深底 `#071411`、主按钮 `#0E7A66→#085546`、顶栏 `#0F7060→#0A3B33→#07211C`、暗色主色 `#3DD6B7`）与 **VoxTrans 雾海蓝（Mist Sea）**（主色 `#1E5F94`、辅色 `#5C9BC8`、浅底中性雾瓷冷灰 `#F3F5F7`、`--bg-soft #E7ECF1`、`--card-2 #F7F9FB`、`--line #DCE3EA`、`--muted #536479`、`--primary-soft #E1EDF6`、`--primary-ink #134263`、主按钮 `#2C74A8→#1A4E7A`、顶栏 `#20527A→#102A42→#0A1C2C`、副标题 `#B6D6EB`、`--switch-off #C7D0DA`；深色中性深灰蓝底 `#0A1118`、`--card #141E29`、`--primary #6FB4E4`、`--primary-2 #9CCBEA`、`--primary-soft #12324A`、顶栏 `#1D4C72→#0F2639→#0A1A28`；另加 Vox 细节规则：收敛主按钮/选中项/麦克风蓝色投影，离线包卡渐变改 `rgba(--primary-2-rgb,.12)`），由 `app.css` 的 `:root` / `html[data-theme="dark"]` 与 `body.variant-voxnexus` / `html[data-theme="dark"] body.variant-voxnexus` 两组令牌驱动顶栏、副标题、主按钮、麦克风、选中态、分段控件、关于卡品牌块、模型引导条与开关轨道，`--primary*`/`--primary-rgb`/`--primary-2-rgb`/`--primary-grad-start/end`/`--topbar-*`/`--topbar-sub`/`--brand-bg`/`--switch-off`/`--on-primary-solid` 全部按版本与明暗主题取值；原生侧 `src/hymt|voxnexus/res/values/colors.xml` 提供 `brand_*` 色值，`styles.xml`（statusBarColor/navigationBarColor/colorAccent）、`MainActivity`（状态栏/导航栏/根容器/WebView 底色）、`FloatingBallView`（悬浮球渐变 `#5EEAD4→#14A38C→#0B6B59` / `#B7D9F0→#5C9BC8→#1E5F94`）与 `FloatingOverlay`（长按设置面板/完整译文弹窗的面板底、选中项、强调色、分隔线）均按 flavor 读取对应品牌色；`app.js applyTheme()` 按版本设置 `theme-color`（`#07211C` / `#0C2438`）与 WebView 初始底色；外观与译文底色选择控件统一为 `.seg` 分段样式；首页在未导入/未加载模型或引擎异常时显示 `#modelGuide` 引导条并可跳转设置页对应卡片，顶栏状态胶囊同样可点击跳转。
 
 阶段产物：
-- `dist/HyTrans-1.12.8-debug.apk`（94791183 B ≈ 90 MiB）
-  SHA-256 `9e4b8aacbb7f99bd37b70cef801ca54e7b0ab701c0d254eeaa9dad93ec64fccb`
-- `dist/VoxTrans-1.7.8-debug.apk`（141681664 B ≈ 135 MiB）
-  SHA-256 `a44478f1e8e9878414d147ce021473f993863db785db9700ac99d557c40bafb2`
+- `dist/HyTrans-1.12.9-debug.apk`（94823951 B ≈ 90 MiB）
+  SHA-256 `0e9c7a645629f67dda39729bd346d37894453dcec7cea847f3cf3824f063fa17`
+- `dist/VoxTrans-1.7.9-debug.apk`（141714432 B ≈ 135 MiB）
+  SHA-256 `de37206475f1029c4354523f1c6d6c34cff23f9c8e98145a194f131a5525a193`
 - 历史阶段产物见 `docs/CHANGELOG.md`（1.11.13 及以前）。
 
 ---

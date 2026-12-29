@@ -1,6 +1,6 @@
 # HyTrans / VoxTrans 完整测试方案（Test Plan）
 
-> 适用版本：HyTrans **1.12.8**（versionCode 64） / VoxTrans **1.7.8**（versionCode 54）
+> 适用版本：HyTrans **1.12.9**（versionCode 65） / VoxTrans **1.7.9**（versionCode 55）
 > 更新日期：2026-12-26　｜　作者：**略懂的大龙猫**
 > 相关文档：[FINAL_REPORT.md](FINAL_REPORT.md)、[ENGINE_SELECTION.md](ENGINE_SELECTION.md)、[RUNTIME_TEST_MATRIX.md](RUNTIME_TEST_MATRIX.md)、[ARCHITECTURE.md](ARCHITECTURE.md)
 
@@ -276,7 +276,7 @@ node scripts/smoke/run.js vox runtime
 
 ## VoxTrans 雾海蓝细节优化（v1.11.13 / v1.6.13）
 
-> 适用版本：HyTrans **1.12.8**（versionCode 64） / VoxTrans **1.7.8**（versionCode 54）
+> 适用版本：HyTrans **1.12.9**（versionCode 65） / VoxTrans **1.7.9**（versionCode 55）
 
 - **目标**：HyTrans 墨玉青保持不变；VoxTrans 解决大面积高饱和钴蓝的视觉疲劳，并细化配色层次。
 - **配色调整（仅 VoxTrans）**：
@@ -325,3 +325,10 @@ node scripts/smoke/run.js vox runtime
 - **真机（天玑验证机，VoxTrans 1.7.8/54，系统设置首页）**：22 块，`complete=22, truncated=0, nearby=0, inPlace=22, readable=22, completeRate=1.000, inPlaceRate=1.000, readableRate=1.000, minFontSp=16.13, avgFontSp=17.82, avgTargetSp=17.86, avgShrinkRatio=0.997, peerSpread=0.037`；截图检查译文面板干净、无残影/位移气泡；残留头像图标误识为 `NU` 的小面板。
 - **真机（骁龙验证机，HyTrans 1.12.8/64，系统设置页）**：26 块，`complete=26, truncated=0, nearby=0, inPlace=26, readable=26, inPlaceRate=1.000, readableRate=1.000, peerSpread=0.015, minFontSp=18.71`；WLAN 列表部分 SSID 行仍存在面板残影/边界显示问题，列为已知残留。
 - **交付**：`HyTrans-1.12.8(64)`、`VoxTrans-1.7.8(54)` 已安装到对应设备并核对版本。
+
+## v1.12.9 / v1.7.9 悬浮翻译 P0 全部与 P1-5/6/8 回归
+
+- **静态/单测**：双 flavor 单测 132 项通过（新增 `coreRegion_boundedByColumnIgnoresOtherColumnObstacle`、`grouper_dropsLowConfidenceSingleHanIconBesideStrongText`、`needsTranslation_skipsLatinOnlyForEnglishTarget`）；`scripts/build-and-sign.ps1` 通过。
+- **真机（骁龙验证机，HyTrans 1.12.9/65，横屏 3200×2000，系统 WLAN 设置页）**：`total=15, complete=15, truncated=0, nearby=0, inPlace=15, readable=15, completeRate=1.000, truncationRate=0.000, inPlaceRate=1.000, readableRate=1.000, minFontSp=18.71, avgFontSp=20.13, avgTargetSp=20.23, avgShrinkRatio=0.995, peerSpread=0.013, containerOverflow=0, sourceOverlap=0, midWordBreak=0, opaqueRate=1.000, ocrMs=1722, translateMs=3833, layoutMs=62, totalMs=5617`。
+- **截图与交互检查**：同级字号相近（`View/Enabled/Closed` 与正文同级）、面板不透明无原文重影、SSID/型号行保持原始像素不臆改；触摸穿透正常（WLAN 列表在悬浮译文下可响应变化）。
+- **交付**：`HyTrans-1.12.9(65)` 已安装骁龙验证；`VoxTrans-1.7.9(55)` 同步构建，待推送天玑（按要求不测试）。

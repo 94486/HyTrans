@@ -99,10 +99,17 @@ public final class FloatingOverlay {
         }
     };
 
-    private View settingsView;
-    private View fullTextView;
+    private volatile View settingsView;
+    private volatile View fullTextView;
+
+    /** 长按设置面板/完整译文弹窗是否正在显示（全屏半透明遮罩会改变底帧，稳定帧监视需暂停）。 */
+    public boolean isDialogShowing() {
+        return settingsView != null || fullTextView != null;
+    }
 
     private TranslationLayerView translationView;
+    /** 其余叠层：Android 12+ 对带 FLAG_NOT_TOUCHABLE 的悬浮窗强制 alpha=0.8，多层同内容叠加逼近真正不透明。 */
+    private final List<TranslationLayerView> extraTranslationViews = new ArrayList<>();
     private WindowManager.LayoutParams translationParams;
     private volatile boolean translationPresent;
     private volatile boolean translationHidden;
@@ -507,28 +514,48 @@ public final class FloatingOverlay {
             out.add(new FRect(ballParams.x, ballParams.y,
                     ballParams.x + ballParams.width, ballParams.y + ballParams.height));
         }
+        if (hintView != null && hintParams != null && hintView.getVisibility() == View.VISIBLE) {
+            int hw = hintParams.width > 0 ? hintParams.width : dp(240);
+            int hh = dp(56);
+            boolean atTop = (hintParams.gravity & Gravity.VERTICAL_GRAVITY_MASK) == Gravity.TOP;
+            android.graphics.Rect hr = atTop ? topHintRect(hw, hh) : bottomHintRect(hw, hh);
+            out.add(new FRect(hr.left - 2f * density, hr.top - 2f * density,
+                    hr.right + 2f * density, hr.bottom + 2f * density));
+        }
         return out;
     }
 
+    /** 穿透层每层被系统压到 0.8 alpha，4 层同内容叠加后等效不透明度 1-(0.2)^4=0.9984（8bit 输出无可见渗色）。 */
+    private static final int TRANSLATION_LAYERS = 4;
+
     private boolean ensureTranslationView() {
         if (translationView != null) return true;
-        TranslationLayerView view = new TranslationLayerView(context);
+        extraTranslationViews.clear();
+        // Android 12+ 对 FLAG_NOT_TOUCHABLE 的悬浮窗强制 LayoutParams.alpha=0.8（防点击劫持），
+        // 单层不透明面板会透出 20% 原文形成重影；@hide 的 touchableRegion 反射在 Android 17 被
+        // hiddenapi 拦截（会 Crash）。因此保留触摸穿透标志，用 4 个同内容穿透层叠加：
+        // 每层 0.8 叠加后底层残留仅 0.16%，肉眼与 8bit 值域上等同完全不透明。
+        int flags = baseFlags() | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(
-                screenW, screenH, overlayType(),
-                baseFlags() | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
-                PixelFormat.TRANSLUCENT);
+                screenW, screenH, overlayType(), flags, PixelFormat.TRANSLUCENT);
         params.gravity = Gravity.TOP | Gravity.START;
         params.x = 0;
         params.y = 0;
-        // 不透明（alpha>0.8）的普通应用悬浮窗在 Android 12+ 会被「不受信任触摸遮挡」拦截；
-        // 带 FLAG_NOT_TOUCHABLE 时 Android 16 又会把窗口强制降到 0.8。直接使用 0.8 透明窗口 +
-        // FLAG_NOT_TOUCHABLE：触摸天然穿透；位图已按捕获帧做亮度预补偿，成屏仍为目标色。
         params.alpha = TranslationRenderer.WINDOW_ALPHA;
         applyCutout(params);
-        if (!safeAdd(view, params)) return false;
-        translationView = view;
+        List<TranslationLayerView> added = new ArrayList<>();
+        for (int layer = 0; layer < TRANSLATION_LAYERS; layer++) {
+            TranslationLayerView v = new TranslationLayerView(context);
+            if (!safeAdd(v, params)) {
+                for (TranslationLayerView a : added) safeRemove(a);
+                return false;
+            }
+            added.add(v);
+        }
+        translationView = added.get(0);
+        for (int i = 1; i < added.size(); i++) extraTranslationViews.add(added.get(i));
         translationParams = params;
         return true;
     }
@@ -540,12 +567,21 @@ public final class FloatingOverlay {
             translationPresent = false;
         } else {
             if (!ensureTranslationView()) return;
-            translationView.setPanels(panels);
+            for (TranslationLayerView v : allTranslationViews()) {
+                v.setPanels(panels);
+                v.invalidate();
+            }
             translationPresent = true;
             translationHidden = false;
         }
         applyVisibility();
-        if (translationView != null) translationView.invalidate();
+    }
+
+    private List<TranslationLayerView> allTranslationViews() {
+        List<TranslationLayerView> out = new ArrayList<>(1 + extraTranslationViews.size());
+        if (translationView != null) out.add(translationView);
+        out.addAll(extraTranslationViews);
+        return out;
     }
 
     /** 仅更新视图内容，不改变显示/隐藏状态（渐进渲染时使用）。 */
@@ -556,7 +592,10 @@ public final class FloatingOverlay {
             return;
         }
         translationPresent = !empty;
-        translationView.setPanels(panels);
+        for (TranslationLayerView v : allTranslationViews()) {
+            v.setPanels(panels);
+            v.invalidate();
+        }
         applyVisibility();
     }
 
@@ -599,9 +638,8 @@ public final class FloatingOverlay {
         if (ball != null) {
             ball.setVisibility(ballHiddenForCapture ? View.INVISIBLE : View.VISIBLE);
         }
-        if (translationView != null) {
-            translationView.setVisibility(!translationHidden && translationPresent ? View.VISIBLE : View.INVISIBLE);
-        }
+        int vis = !translationHidden && translationPresent ? View.VISIBLE : View.INVISIBLE;
+        for (TranslationLayerView v : allTranslationViews()) v.setVisibility(vis);
     }
 
     // ---------------- 提示 ----------------
@@ -632,10 +670,22 @@ public final class FloatingOverlay {
                         PixelFormat.TRANSLUCENT);
                 p.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
                 p.y = dp(110);
+                p.alpha = 0.8f; // 穿透提示条：直接按系统允许的上限设置，避免每帧被 WindowManager 改写 alpha
                 applyCutout(p);
                 if (!safeAdd(tv, p)) return;
                 hintView = tv;
                 hintParams = p;
+            }
+            // P1-8：提示条避开当前译文面板区域——底部默认位与译文重叠时，改放屏幕顶部；
+            // 两处都重叠时选重叠面积更小的位置，避免 Toast 压住译文造成误读。
+            if (hintParams != null) {
+                boolean top = false;
+                int overlapBottom = hintOverlapArea(hintParams.width, dp(56), bottomHintRect(hintParams.width, dp(56)));
+                int overlapTop = hintOverlapArea(hintParams.width, dp(56), topHintRect(hintParams.width, dp(56)));
+                if (overlapBottom > 0 && overlapTop < overlapBottom) top = true;
+                hintParams.gravity = (top ? Gravity.TOP : Gravity.BOTTOM) | Gravity.CENTER_HORIZONTAL;
+                hintParams.y = top ? dp(72) : dp(110);
+                safeUpdate(hintView, hintParams);
             }
             hintView.setText(text);
             hintView.setVisibility(View.VISIBLE);
@@ -643,6 +693,32 @@ public final class FloatingOverlay {
             mainHandler.postDelayed(hintHideRunnable, 1900L);
         } catch (Throwable ignored) {
         }
+    }
+
+    private android.graphics.Rect bottomHintRect(int w, int h) {
+        int left = Math.max(0, (screenW - w) / 2);
+        int bottom = Math.max(0, screenH - dp(110));
+        return new android.graphics.Rect(left, Math.max(0, bottom - h), left + w, bottom);
+    }
+
+    private android.graphics.Rect topHintRect(int w, int h) {
+        int left = Math.max(0, (screenW - w) / 2);
+        int top = dp(72);
+        return new android.graphics.Rect(left, top, left + w, top + h);
+    }
+
+    private int hintOverlapArea(int w, int h, android.graphics.Rect hint) {
+        if (translationView == null) return 0;
+        int area = 0;
+        for (TranslationRenderer.Panel p : translationView.currentPanels()) {
+            if (p == null || p.bitmap == null) continue;
+            int pl = Math.round(p.drawX), pt = Math.round(p.drawY);
+            int pr = pl + p.bitmap.getWidth(), pb = pt + p.bitmap.getHeight();
+            int ow = Math.min(hint.right, pr) - Math.max(hint.left, pl);
+            int oh = Math.min(hint.bottom, pb) - Math.max(hint.top, pt);
+            if (ow > 0 && oh > 0) area += ow * oh;
+        }
+        return area;
     }
 
     public void hideHint() {
@@ -938,7 +1014,7 @@ public final class FloatingOverlay {
         dismissSettingsPanel();
         dismissFullTextDialog();
         if (ball != null) ball.setVisibility(View.INVISIBLE);
-        if (translationView != null) translationView.setVisibility(View.INVISIBLE);
+        for (TranslationLayerView v : allTranslationViews()) v.setVisibility(View.INVISIBLE);
     }
 
     public void restoreAfterCapture() {
@@ -958,7 +1034,7 @@ public final class FloatingOverlay {
         if (translationParams != null && translationView != null) {
             translationParams.width = screenW;
             translationParams.height = screenH;
-            safeUpdate(translationView, translationParams);
+            for (TranslationLayerView v : allTranslationViews()) safeUpdate(v, translationParams);
         }
         if (ballParams != null && ball != null) {
             int minY = dp(28);
@@ -978,11 +1054,14 @@ public final class FloatingOverlay {
         dismissSettingsPanel();
         dismissFullTextDialog();
         translationPresent = false;
-        if (translationView != null) translationView.clearPanels();
+        for (TranslationLayerView v : allTranslationViews()) {
+            v.clearPanels();
+            safeRemove(v);
+        }
         safeRemove(hintView);
         hintView = null;
-        safeRemove(translationView);
         translationView = null;
+        extraTranslationViews.clear();
         translationParams = null;
         safeRemove(ball);
         ball = null;

@@ -191,8 +191,10 @@ public final class ScreenCapturer {
 
     /**
      * 抓一帧干净画面（上层已隐藏自家悬浮窗后调用）。
-     * 给合成器约 {@code settleMs} 让隐藏生效，然后优先挑选隐藏之后产生的新帧；
-     * 若只有隐藏前的旧帧，临时兜底使用但不写入缓存；完全没有可用帧时返回上一张干净帧副本。
+     * 给合成器约 {@code settleMs} 让隐藏生效，然后在超时内持续取隐藏之后的镜像新帧：
+     * 要求连续两帧内容一致（缩小到 32×20 网格后比较，避免逐帧全尺寸拷贝）才认定「稳定帧」返回，
+     * 若页面仍在动画/列表刷新，则在超时前尽量等到画面稳定；超时仍不稳定时返回最新一帧。
+     * 完全没有可用帧时退回上一张干净帧副本。
      */
     public Bitmap grabCleanFrame(long settleMs, long timeoutMs) {
         if (released) return null;
@@ -202,8 +204,10 @@ public final class ScreenCapturer {
             SystemClock.sleep(10);
         }
         Image fallback = null;
-        Image chosen = null;
-        long deadline = SystemClock.uptimeMillis() + timeoutMs;
+        Bitmap candidate = null;
+        int[] prevGrid = null;
+        int stableHits = 0;
+        long deadline = SystemClock.uptimeMillis() + Math.max(timeoutMs, 120L);
         while (true) {
             Image img = acquireLatestImageOrNull();
             if (img != null) {
@@ -211,8 +215,32 @@ public final class ScreenCapturer {
                 try { ts = img.getTimestamp(); } catch (Throwable ignored) {}
                 boolean fresh = reqNs <= 0L || ts <= 0L || ts >= reqNs;
                 if (fresh) {
-                    chosen = img;
-                    break;
+                    if (fallback != null) {
+                        try { fallback.close(); } catch (Throwable ignored) {}
+                        fallback = null;
+                    }
+                    Bitmap bmp = null;
+                    try {
+                        bmp = imageToBitmap(img);
+                    } finally {
+                        try { img.close(); } catch (Throwable ignored) {}
+                    }
+                    if (bmp != null) {
+                        if (candidate != null && candidate != bmp) candidate.recycle();
+                        candidate = bmp;
+                        int[] grid = smallGrid(bmp);
+                        if (grid != null && prevGrid != null) {
+                            float diff = FrameChangeDetector.diff(
+                                    FrameChangeDetector.sample(prevGrid, GRID_COLS, GRID_ROWS, GRID_COLS, GRID_ROWS, null),
+                                    FrameChangeDetector.sample(grid, GRID_COLS, GRID_ROWS, GRID_COLS, GRID_ROWS, null));
+                            if (!FrameChangeDetector.isContentChanged(diff)) stableHits++;
+                            else stableHits = 0;
+                        } else {
+                            stableHits = 0;
+                        }
+                        prevGrid = grid;
+                        if (stableHits >= 1) break;
+                    }
                 } else {
                     if (fallback != null) {
                         try { fallback.close(); } catch (Throwable ignored) {}
@@ -221,29 +249,28 @@ public final class ScreenCapturer {
                 }
             }
             if (SystemClock.uptimeMillis() >= deadline) break;
-            SystemClock.sleep(10);
+            SystemClock.sleep(40);
         }
-        Image img = chosen != null ? chosen : fallback;
-        if (chosen == null) {
-            Log.i(TAG, "grabFrame fallback=" + (fallback != null) + " (no fresh frame after hide)");
+        if (candidate != null) {
+            if (prevGrid != null || stableHits >= 1) {
+                Log.i(TAG, "grabFrame stable hits=" + stableHits);
+            }
+            synchronized (cacheLock) {
+                if (lastClean != null && !lastClean.isRecycled()) lastClean.recycle();
+                lastClean = candidate;
+            }
+            return candidate.copy(Bitmap.Config.ARGB_8888, false);
         }
+        Image img = fallback;
         if (img != null) {
+            Log.i(TAG, "grabFrame fallback=true (no fresh stable frame after hide)");
             Bitmap bmp;
             try {
                 bmp = imageToBitmap(img);
             } finally {
                 try { img.close(); } catch (Throwable ignored) {}
             }
-            if (bmp != null) {
-                if (chosen != null) {
-                    synchronized (cacheLock) {
-                        if (lastClean != null && !lastClean.isRecycled()) lastClean.recycle();
-                        lastClean = bmp;
-                    }
-                    return bmp.copy(Bitmap.Config.ARGB_8888, false);
-                }
-                return bmp;
-            }
+            if (bmp != null) return bmp;
         }
         synchronized (cacheLock) {
             if (lastClean != null && !lastClean.isRecycled()) {
@@ -251,6 +278,24 @@ public final class ScreenCapturer {
             }
         }
         return null;
+    }
+
+    private static final int GRID_COLS = 32;
+    private static final int GRID_ROWS = 20;
+
+    private static int[] smallGrid(Bitmap bmp) {
+        if (bmp == null || bmp.isRecycled()) return null;
+        Bitmap small = null;
+        try {
+            small = Bitmap.createScaledBitmap(bmp, GRID_COLS, GRID_ROWS, true);
+            int[] px = new int[GRID_COLS * GRID_ROWS];
+            small.getPixels(px, 0, GRID_COLS, 0, 0, GRID_COLS, GRID_ROWS);
+            return px;
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            if (small != null && small != bmp && !small.isRecycled()) small.recycle();
+        }
     }
 
     /**

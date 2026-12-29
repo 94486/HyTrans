@@ -1,6 +1,6 @@
 # 局域网翻译服务 API 文档
 
-> 适用版本：HyTrans **1.12.8**（versionCode 64） / VoxTrans **1.7.8**（versionCode 54）
+> 适用版本：HyTrans **1.12.9**（versionCode 65） / VoxTrans **1.7.9**（versionCode 55）
 > 实现基线：2026-12-28（可选 API Key、VoxTrans `/v1/chat/completions` 翻译包装、统一 SSE/错误码、WebUI 优化）
 > 相关文档：[LAN_SERVER_DESIGN.md](LAN_SERVER_DESIGN.md)、[ARCHITECTURE.md](ARCHITECTURE.md)
 

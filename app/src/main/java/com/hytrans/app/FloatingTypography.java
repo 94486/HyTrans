@@ -48,8 +48,8 @@ public final class FloatingTypography {
     public static final float MIN_CONSENSUS_RATIO = 0.78f;
     /** 同级块完整放下的最大字号低于当前目标的该比例时，触发整级字号共识下调。 */
     public static final float CONSENSUS_TRIGGER_RATIO = 0.93f;
-    /** 同级块排版时的收缩下限：不得低于同级共识字号的该比例。 */
-    public static final float PEER_FIT_FLOOR_RATIO = 0.90f;
+    /** 同级块排版时的收缩下限：不得低于同级共识字号的该比例（95% → 同级字号差 ≤5%）。 */
+    public static final float PEER_FIT_FLOOR_RATIO = 0.95f;
     /** 共识下调采用的可行字号分位（0.25 分位，排除少数极端受限块）。 */
     public static final float PEER_QUANTILE = 0.25f;
 
