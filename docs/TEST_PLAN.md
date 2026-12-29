@@ -331,4 +331,4 @@ node scripts/smoke/run.js vox runtime
 - **静态/单测**：双 flavor 单测 132 项通过（新增 `coreRegion_boundedByColumnIgnoresOtherColumnObstacle`、`grouper_dropsLowConfidenceSingleHanIconBesideStrongText`、`needsTranslation_skipsLatinOnlyForEnglishTarget`）；`scripts/build-and-sign.ps1` 通过。
 - **真机（骁龙验证机，HyTrans 1.12.9/65，横屏 3200×2000，系统 WLAN 设置页）**：`total=15, complete=15, truncated=0, nearby=0, inPlace=15, readable=15, completeRate=1.000, truncationRate=0.000, inPlaceRate=1.000, readableRate=1.000, minFontSp=18.71, avgFontSp=20.13, avgTargetSp=20.23, avgShrinkRatio=0.995, peerSpread=0.013, containerOverflow=0, sourceOverlap=0, midWordBreak=0, opaqueRate=1.000, ocrMs=1722, translateMs=3833, layoutMs=62, totalMs=5617`。
 - **截图与交互检查**：同级字号相近（`View/Enabled/Closed` 与正文同级）、面板不透明无原文重影、SSID/型号行保持原始像素不臆改；触摸穿透正常（WLAN 列表在悬浮译文下可响应变化）。
-- **交付**：`HyTrans-1.12.9(65)` 已安装骁龙验证；`VoxTrans-1.7.9(55)` 同步构建，待推送天玑（按要求不测试）。
+- **交付**：`HyTrans-1.12.9(65)` 已安装骁龙验证；`VoxTrans-1.7.9(55)` 已推送天玑安装并核对版本（按要求不测试）。
