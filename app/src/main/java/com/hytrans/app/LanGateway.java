@@ -11,10 +11,15 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 局域网翻译网关：HTTP 接入（免鉴权，仅依赖开启开关与局域网隔离）、参数校验、/v1/* API、WebUI 静态资源。
@@ -29,6 +34,16 @@ public class LanGateway {
     public static final int VOX_MAX_TEXT = 2000;
     public static final int VOX_MAX_BATCH_TOTAL = 4000;
     public static final int MAX_BATCH = 8;
+    /** 可选 API Key 开启时的单 IP 限流：每分钟最多 240 次 /v1 请求。 */
+    public static final int RATE_LIMIT_PER_MIN = 240;
+    private static final long RATE_WINDOW_MS = 60_000L;
+
+    private static final class RateWindow {
+        long start;
+        int count;
+    }
+
+    private final ConcurrentHashMap<String, RateWindow> rateWindows = new ConcurrentHashMap<>();
 
     private final Context app;
     private final LanConfig config;
@@ -144,6 +159,14 @@ public class LanGateway {
                 resp.sendJson(200, healthJson().toString());
                 return;
             }
+            if ("/openapi.json".equals(path)) {
+                if (!"GET".equals(method)) {
+                    sendError(resp, 405, "method_not_allowed", "仅支持 GET");
+                    return;
+                }
+                resp.sendJson(200, openapiJson().toString());
+                return;
+            }
             if ("/v1".equals(path) || path.startsWith("/v1/")) {
                 handleV1(req, resp);
                 return;
@@ -166,9 +189,28 @@ public class LanGateway {
     }
 
     private void handleV1(MiniHttpServer.HttpRequest req, MiniHttpServer.HttpResponse resp) throws Exception {
-        lastActivityAt = System.currentTimeMillis();
         String path = req.path;
         String method = req.method;
+        // 可选 API Key：默认关闭；开启后 /v1/* 全部需要鉴权（WebUI 静态页与 /health 保持公开）
+        if (config.isApiKeyEnabled()) {
+            String supplied = LanConfig.normalizeBearer(req.header("authorization"));
+            if (supplied.isEmpty()) {
+                String xk = req.header("x-api-key");
+                if (xk != null) supplied = xk.trim();
+            }
+            if (!LanConfig.keyMatches(config.getApiKey(), supplied)) {
+                resp.setHeader("WWW-Authenticate", "Bearer realm=\"HyTrans\"");
+                sendError(resp, 401, "unauthorized", "需要 API Key：请使用 Authorization: Bearer <key> 或 X-API-Key 请求头");
+                return;
+            }
+        }
+        String clientKey = req.remoteAddress == null || req.remoteAddress.isEmpty() ? "unknown" : req.remoteAddress;
+        if (!allowRate(clientKey)) {
+            resp.setHeader("Retry-After", "10");
+            sendError(resp, 429, "rate_limited", "请求过于频繁，请稍后重试");
+            return;
+        }
+        lastActivityAt = System.currentTimeMillis();
 
         if ("/v1/models".equals(path)) {
             if (!"GET".equals(method)) {
@@ -208,14 +250,32 @@ public class LanGateway {
                 sendError(resp, 405, "method_not_allowed", "仅支持 POST");
                 return;
             }
-            if (vox) {
-                sendError(resp, 501, "unsupported_endpoint", "VoxTrans 仅支持 /v1/translate");
-                return;
-            }
             handleChat(req, resp);
             return;
         }
         sendError(resp, 404, "not_found", "接口不存在");
+    }
+
+    private boolean allowRate(String key) {
+        long now = System.currentTimeMillis();
+        RateWindow w = rateWindows.get(key);
+        if (w == null) {
+            if (rateWindows.size() > 128) rateWindows.clear();
+            w = new RateWindow();
+            w.start = now;
+            w.count = 1;
+            rateWindows.put(key, w);
+            return true;
+        }
+        synchronized (w) {
+            if (now - w.start >= RATE_WINDOW_MS) {
+                w.start = now;
+                w.count = 1;
+                return true;
+            }
+            w.count++;
+            return w.count <= RATE_LIMIT_PER_MIN;
+        }
     }
 
     private JSONObject healthJson() {
@@ -224,10 +284,12 @@ public class LanGateway {
             o.put("ok", true);
             o.put("variant", variant);
             o.put("version", versionName);
+            o.put("model", modelId);
             o.put("ready", host.isReady());
             o.put("localBusy", host.isLocalBusy());
             o.put("queue", core.queuedCount());
             o.put("active", core.activeCount());
+            o.put("authRequired", config.isApiKeyEnabled());
         } catch (Exception ignored) {
         }
         return o;
@@ -251,7 +313,10 @@ public class LanGateway {
             caps.put("glossary", !vox);
             caps.put("stream", true);
             caps.put("batch", true);
-            caps.put("chatCompletions", !vox);
+            caps.put("chatCompletions", true);
+            caps.put("chatWrapper", vox);
+            caps.put("styles", vox ? new JSONArray() : new JSONArray(new String[]{"general", "legal", "business", "casual", "academic"}));
+            caps.put("maxGlossary", vox ? 0 : 40);
             caps.put("maxTextChars", vox ? VOX_MAX_TEXT : HY_MAX_TEXT);
             caps.put("maxBatch", MAX_BATCH);
             caps.put("maxTotalChars", vox ? VOX_MAX_BATCH_TOTAL : HY_MAX_BATCH_TOTAL);
@@ -267,6 +332,109 @@ public class LanGateway {
         } catch (Exception ignored) {
         }
         return o;
+    }
+
+    /** OpenAPI 3.0 描述（可选 API Key 对应的 Bearer / X-API-Key 两种安全方案）。 */
+    private JSONObject openapiJson() {
+        JSONObject root = new JSONObject();
+        try {
+            root.put("openapi", "3.0.3");
+            JSONObject info = new JSONObject();
+            info.put("title", (vox ? "VoxTrans" : "HyTrans") + " LAN Translation API");
+            info.put("version", versionName);
+            info.put("description", "离线局域网翻译服务。开启 API Key 访问保护后，/v1/* 需要 Authorization: Bearer <key> 或 X-API-Key: <key>；WebUI 与 /health、/openapi.json 保持公开。");
+            root.put("info", info);
+            JSONObject paths = new JSONObject();
+            paths.put("/health", op("get", "服务与模型状态", null, healthSchema(), null));
+            paths.put("/v1/models", op("get", "模型、能力与语言列表", null, null, null));
+            paths.put("/v1/translate", op("post", "文本 / 批量翻译（支持 SSE 流式）", translateSchema(), null, null));
+            paths.put("/v1/chat/completions", op("post",
+                    vox ? "OpenAI 兼容翻译包装（messages 文本 → 翻译，目标语从 system 指令或 target 字段推断）"
+                            : "OpenAI 兼容对话 / 翻译（HyTrans 直通本机模型）",
+                    chatSchema(), null, null));
+            root.put("paths", paths);
+            JSONObject comps = new JSONObject();
+            JSONObject sec = new JSONObject();
+            JSONObject bearer = new JSONObject();
+            bearer.put("type", "http");
+            bearer.put("scheme", "bearer");
+            bearer.put("description", "可选：设置页开启 API Key 保护后必填");
+            sec.put("bearerAuth", bearer);
+            JSONObject apiKey = new JSONObject();
+            apiKey.put("type", "apiKey");
+            apiKey.put("in", "header");
+            apiKey.put("name", "X-API-Key");
+            sec.put("apiKeyAuth", apiKey);
+            comps.put("securitySchemes", sec);
+            root.put("components", comps);
+            JSONArray globalSec = new JSONArray();
+            globalSec.put(new JSONObject().put("bearerAuth", new JSONArray()));
+            globalSec.put(new JSONObject().put("apiKeyAuth", new JSONArray()));
+            root.put("security", new JSONArray()); // 默认免鉴权；开启保护后需带其一
+            root.put("x-auth-optional", true);
+            root.put("x-auth-header-options", new JSONArray(new String[]{"Authorization: Bearer <key>", "X-API-Key: <key>"}));
+            root.put("x-error-envelope", "{\"error\":{\"code\":\"...\",\"type\":\"...\",\"message\":\"...\"}}");
+        } catch (Exception ignored) {
+        }
+        return root;
+    }
+
+    private static JSONObject op(String method, String summary, JSONObject requestSchema, JSONObject responseSchema, JSONObject unused) throws Exception {
+        JSONObject path = new JSONObject();
+        JSONObject m = new JSONObject();
+        m.put("summary", summary);
+        m.put("responses", new JSONObject().put("200", new JSONObject()
+                .put("description", "OK")
+                .put("content", new JSONObject().put("application/json",
+                        new JSONObject().put("schema", responseSchema == null ? new JSONObject().put("type", "object") : responseSchema)))));
+        if (requestSchema != null) {
+            m.put("requestBody", new JSONObject().put("required", true).put("content",
+                    new JSONObject().put("application/json", new JSONObject().put("schema", requestSchema))));
+        }
+        path.put(method, m);
+        return path;
+    }
+
+    private static JSONObject healthSchema() throws Exception {
+        JSONObject s = new JSONObject();
+        s.put("type", "object");
+        JSONObject p = new JSONObject();
+        for (String k : new String[]{"ok", "ready", "localBusy", "authRequired"}) p.put(k, new JSONObject().put("type", "boolean"));
+        for (String k : new String[]{"queue", "active"}) p.put(k, new JSONObject().put("type", "integer"));
+        for (String k : new String[]{"variant", "version", "model"}) p.put(k, new JSONObject().put("type", "string"));
+        s.put("properties", p);
+        return s;
+    }
+
+    private JSONObject translateSchema() throws Exception {
+        JSONObject s = new JSONObject();
+        s.put("type", "object");
+        s.put("required", new JSONArray(new String[]{"text", "target"}));
+        JSONObject p = new JSONObject();
+        p.put("text", new JSONObject().put("oneOf", new JSONArray()
+                .put(new JSONObject().put("type", "string"))
+                .put(new JSONObject().put("type", "array").put("items", new JSONObject().put("type", "string")))));
+        p.put("source", new JSONObject().put("type", "string").put("description", vox ? "必填，不支持 auto" : "默认 auto"));
+        p.put("target", new JSONObject().put("type", "string"));
+        p.put("style", new JSONObject().put("type", "string").put("description", vox ? "仅 general" : "general/legal/business/casual/academic 或自定义 <=32 字符"));
+        p.put("glossary", new JSONObject().put("type", "array").put("items", new JSONObject().put("type", "object")));
+        p.put("stream", new JSONObject().put("type", "boolean").put("description", "SSE 事件：start/delta/done/error"));
+        s.put("properties", p);
+        return s;
+    }
+
+    private static JSONObject chatSchema() throws Exception {
+        JSONObject s = new JSONObject();
+        s.put("type", "object");
+        s.put("required", new JSONArray(new String[]{"messages"}));
+        JSONObject p = new JSONObject();
+        p.put("model", new JSONObject().put("type", "string"));
+        p.put("messages", new JSONObject().put("type", "array").put("items", new JSONObject().put("type", "object")));
+        p.put("stream", new JSONObject().put("type", "boolean"));
+        p.put("target", new JSONObject().put("type", "string").put("description", "非标准扩展：显式指定目标语言（VoxTrans 包装模式）"));
+        p.put("source", new JSONObject().put("type", "string").put("description", "非标准扩展：显式指定源语言（VoxTrans 包装模式）"));
+        s.put("properties", p);
+        return s;
     }
 
     private void serveStatic(String path, MiniHttpServer.HttpResponse resp) throws Exception {
@@ -552,22 +720,16 @@ public class LanGateway {
                     return;
                 } else if (ev.type == GatewayCore.JobEvent.ERROR) {
                     terminal = true;
-                    JSONObject e = new JSONObject();
-                    JSONObject er = new JSONObject();
-                    er.put("code", ev.code == null ? "error" : ev.code);
-                    er.put("message", ev.message == null ? "" : ev.message);
-                    e.put("error", er);
+                    String payload = sseErrorJson(ev.httpStatus, ev.code, ev.message);
+                    JSONObject e = new JSONObject(payload);
+                    e.put("retryAfterMs", retryAfterMs(ev.httpStatus, ev.code));
                     resp.sseEvent("error", e.toString());
                     return;
                 }
             }
             if (!terminal) {
                 terminal = true;
-                JSONObject e = new JSONObject();
-                JSONObject er = new JSONObject();
-                er.put("code", "cancelled");
-                er.put("message", "请求已取消");
-                e.put("error", er);
+                JSONObject e = new JSONObject(sseErrorJson(503, "cancelled", "请求已取消"));
                 resp.sseEvent("error", e.toString());
             }
         } catch (IOException ioe) {
@@ -579,7 +741,7 @@ public class LanGateway {
         }
     }
 
-    // ---------------- /v1/chat/completions (HyTrans only) ----------------
+    // ---------------- /v1/chat/completions ----------------
 
     private void handleChat(MiniHttpServer.HttpRequest req, MiniHttpServer.HttpResponse resp) throws Exception {
         JSONObject body;
@@ -588,9 +750,9 @@ public class LanGateway {
         } catch (Exception e) {
             throw new GatewayException(400, "invalid_json", "请求体不是合法 JSON");
         }
-        String model = body.optString("model", "hy-mt3");
-        if (!model.isEmpty() && !"hy-mt3".equals(model)) {
-            throw new GatewayException(400, "invalid_request", "model 仅支持 hy-mt3");
+        String model = body.optString("model", modelId);
+        if (!model.isEmpty() && !modelId.equals(model)) {
+            throw new GatewayException(400, "invalid_request", "model 仅支持 " + modelId);
         }
         if (body.has("tools") || body.has("functions") || body.has("web_search_options")) {
             throw new GatewayException(400, "unsupported_parameter", "不支持工具调用参数");
@@ -598,35 +760,44 @@ public class LanGateway {
         if (body.has("n") && body.optInt("n", 1) > 1) {
             throw new GatewayException(400, "unsupported_parameter", "不支持 n>1");
         }
-        JSONArray msgs = body.optJSONArray("messages");
-        if (msgs == null || msgs.length() == 0) {
-            throw new GatewayException(400, "invalid_request", "缺少 messages");
-        }
         boolean clientStream = body.optBoolean("stream", false);
-        int maxTok = 2048;
-        if (body.has("max_tokens")) maxTok = body.optInt("max_tokens", 2048);
-        else if (body.has("max_completion_tokens")) maxTok = body.optInt("max_completion_tokens", 2048);
-        if (maxTok <= 0 || maxTok > 2048) maxTok = 2048;
-        try {
-            body.remove("max_completion_tokens");
-            body.put("model", "hy-mt3");
-            body.put("max_tokens", maxTok);
-            body.put("stream", true);
-            JSONObject so = new JSONObject();
-            so.put("include_usage", true);
-            body.put("stream_options", so);
-            JSONObject sc = body.optJSONObject("stream_options");
-            if (sc != null) sc.put("include_usage", true);
-        } catch (Exception ignored) {
-        }
         GatewayCore.TranslateRequest tr = new GatewayCore.TranslateRequest();
-        tr.chat = true;
-        tr.rawChatBody = body.toString();
-        tr.source = "auto";
-        tr.target = "";
+        int timeout = HY_TIMEOUT_MS;
+        if (vox) {
+            // VoxTrans 的 chat/completions 是翻译包装：提取 messages 文本 → 翻译请求 → OpenAI 兼容响应
+            ChatTranslatePlan plan = parseVoxChatTranslate(body);
+            resp.setHeader("X-Translation-Source", plan.source);
+            resp.setHeader("X-Translation-Target", plan.target);
+            tr.text = plan.text;
+            tr.source = plan.source;
+            tr.target = plan.target;
+            tr.style = "general";
+            timeout = VOX_TIMEOUT_MS;
+        } else {
+            int maxTok = 2048;
+            if (body.has("max_tokens")) maxTok = body.optInt("max_tokens", 2048);
+            else if (body.has("max_completion_tokens")) maxTok = body.optInt("max_completion_tokens", 2048);
+            if (maxTok <= 0 || maxTok > 2048) maxTok = 2048;
+            try {
+                body.remove("max_completion_tokens");
+                body.put("model", modelId);
+                body.put("max_tokens", maxTok);
+                body.put("stream", true);
+                JSONObject so = new JSONObject();
+                so.put("include_usage", true);
+                body.put("stream_options", so);
+                JSONObject sc = body.optJSONObject("stream_options");
+                if (sc != null) sc.put("include_usage", true);
+            } catch (Exception ignored) {
+            }
+            tr.chat = true;
+            tr.rawChatBody = body.toString();
+            tr.source = "auto";
+            tr.target = "";
+        }
         GatewayCore.JobHandle job;
         try {
-            job = core.submit(tr, HY_TIMEOUT_MS, QUEUE_WAIT_MAX_MS);
+            job = core.submit(tr, timeout, QUEUE_WAIT_MAX_MS);
         } catch (GatewayCore.BusyException be) {
             resp.setHeader("Retry-After", "1");
             sendError(resp, 429, "busy", "服务繁忙，请稍后重试");
@@ -634,6 +805,263 @@ public class LanGateway {
         }
         if (clientStream) chatStream(resp, job);
         else chatCollect(resp, job);
+    }
+
+    // ---- VoxTrans chat → translation 包装辅助 ----
+
+    private static final class ChatTranslatePlan {
+        String text;
+        String source;
+        String target;
+    }
+
+    /** 语言别名（小写）→ 应用语言码；用于从 system 指令推断目标语言。 */
+    private static final Map<String, String> CHAT_LANG_ALIASES = new LinkedHashMap<>();
+
+    static {
+        String[][] table = {
+                {"zh-CN", "chinese", "simplified chinese", "chinese simplified", "mandarin", "简体中文", "中文", "汉语", "普通话", "zh-hans"},
+                {"zh-TW", "traditional chinese", "chinese traditional", "繁体中文", "繁體中文", "zh-hant"},
+                {"en", "english", "英语", "英文"}, {"ja", "japanese", "日语", "日文"},
+                {"ko", "korean", "韩语", "韩文"}, {"fr", "french", "法语", "法文"},
+                {"de", "german", "德语", "德文"}, {"es", "spanish", "西班牙语"},
+                {"pt", "portuguese", "葡萄牙语"}, {"ru", "russian", "俄语", "俄文"},
+                {"ar", "arabic", "阿拉伯语"}, {"th", "thai", "泰语", "泰文"},
+                {"vi", "vietnamese", "越南语", "越南文"}, {"id", "indonesian", "印度尼西亚语", "印尼语"},
+                {"ms", "malay", "马来语"}, {"tl", "filipino", "tagalog", "菲律宾语"},
+                {"hi", "hindi", "印地语"}, {"bn", "bengali", "孟加拉语"}, {"ur", "urdu", "乌尔都语"},
+                {"ta", "tamil", "泰米尔语"}, {"te", "telugu", "泰卢固语"}, {"mr", "marathi", "马拉地语"},
+                {"gu", "gujarati", "古吉拉特语"}, {"km", "khmer", "cambodian", "高棉语"},
+                {"my", "burmese", "myanmar", "缅甸语"}, {"tr", "turkish", "土耳其语"},
+                {"it", "italian", "意大利语"}, {"nl", "dutch", "荷兰语"}, {"pl", "polish", "波兰语"},
+                {"uk", "ukrainian", "乌克兰语"}, {"cs", "czech", "捷克语"}, {"he", "hebrew", "希伯来语"},
+                {"fa", "persian", "farsi", "波斯语"}
+        };
+        for (String[] row : table) {
+            String code = row[0];
+            CHAT_LANG_ALIASES.put(code.toLowerCase(Locale.ROOT), code);
+            for (int i = 1; i < row.length; i++) {
+                CHAT_LANG_ALIASES.put(row[i].toLowerCase(Locale.ROOT), code);
+            }
+        }
+    }
+
+    private static final Pattern PAT_LATIN_TARGET = Pattern.compile(
+            "(?i)(?:\\btranslate\\s+(?:this|the\\s+text|it)?\\s*(?:from\\s+[a-z\\-]+\\s+)?(?:in)?to|\\binto|\\bto|target(?:\\s+language)?\\s*[:=]?)\\s+([a-z][a-z\\-]*(?:\\s+[a-z][a-z\\-]*)?)");
+    private static final Pattern PAT_ZH_TARGET = Pattern.compile("(?:翻译成|翻译为|译为|目标语言\\s*[:：]?\\s*|译成)\\s*([\\u4e00-\\u9fa5]{2,8})");
+    private static final Pattern PAT_EXPLICIT_TARGET = Pattern.compile("(?i)\"target\"\\s*[:=]\\s*\"?([a-zA-Z\\-]{2,12})");
+
+    private static String mapLangToken(String token) {
+        if (token == null) return null;
+        String t = token.trim().toLowerCase(Locale.ROOT).replaceAll("[\\s,.;:，。；：\"'“”]+$", "");
+        if (t.isEmpty()) return null;
+        String direct = CHAT_LANG_ALIASES.get(t);
+        if (direct != null && ServerLanguages.isSupported(true, direct)) return direct;
+        // 去掉首尾冠词（the English -> english）或只取前两个词
+        String[] words = t.split("\\s+");
+        if (words.length > 2) t = words[0] + " " + words[1];
+        direct = CHAT_LANG_ALIASES.get(t);
+        if (direct != null && ServerLanguages.isSupported(true, direct)) return direct;
+        if (words.length > 1) {
+            direct = CHAT_LANG_ALIASES.get(words[0]);
+            if (direct != null && ServerLanguages.isSupported(true, direct)) return direct;
+        }
+        return null;
+    }
+
+    private static final Pattern PAT_ZH_ENGLISH_TARGET = Pattern.compile(
+            "(?:翻译成|翻译为|译为|译成|目标语言\\s*[:：]?)\\s*([A-Za-z][A-Za-z\\-]*(?:\\s+[A-Za-z][A-Za-z\\-]*)?)");
+
+    /** 从 system 指令（优先）或用户文本开头的 "translate ... to X" 中推断目标语言。 */
+    static String inferTargetLanguage(String instructions) {
+        if (instructions == null || instructions.trim().isEmpty()) return "";
+        Matcher m = PAT_EXPLICIT_TARGET.matcher(instructions);
+        if (m.find()) {
+            String code = mapLangToken(m.group(1));
+            if (code != null) return code;
+        }
+        Matcher ze = PAT_ZH_ENGLISH_TARGET.matcher(instructions);
+        if (ze.find()) {
+            String code = mapLangToken(ze.group(1));
+            if (code != null) return code;
+        }
+        Matcher z = PAT_ZH_TARGET.matcher(instructions);
+        if (z.find()) {
+            String code = mapLangToken(z.group(1));
+            if (code != null) return code;
+        }
+        Matcher l = PAT_LATIN_TARGET.matcher(instructions);
+        while (l.find()) {
+            String code = mapLangToken(l.group(1));
+            if (code != null) return code;
+        }
+        return "";
+    }
+
+    /** 根据文本字符集粗略推断源语言（VoxTrans 不支持 auto，仅用于 chat 包装缺省推断）。 */
+    static String inferSourceLanguage(String text, String target) {
+        String t = text == null ? "" : text;
+        int total = 0, cjk = 0, kana = 0, hangul = 0, cyr = 0, arab = 0, hebr = 0, thai = 0, deva = 0, latin = 0;
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            if (Character.isWhitespace(c) || Character.isDigit(c)) continue;
+            total++;
+            if (c >= 0x3040 && c <= 0x30FF) kana++;
+            else if (c >= 0xAC00 && c <= 0xD7AF) hangul++;
+            else if ((c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3400 && c <= 0x4DBF)) cjk++;
+            else if (c >= 0x0400 && c <= 0x04FF) cyr++;
+            else if (c >= 0x0600 && c <= 0x06FF) arab++;
+            else if (c >= 0x0590 && c <= 0x05FF) hebr++;
+            else if (c >= 0x0E00 && c <= 0x0E7F) thai++;
+            else if (c >= 0x0900 && c <= 0x097F) deva++;
+            else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= 0x00C0 && c <= 0x024F)) latin++;
+        }
+        String guess = "en";
+        if (total > 0) {
+            if (kana > total * 0.05) guess = "ja";
+            else if (hangul > total * 0.1) guess = "ko";
+            else if (cyr > total * 0.2) guess = "ru";
+            else if (arab > total * 0.2) guess = "ar";
+            else if (hebr > total * 0.2) guess = "he";
+            else if (thai > total * 0.2) guess = "th";
+            else if (deva > total * 0.2) guess = "hi";
+            else if (cjk > total * 0.15) guess = "zh-TW".equals(target) ? "zh-CN" : "zh-CN";
+            else if (latin > total * 0.2) guess = "en";
+        }
+        if (guess.equals(target)) {
+            if ("zh-CN".equals(target)) guess = "en";
+            else if ("en".equals(target)) guess = "zh-CN";
+            else if ("zh-TW".equals(target)) guess = "en";
+            else guess = "en";
+        }
+        return guess;
+    }
+
+    private static String messageContentText(Object content) {
+        if (content == null || content == JSONObject.NULL) return "";
+        if (content instanceof String) return (String) content;
+        if (content instanceof JSONArray) {
+            StringBuilder sb = new StringBuilder();
+            JSONArray arr = (JSONArray) content;
+            for (int i = 0; i < arr.length(); i++) {
+                Object p = arr.opt(i);
+                if (p instanceof JSONObject) {
+                    JSONObject po = (JSONObject) p;
+                    String type = po.optString("type", "");
+                    if ("text".equals(type) || po.has("text")) {
+                        String tx = po.optString("text", po.optString("input_text", ""));
+                        if (!tx.isEmpty()) {
+                            if (sb.length() > 0) sb.append('\n');
+                            sb.append(tx);
+                        }
+                    }
+                } else if (p instanceof String) {
+                    if (sb.length() > 0) sb.append('\n');
+                    sb.append((String) p);
+                }
+            }
+            return sb.toString();
+        }
+        return String.valueOf(content);
+    }
+
+    /** 从 user 消息中提取真正待翻译的正文：system 已给指令时整段 user 视为正文；否则剥离常见 "Translate ... to X:" 外壳。 */
+    static String extractVoxUserPayload(String rawUser, boolean systemHasInstruction) {
+        String user = rawUser == null ? "" : rawUser.trim();
+        if (user.isEmpty() || systemHasInstruction) return user;
+        // Translate "hello" to French / Translate 'hello' into Chinese
+        Matcher q = Pattern.compile("(?is)\\btranslate\\s+[\"“'‘](.+?)[\"”'’]\\s+(?:to|into)\\b").matcher(user);
+        if (q.find() && !q.group(1).trim().isEmpty()) return q.group(1).trim();
+        // Translate the following to French:\nHello world（取指令后的换行正文）
+        int nl = user.indexOf('\n');
+        if (nl > 0) {
+            String first = user.substring(0, nl).trim();
+            String rest = user.substring(nl + 1).trim();
+            if (!rest.isEmpty() && (first.toLowerCase(Locale.ROOT).contains("translate") || first.contains("翻译")
+                    || !inferTargetLanguage(first).isEmpty())) {
+                return rest;
+            }
+        }
+        // Translate the following to French: Hello world（单行冒号后的正文）
+        Matcher c = Pattern.compile("(?is)^(?:please\\s+)?(?:translate|翻译)[^:：\\n]{0,100}[:：]\\s*(.+)$").matcher(user);
+        if (c.find() && !c.group(1).trim().isEmpty()) return c.group(1).trim();
+        return user;
+    }
+
+    /** VoxTrans 的 chat 包装：从 messages 提取待翻译文本、目标/源语言（显式字段 > system 指令 > 字符集推断）。 */
+    private ChatTranslatePlan parseVoxChatTranslate(JSONObject body) throws GatewayException {
+        JSONArray msgs = body.optJSONArray("messages");
+        if (msgs == null || msgs.length() == 0) {
+            throw new GatewayException(400, "invalid_request", "缺少 messages");
+        }
+        StringBuilder system = new StringBuilder();
+        StringBuilder user = new StringBuilder();
+        for (int i = 0; i < msgs.length(); i++) {
+            JSONObject m = msgs.optJSONObject(i);
+            if (m == null) continue;
+            String role = m.optString("role", "user").trim().toLowerCase(Locale.ROOT);
+            String content = messageContentText(m.opt("content"));
+            if (content == null || content.trim().isEmpty()) continue;
+            if ("system".equals(role) || "developer".equals(role)) {
+                if (system.length() > 0) system.append('\n');
+                system.append(content);
+            } else if ("user".equals(role)) {
+                if (user.length() > 0) user.append("\n\n");
+                user.append(content);
+            }
+        }
+        String rawUser = user.toString().trim();
+        if (rawUser.isEmpty()) {
+            throw new GatewayException(400, "invalid_request", "messages 中没有可翻译的 user 文本");
+        }
+        String systemText = system.toString();
+        boolean systemHasInstruction = systemText.toLowerCase(Locale.ROOT).contains("translate")
+                || systemText.contains("翻译") || !inferTargetLanguage(systemText).isEmpty();
+        String target = body.has("target") && !body.isNull("target") ? body.optString("target", "").trim() : "";
+        if (!target.isEmpty()) {
+            String mapped = mapLangToken(target);
+            if (mapped != null) target = mapped;
+        }
+        if (target.isEmpty()) {
+            target = inferTargetLanguage(systemText);
+            if (target.isEmpty()) {
+                String head = rawUser.length() > 200 ? rawUser.substring(0, 200) : rawUser;
+                target = inferTargetLanguage(head);
+            }
+        }
+        if (target.isEmpty()) {
+            throw new GatewayException(400, "invalid_request",
+                    "无法从 messages 推断目标语言：请在 system 指令中写明翻译目标（如 Translate to English），或传入 target 字段");
+        }
+        if (!ServerLanguages.isSupported(true, target)) {
+            throw new GatewayException(400, "unsupported_language", "不支持的目标语言：" + target);
+        }
+        String text = extractVoxUserPayload(rawUser, systemHasInstruction);
+        if (text.isEmpty()) {
+            throw new GatewayException(400, "invalid_request", "messages 中没有可翻译的文本");
+        }
+        if (text.length() > VOX_MAX_TEXT) {
+            throw new GatewayException(413, "text_too_long", "文本超过 " + VOX_MAX_TEXT + " 字符");
+        }
+        String source = body.has("source") && !body.isNull("source") ? body.optString("source", "").trim() : "";
+        if (!source.isEmpty()) {
+            String mapped = mapLangToken(source);
+            if (mapped != null) source = mapped;
+        }
+        if (source.isEmpty() || "auto".equalsIgnoreCase(source)) {
+            source = inferSourceLanguage(text, target);
+        }
+        if (!ServerLanguages.isSupported(true, source)) {
+            throw new GatewayException(400, "unsupported_source", "VoxTrans 不支持的源语言：" + source);
+        }
+        if (source.equals(target)) {
+            source = "zh-CN".equals(target) || "zh-TW".equals(target) ? "en" : "zh-CN";
+        }
+        ChatTranslatePlan plan = new ChatTranslatePlan();
+        plan.text = text;
+        plan.source = source;
+        plan.target = target;
+        return plan;
     }
 
     private void chatCollect(MiniHttpServer.HttpResponse resp, GatewayCore.JobHandle job) throws Exception {
@@ -655,7 +1083,7 @@ public class LanGateway {
                     o.put("id", "chatcmpl-" + System.currentTimeMillis());
                     o.put("object", "chat.completion");
                     o.put("created", System.currentTimeMillis() / 1000);
-                    o.put("model", "hy-mt3");
+                    o.put("model", modelId);
                     JSONArray choices = new JSONArray();
                     JSONObject ch = new JSONObject();
                     ch.put("index", 0);
@@ -731,12 +1159,7 @@ public class LanGateway {
                     return;
                 } else if (ev.type == GatewayCore.JobEvent.ERROR) {
                     terminal = true;
-                    JSONObject err = new JSONObject();
-                    JSONObject e = new JSONObject();
-                    e.put("message", ev.message == null ? "" : ev.message);
-                    e.put("type", ev.code == null ? "upstream_error" : ev.code);
-                    err.put("error", e);
-                    resp.sseEvent(null, err.toString());
+                    resp.sseEvent(null, sseErrorJson(ev.httpStatus, ev.code, ev.message));
                     resp.sseEvent(null, "[DONE]");
                     return;
                 }
@@ -759,7 +1182,7 @@ public class LanGateway {
         o.put("id", id);
         o.put("object", "chat.completion.chunk");
         o.put("created", created);
-        o.put("model", "hy-mt3");
+        o.put("model", modelId);
         JSONArray choices = new JSONArray();
         JSONObject ch = new JSONObject();
         ch.put("index", 0);
@@ -784,17 +1207,64 @@ public class LanGateway {
         sendErrorWithIndex(resp, status, code, message, -1);
     }
 
+    private static String errorType(int status) {
+        switch (status) {
+            case 401: return "authentication_error";
+            case 404: return "not_found_error";
+            case 429: return "rate_limit_error";
+            case 503: return "service_unavailable_error";
+            case 504: return "timeout_error";
+            default:
+                if (status >= 400 && status < 500) return "invalid_request_error";
+                return "server_error";
+        }
+    }
+
+    private static boolean isRetryable(int status, String code) {
+        if (status == 429 || status == 503 || status == 504) return true;
+        return "busy".equals(code) || "preempted_by_local".equals(code) || "engine_not_ready".equals(code)
+                || "rate_limited".equals(code) || "timeout".equals(code);
+    }
+
+    private static int retryAfterMs(int status, String code) {
+        if (!isRetryable(status, code)) return 0;
+        if ("rate_limited".equals(code)) return 5000;
+        if (status == 504 || "timeout".equals(code)) return 1500;
+        return 1000;
+    }
+
+    /** 统一错误对象：JSON 响应与 SSE error 事件使用同一 {error:{code,type,message,retryable}} 结构。 */
+    private static JSONObject errorObject(int status, String code, String message) throws JSONException {
+        JSONObject e = new JSONObject();
+        e.put("code", code == null || code.isEmpty() ? "error" : code);
+        e.put("type", errorType(status <= 0 ? 502 : status));
+        e.put("message", message == null ? "" : message);
+        e.put("retryable", isRetryable(status, code));
+        return e;
+    }
+
+    private static String sseErrorJson(int status, String code, String message) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("error", errorObject(status <= 0 ? 502 : status, code, message));
+        } catch (Exception ignored) {
+        }
+        return o.toString();
+    }
+
     private void sendErrorWithIndex(MiniHttpServer.HttpResponse resp, int status, String code, String message, int index) throws IOException {
         if (resp.isCommitted()) return;
         if (status <= 0) status = 502;
         JSONObject o = new JSONObject();
         try {
-            JSONObject e = new JSONObject();
-            e.put("code", code == null ? "error" : code);
-            e.put("message", message == null ? "" : message);
+            JSONObject e = errorObject(status, code, message);
             if (index >= 0) e.put("index", index);
             o.put("error", e);
         } catch (Exception ignored) {
+        }
+        if (status == 429 || status == 503 || status == 504) {
+            int sec = Math.max(1, (retryAfterMs(status, code) + 999) / 1000);
+            resp.setHeader("Retry-After", String.valueOf(sec));
         }
         resp.sendJson(status, o.toString());
     }

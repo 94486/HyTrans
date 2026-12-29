@@ -1,6 +1,7 @@
 package com.hytrans.app;
 
 import android.app.Activity;
+import android.content.Context;
 import android.os.Build;
 
 import org.json.JSONArray;
@@ -322,5 +323,38 @@ public class ModelStore {
         return ocrDetFile().isFile() && ocrDetFile().length() > 5_000_000L
                 && ocrRecFile().isFile() && ocrRecFile().length() > 10_000_000L
                 && ocrDictFile().isFile() && ocrDictFile().length() > 10_000L;
+    }
+
+    // ---------------- 无 Activity 场景（悬浮翻译前台服务）的 OCR 路径/就绪判断 ----------------
+
+    /** 与实例 {@link #ocrDir()} 相同的目录规则，供 Service 等非 Activity 组件使用。 */
+    public static File ocrDir(Context ctx) {
+        File ext = ctx.getExternalFilesDir(null);
+        File root = ext != null ? ext : ctx.getFilesDir();
+        File d = new File(root, "ocr");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    public static File ocrDetFile(Context ctx) {
+        return new File(ocrDir(ctx), OCR_DET_NAME);
+    }
+
+    public static File ocrRecFile(Context ctx) {
+        return new File(ocrDir(ctx), OCR_REC_NAME);
+    }
+
+    public static File ocrDictFile(Context ctx) {
+        return new File(ocrDir(ctx), OCR_DICT_NAME);
+    }
+
+    public static File ocrClsFile(Context ctx) {
+        return new File(ocrDir(ctx), OCR_CLS_NAME);
+    }
+
+    public static boolean ocrReady(Context ctx) {
+        return ocrDetFile(ctx).isFile() && ocrDetFile(ctx).length() > 5_000_000L
+                && ocrRecFile(ctx).isFile() && ocrRecFile(ctx).length() > 10_000_000L
+                && ocrDictFile(ctx).isFile() && ocrDictFile(ctx).length() > 10_000L;
     }
 }

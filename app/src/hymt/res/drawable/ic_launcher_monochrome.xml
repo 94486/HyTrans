@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 单色主题图标：与前景一致的 0.94 缩放与圆角方形 H 角标 -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.94"
+        android:scaleY="0.94">
+        <path
+            android:fillColor="#F2EADF"
+            android:pathData="M36,72.5 Q32.5,76.8 33.6,80.2 Q39.5,78.8 45,75 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M34.5,39.5 C31.6,35.2 31.2,30 34.4,28 C38.2,25.7 43.2,29.8 46.5,36 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M70.5,39.5 C73.4,35.2 73.8,30 70.6,28 C66.8,25.7 61.8,29.8 58.5,36 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M45,36 H57 A17,17 0 0 1 74,53 V60 A17,17 0 0 1 57,77 H45 A17,17 0 0 1 28,60 V53 A17,17 0 0 1 45,36 Z M41.8,50.75 A2.45,2.45 0 1 1 41.8,55.65 A2.45,2.45 0 1 1 41.8,50.75 Z M58.2,50.75 A2.45,2.45 0 1 1 58.2,55.65 A2.45,2.45 0 1 1 58.2,50.75 Z" />
+        <!-- 圆角方形角标（镂空加粗字母 H） -->
+        <path
+            android:fillColor="#99F6E4"
+            android:fillType="evenOdd"
+            android:pathData="M63.5,54.5 H74.5 A6,6 0 0 1 80.5,60.5 V71.5 A6,6 0 0 1 74.5,77.5 H63.5 A6,6 0 0 1 57.5,71.5 V60.5 A6,6 0 0 1 63.5,54.5 Z M63.15,58.95 H66.45 V64.35 H71.55 V58.95 H74.85 V73.05 H71.55 V67.65 H66.45 V73.05 H63.15 Z" />
+    </group>
+</vector>

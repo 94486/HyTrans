@@ -427,7 +427,7 @@ public class LanServerService extends Service {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
-        b.setSmallIcon(android.R.drawable.ic_menu_share)
+        b.setSmallIcon(R.drawable.ic_stat_notify)
                 .setContentTitle("局域网翻译服务")
                 .setContentText(text)
                 .setOngoing(true)
@@ -496,6 +496,10 @@ public class LanServerService extends Service {
             o.put("port", port);
             o.put("variant", isVox ? "voxnexus" : "hymt");
             o.put("idleStopMin", cfg.getIdleStopMin());
+            boolean apiKeyEnabled = cfg.isApiKeyEnabled();
+            o.put("apiKeyEnabled", apiKeyEnabled);
+            // 仅通过本机 WebView 桥接返回给 App 设置页显示/复制，不随 HTTP 接口泄露
+            o.put("apiKey", cfg.getApiKey());
             JSONArray addrs = new JSONArray();
             String firstWeb = "";
             String firstApi = "";

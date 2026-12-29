@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HyTrans 自适应图标背景：青绿渐变（与程序青绿主色、绿色主题图标协调） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108"
+                android:startColor="#1C6E5F"
+                android:centerColor="#0E3A34"
+                android:endColor="#071F1C" />
+        </aapt:attr>
+    </path>
+    <path android:pathData="M54,8 A44,44 0 1 1 53.99,8 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="54"
+                android:centerY="52"
+                android:gradientRadius="44"
+                android:startColor="#572DD4BF"
+                android:centerColor="#1A14B8A6"
+                android:endColor="#0014B8A6" />
+        </aapt:attr>
+    </path>
+    <path
+        android:pathData="M54,19 A35,35 0 1 1 53.99,19 Z"
+        android:fillColor="#00000000"
+        android:strokeColor="#0EFFFFFF"
+        android:strokeWidth="1.1" />
+</vector>

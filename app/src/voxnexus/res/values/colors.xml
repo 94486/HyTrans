@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VoxTrans · 雾海蓝品牌色（低饱和钢蓝，与蓝色底图标、银蓝字幕气泡同一色系；大面积走中性冷灰白，减少高饱和蓝疲劳） -->
+<resources>
+    <color name="brand_topbar">#0C2438</color>
+    <color name="brand_accent">#1E5F94</color>
+    <color name="brand_bg_light">#F3F5F7</color>
+    <color name="brand_bg_dark">#0A1118</color>
+    <color name="brand_ball_top">#B7D9F0</color>
+    <color name="brand_ball_mid">#5C9BC8</color>
+    <color name="brand_ball_bottom">#1E5F94</color>
+    <color name="brand_panel">#F40F2335</color>
+    <color name="brand_panel_option">#173041</color>
+    <color name="brand_panel_selected">#1E5F94</color>
+    <color name="brand_panel_accent">#B7D9F0</color>
+    <color name="brand_panel_divider">#22405A</color>
+</resources>

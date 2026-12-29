@@ -45,7 +45,7 @@ async function http(path, opts = {}) {
   const text = await resp.text();
   let json = null;
   try { json = JSON.parse(text); } catch (e) {}
-  return { status: resp.status, text, json };
+  return { status: resp.status, text, json, headers: resp.headers };
 }
 async function getStatus() {
   const raw = await ev('Android.getLanServerStatus()');
@@ -69,7 +69,9 @@ async function main() {
     curl: !!document.querySelector('#lanCurl'),
     copyWeb: !!document.querySelector('#btnCopyLanWebui'),
     copyApi: !!document.querySelector('#btnCopyLanApi'),
-    port: !!document.querySelector('#lanPort')
+    port: !!document.querySelector('#lanPort'),
+    apiKeyToggle: !!document.querySelector('#lanApiKeyToggle'),
+    apiKeyBox: !!document.querySelector('#lanKeyBox')
   })`));
   check('ui.card', ui.card && ui.sw && ui.web && ui.api && ui.curl && ui.copyWeb && ui.copyApi && ui.port, JSON.stringify(ui));
 
@@ -118,7 +120,9 @@ async function main() {
   const postHeaders = { 'Content-Type': 'application/json' };
 
   const health = await http('/health');
-  check('api.health', health.status === 200 && health.json && health.json.ok === true && health.json.variant === VARIANT, JSON.stringify(health.json));
+  check('api.health', health.status === 200 && health.json && health.json.ok === true && health.json.variant === VARIANT && health.json.authRequired === false, JSON.stringify(health.json));
+  const openapi = await http('/openapi.json');
+  check('api.openapi', openapi.status === 200 && openapi.json && openapi.json.openapi && openapi.json.paths && openapi.json.paths['/v1/translate'] && openapi.json.paths['/v1/chat/completions'], String(openapi.status));
 
   const models = await http('/v1/models');
   const expectLangs = VARIANT === 'voxnexus' ? 33 : 78;
@@ -144,7 +148,8 @@ async function main() {
 
   // 校验错误
   const badLang = await http('/v1/translate', { method: 'POST', headers: postHeaders, body: JSON.stringify({ text: 'hi', target: 'xx-invalid' }) });
-  check('api.invalidLanguage', badLang.status === 400 && badLang.json && badLang.json.error && badLang.json.error.code === 'unsupported_language', String(badLang.status));
+  const be = badLang.json && badLang.json.error;
+  check('api.invalidLanguage', badLang.status === 400 && be && be.code === 'unsupported_language' && be.type === 'invalid_request_error' && typeof be.message === 'string' && typeof be.retryable === 'boolean', String(badLang.status));
   const tooLong = await http('/v1/translate', { method: 'POST', headers: postHeaders, body: JSON.stringify({ text: 'a'.repeat(VARIANT === 'voxnexus' ? 2500 : 5000), target: 'en', source: VARIANT === 'voxnexus' ? 'zh-CN' : 'auto' }) });
   check('api.tooLong', tooLong.status === 413, String(tooLong.status));
   if (VARIANT === 'voxnexus') {
@@ -152,22 +157,24 @@ async function main() {
     check('api.vox.styleUnsupported', styleErr.status === 400 && styleErr.json && styleErr.json.error.code === 'unsupported_parameter', String(styleErr.status));
   }
 
-  // /v1/chat/completions 兼容
+  // /v1/chat/completions 兼容（HyTrans 直通；VoxTrans 为翻译包装，推断目标语言并只翻译正文）
   const chatBody = { model: modelId, messages: [{ role: 'user', content: 'Translate "hello" to French. Output only the translation.' }], max_tokens: 32, stream: false };
   const chat = await http('/v1/chat/completions', { method: 'POST', headers: postHeaders, body: JSON.stringify(chatBody) });
+  const content = chat.json && chat.json.choices && chat.json.choices[0] && chat.json.choices[0].message && chat.json.choices[0].message.content;
+  check('api.chat', chat.status === 200 && typeof content === 'string' && content.trim().length > 0, 'status=' + chat.status + ' content=' + JSON.stringify(content));
   if (VARIANT === 'voxnexus') {
-    check('api.chat.unsupported', chat.status === 501 && chat.json && chat.json.error && chat.json.error.code === 'unsupported_endpoint', String(chat.status));
-  } else {
-    const content = chat.json && chat.json.choices && chat.json.choices[0] && chat.json.choices[0].message && chat.json.choices[0].message.content;
-    check('api.chat', chat.status === 200 && typeof content === 'string' && content.trim().length > 0, 'status=' + chat.status + ' content=' + JSON.stringify(content));
+    check('api.chat.voxTargetInferred', chat.headers.get('x-translation-target') === 'fr', String(chat.headers.get('x-translation-target')));
+    const chat2 = await http('/v1/chat/completions', { method: 'POST', headers: postHeaders, body: JSON.stringify({ model: modelId, messages: [{ role: 'system', content: 'Translate to English' }, { role: 'user', content: '你好，世界' }], stream: false }) });
+    const c2 = chat2.json && chat2.json.choices && chat2.json.choices[0] && chat2.json.choices[0].message && chat2.json.choices[0].message.content;
+    check('api.chat.voxSystemWrapper', chat2.status === 200 && chat2.headers.get('x-translation-target') === 'en' && chat2.headers.get('x-translation-source') === 'zh-CN' && typeof c2 === 'string' && c2.trim().length > 0, 'status=' + chat2.status + ' tgt=' + chat2.headers.get('x-translation-target') + ' src=' + chat2.headers.get('x-translation-source'));
   }
 
   // WebUI 静态
   const web = await http('/');
   check('webui.index', web.status === 200 && web.text.includes('局域网翻译') && web.text.includes('/app.js'), String(web.status));
   const js = await http('/app.js');
-  check('webui.appjs', js.status === 200 && js.text.includes('/v1/translate') && js.text.includes('/v1/models'), String(js.status));
-  check('webui.noAuth', !web.text.includes('authCard') && !web.text.includes('pairInput') && js.text.includes('/v1/models') && !js.text.includes('Bearer'), '');
+  check('webui.appjs', js.status === 200 && js.text.includes('/v1/translate') && js.text.includes('/v1/models') && js.text.includes('Authorization'), String(js.status));
+  check('webui.optionalAuth', web.text.includes('authCard') && web.text.includes('statusPill') && js.text.includes('Bearer'), '');
 
   // 切后台仍可访问（HOME）
   if (ADB) {

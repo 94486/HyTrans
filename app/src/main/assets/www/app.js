@@ -92,7 +92,7 @@ const STYLE_NAMES = { legal: '法律合同', business: '商务公文', casual: '
 const AUTO_GEN = { temperature: 0.7, topP: 0.6, topK: 20, repeatPenalty: 1.05, maxTokens: 2048 };
 const DEFAULT_SETTINGS = {
   theme: 'auto', model: '', source: 'auto', target: 'en', style: 'general', customStyle: '',
-  autoTranslateVoice: true,
+  autoTranslateVoice: true, outView: 'translated',
   icLangA: 'zh-CN', icLangB: 'en', icAutoSpeak: true, engineBackend: 'auto', asrEngine: 'auto'
 };
 const VOX_CODE_MAP = { 'zh-CN': 'zh-Hans', 'zh-TW': 'zh-Hant', 'tl': 'fil' };
@@ -115,6 +115,14 @@ function applyVariantUI() {
   if (bs) bs.textContent = '本地离线翻译 · VoxNexus-MT';
   const at = $('#aboutTitle');
   if (at) at.textContent = '关于 VoxTrans';
+  const aboutName = $('#aboutBrandName');
+  if (aboutName) aboutName.textContent = 'VoxTrans 离线翻译';
+  const brandLogo = $('#brandLogo');
+  if (brandLogo) brandLogo.src = 'brand-mark-v.svg';
+  const aboutLogo = $('#aboutLogo');
+  if (aboutLogo) aboutLogo.src = 'brand-mark-v.svg';
+  const favicon = $('#favicon');
+  if (favicon) favicon.href = 'brand-mark-v.svg';
   if (!VOX_SUPPORTED.has(settings.source)) settings.source = 'zh-CN';
   if (!VOX_SUPPORTED.has(settings.target)) settings.target = 'en';
   if (settings.target === settings.source) settings.target = settings.source === 'en' ? 'zh-CN' : 'en';
@@ -126,12 +134,12 @@ function applyVariantUI() {
 }
 const LS_SETTINGS = 'hytrans.settings.v1';
 const LS_GLOSSARY = 'hytrans.glossary.v1';
-const LS_HISTORY = 'hytrans.history.v1';
+// 旧版本曾把翻译记录写入 localStorage；现改为隐私优先的“仅本次会话保留”，启动时清理旧残留。
+const LS_LEGACY_HISTORY = 'hytrans.history.v1';
 
 /* ================= 状态 ================= */
 let settings = { ...DEFAULT_SETTINGS };
 let glossary = [];
-let history = [];
 let deviceInfo = null;
 let models = [];
 let engineStatus = { status: 'stopped', port: 0, error: '', model: '', threads: 4, ctx: 2048, alive: false, backend: 'cpu' };
@@ -139,6 +147,9 @@ let lanServer = null;
 let lanRiskAcked = false;
 let lanBusy = false;
 let lanStopping = false;
+let floatStatus = null;
+let floatBusy = false;
+let floatStopping = false;
 let appVariant = 'hymt';
 let currentModel = '';
 let lastStatusJson = '';
@@ -150,7 +161,8 @@ let pendingPickTarget = 'translate';
 let translating = false;
 let translateAbort = null;
 let currentResult = '';
-let docState = { name: '', text: '', chunks: [], results: [], index: 0, running: false, abort: null, output: '', live: null };
+let lastSourceText = '';
+let docState = { name: '', text: '', kind: 'text', units: [], results: [], errors: {}, index: 0, running: false, abort: null, output: '', live: null, bilingualExport: false };
 let toastTimer = null;
 let pollTimer = null;
 let asrStatus = { ready: false, loaded: false, state: 'idle', recording: false };
@@ -191,43 +203,6 @@ function saveJson(key, val) {
   try { localStorage.setItem(key, JSON.stringify(val)); return true; }
   catch (e) { console.warn('saveJson failed', key, e); return false; }
 }
-const HISTORY_MAX_ITEMS = 100;
-const HISTORY_MAX_CHARS = 2 * 1024 * 1024;
-const HISTORY_ITEM_SRC_MAX = 120000;
-const HISTORY_ITEM_OUT_MAX = 400000;
-// 历史裁剪：限制条数、单条原文/译文长度与总 JSON 体积，避免 localStorage 配额溢出。
-function trimHistory() {
-  while (history.length > HISTORY_MAX_ITEMS) history.pop();
-  for (const h of history) {
-    if ((h.src || '').length > HISTORY_ITEM_SRC_MAX) h.src = h.src.slice(0, HISTORY_ITEM_SRC_MAX) + '…';
-    if ((h.out || '').length > HISTORY_ITEM_OUT_MAX) h.out = h.out.slice(0, HISTORY_ITEM_OUT_MAX) + '…';
-  }
-  let total = 0;
-  try { total = JSON.stringify(history).length; } catch (e) { total = 0; }
-  while (history.length > 1 && total > HISTORY_MAX_CHARS) {
-    history.pop();
-    try { total = JSON.stringify(history).length; } catch (e) { total = 0; }
-  }
-}
-function saveHistory() {
-  trimHistory();
-  for (let attempt = 0; attempt < 4; attempt++) {
-    try { localStorage.setItem(LS_HISTORY, JSON.stringify(history)); return true; }
-    catch (e) {
-      if (history.length > 1) { history.pop(); continue; }
-      if (history.length === 1) {
-        const h = history[0];
-        h.src = (h.src || '').slice(0, Math.max(0, Math.floor((h.src || '').length / 2)));
-        h.out = (h.out || '').slice(0, Math.max(0, Math.floor((h.out || '').length / 2)));
-        if ((h.src.length + h.out.length) < 200) history = [];
-        continue;
-      }
-      console.warn('saveHistory quota exceeded', e);
-      return false;
-    }
-  }
-  return false;
-}
 function saveSettings() { saveJson(LS_SETTINGS, settings); }
 // 读取设置并做兼容迁移：旧版本无 autoModeV1 时把加速后端重置为 auto，非法取值回落到默认。
 function loadSettings() {
@@ -243,9 +218,7 @@ function loadSettings() {
 function loadStores() {
   const g = loadJson(LS_GLOSSARY, []);
   glossary = Array.isArray(g) ? g.filter(x => x && x.src && x.dst) : [];
-  const h = loadJson(LS_HISTORY, []);
-  history = Array.isArray(h) ? h.filter(x => x && x.out) : [];
-  trimHistory();
+  try { localStorage.removeItem(LS_LEGACY_HISTORY); } catch (e) { /* ignore */ }
 }
 function toast(msg, ms = 2200) {
   const el = $('#toast');
@@ -287,10 +260,15 @@ function applyTheme() {
   const dark = isDarkActive();
   document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
   const meta = $('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', '#0B172A');
+  const vox = isVoxVariant();
+  if (meta) meta.setAttribute('content', vox ? '#0C2438' : '#07211C');
   $$('#themeChips .chip').forEach(b => b.classList.toggle('active', b.dataset.theme === settings.theme));
   const wv = $('#webviewBg');
-  if (wv) wv.style.background = dark ? '#0B1220' : '#F1F5F8';
+  if (wv) {
+    wv.style.background = dark
+      ? (vox ? '#0A1118' : '#071411')
+      : (vox ? '#F3F5F7' : '#F4F6F2');
+  }
 }
 if (darkQuery && darkQuery.addEventListener) {
   darkQuery.addEventListener('change', () => { if (settings.theme === 'auto') applyTheme(); });
@@ -338,6 +316,7 @@ function syncOcrLangUI() {
   if (isVoxVariant() && settings.target === settings.source) settings.target = settings.source === 'en' ? 'zh-CN' : 'en';
   src.value = settings.source;
   dst.value = settings.target;
+  floatPushConfig();
 }
 function ocrTargetLangInfo() {
   const code = ($('#ocrTargetLang') && $('#ocrTargetLang').value) || settings.target;
@@ -357,7 +336,7 @@ function leaveOcrView() {
   renderOcrUI();
 }
 function setDocSubTab(sub, opts = {}) {
-  if (sub !== 'doc' && sub !== 'ocr') sub = 'doc';
+  if (sub !== 'doc' && sub !== 'ocr' && sub !== 'float') sub = 'doc';
   if (docSubTab === 'ocr' && sub !== 'ocr') leaveOcrView();
   docSubTab = sub;
   $$('#docSubTabs .sub-tab').forEach(b => {
@@ -365,18 +344,26 @@ function setDocSubTab(sub, opts = {}) {
     b.classList.toggle('active', on);
     b.setAttribute('aria-selected', on ? 'true' : 'false');
   });
-  const dp = $('#docPane'), op = $('#ocrPane');
+  const dp = $('#docPane'), op = $('#ocrPane'), fp = $('#floatPane'), lc = $('#ocrLangCard');
   if (dp) dp.hidden = sub !== 'doc';
   if (op) op.hidden = sub !== 'ocr';
+  if (fp) fp.hidden = sub !== 'float';
+  if (lc) lc.hidden = sub === 'doc';
   if (sub === 'ocr' && activeTab === 'doc' && !opts.silent) {
     refreshAsrStatus();
     refreshParakeetStatus();
     refreshOcrStatus();
+    refreshFloatStatus();
     syncOcrLangUI();
     renderOcrUI();
     if (window.Android && typeof Android.prewarmOcr === 'function') {
       try { Android.prewarmOcr(); } catch (e) { /* ignore */ }
     }
+  } else if (sub === 'float' && activeTab === 'doc' && !opts.silent) {
+    refreshOcrStatus();
+    syncOcrLangUI();
+    refreshFloatStatus();
+    renderFloatTranslate();
   }
 }
 function switchTab(name) {
@@ -394,7 +381,6 @@ function switchTab(name) {
   $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   const main = $('#main');
   if (main) main.scrollTop = 0;
-  if (name === 'history') renderHistory();
   if (name === 'glossary') renderGlossary();
   if (name === 'settings') { renderModels(); setEngineUI(); renderEngineCapabilities(); refreshRuntimeInfo(); renderEnginePerf(); renderAsrPerf(); refreshOcrStatus(); renderOcrUI(); refreshLanStatus(); }
   if (name === 'doc') setDocSubTab(docSubTab);
@@ -436,6 +422,46 @@ function setEngineUI() {
   if (btnStop) btnStop.disabled = (st === 'stopped' || st === 'error');
   const btnTx = $('#btnTranslate');
   if (btnTx && !translating) btnTx.disabled = false;
+  updateModelGuide();
+}
+
+// 首页无模型/未加载引导条：仅在三态（无模型、模型未加载、引擎异常）显示，加载中与就绪时隐藏。
+function updateModelGuide() {
+  const el = $('#modelGuide');
+  if (!el) return;
+  const st = engineStatus.status || 'stopped';
+  if (st === 'ready' || st === 'loading') { el.hidden = true; return; }
+  let title, sub, act;
+  if (st === 'error') {
+    title = '推理引擎异常';
+    sub = engineStatus.error ? '点击查看错误详情并重新加载模型' : '请到设置检查模型与引擎';
+    act = '去查看 →';
+  } else if (!currentModel) {
+    title = '尚未导入离线模型包';
+    sub = '导入后即可开始本地离线翻译';
+    act = '去导入 →';
+  } else {
+    title = '模型尚未加载';
+    sub = '加载本地模型后即可开始翻译';
+    act = '去加载 →';
+  }
+  const t = $('#modelGuideTitle'), s = $('#modelGuideSub'), a = $('#modelGuideAct');
+  if (t) t.textContent = title;
+  if (s) s.textContent = sub;
+  if (a) a.textContent = act;
+  el.setAttribute('aria-label', title + '，' + act.replace(/\s*→$/, ''));
+  el.hidden = false;
+}
+
+// 跳到设置页对应卡片：无模型去“离线模型包”，已有模型去“推理引擎”。
+function goToModelSettings() {
+  switchTab('settings');
+  const target = currentModel ? $('#engineCard') : document.querySelector('.pack-import-card');
+  if (!target) return;
+  setTimeout(() => {
+    try { target.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    catch (e) { target.scrollIntoView(); }
+  }, 80);
 }
 async function refreshStatus() {
   if (!window.Android || typeof Android.getServerStatus !== 'function') return;
@@ -1094,6 +1120,10 @@ async function doTranslate() {
   translateAbort = new AbortController();
   translating = true;
   currentResult = '';
+  lastSourceText = text;
+  const bi = $('#outputBilingual');
+  if (bi) { bi.hidden = true; bi.innerHTML = ''; }
+  if (outText) outText.hidden = false;
   if (outCard) {
     outCard.hidden = false;
     const r = outCard.getBoundingClientRect();
@@ -1126,14 +1156,12 @@ async function doTranslate() {
     renderEnginePerf();
     if (outText) outText.textContent = currentResult || '（模型未返回内容）';
     if (outMeta) outMeta.textContent = metaLine(elapsedSec, currentResult, res);
-    if (currentResult.trim()) {
-      addHistory({ mode: 'text', src: text, tgt: getTargetLang().zh, out: currentResult });
-    }
+    renderOutputView();
   } catch (e) {
     if (e && e.name === 'AbortError') {
       if (outText) outText.textContent = currentResult;
       if (outMeta) outMeta.textContent = '已停止 · ' + ((performance.now() - started) / 1000).toFixed(1) + 's';
-      if (currentResult.trim()) addHistory({ mode: 'text', src: text, tgt: getTargetLang().zh, out: currentResult });
+      renderOutputView();
     } else {
       const msg = (e && e.message) ? e.message : String(e);
       if (outText) outText.textContent = currentResult || ('翻译失败：' + msg);
@@ -1155,48 +1183,91 @@ function stopTranslate() {
   }
 }
 
-/* ================= 历史 ================= */
-function addHistory(item) {
-  history.unshift({
-    id: 'h' + Date.now() + Math.random().toString(36).slice(2, 6),
-    ts: Date.now(),
-    mode: item.mode || 'text',
-    src: item.src || '',
-    tgt: item.tgt || '',
-    out: item.out || '',
-    name: item.name || ''
-  });
-  saveHistory();
-  if (activeTab === 'history') renderHistory();
+/* ================= 原文/译文对照视图 ================= */
+// 分句：按换行分段，段内按句末标点（。！？!?）切分并保留标点；不做词级对齐。
+function splitBilingualSegments(text) {
+  const clean = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  if (!clean) return [];
+  const out = [];
+  for (const para of clean.split(/\n+/)) {
+    const p = para.trim();
+    if (!p) continue;
+    const parts = p.match(/[^。！？!?]+[。！？!?]*/g) || [p];
+    for (const s of parts) {
+      const v = s.trim();
+      if (v) out.push(v);
+    }
+  }
+  return out;
 }
-function renderHistory() {
-  const list = $('#historyList');
-  const empty = $('#historyEmpty');
-  if (!list) return;
-  const q = ($('#historySearch') && $('#historySearch').value || '').trim().toLowerCase();
-  const items = history.filter(h => !q || (h.src + '\n' + h.out + '\n' + (h.name || '')).toLowerCase().includes(q));
-  if (!items.length) {
-    list.innerHTML = '';
-    if (empty) empty.hidden = false;
+function splitParagraphs(text) {
+  return String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+    .split(/\n+/).map(s => s.trim()).filter(Boolean);
+}
+// 把目标段按比例分桶给每个源段，空桶合并到前一个，确保译文不丢失。
+function proportionalPairs(srcSegs, tgtSegs) {
+  const n = srcSegs.length, m = tgtSegs.length;
+  const pairs = [];
+  for (let i = 0; i < n; i++) {
+    const a = Math.floor(i * m / n);
+    const b = Math.max(a + 1, Math.floor((i + 1) * m / n));
+    const tgt = tgtSegs.slice(a, Math.min(m, b)).join(' ');
+    if (tgt) pairs.push({ src: srcSegs[i], tgt });
+    else if (pairs.length) pairs[pairs.length - 1].src += '\n' + srcSegs[i];
+    else pairs.push({ src: srcSegs[i], tgt: srcSegs[i] });
+  }
+  return pairs;
+}
+/**
+ * 对齐原文与译文：句数一致优先逐句配对；其次段落数一致逐段配对；
+ * 数量不一致时按段落/句子比例归并（近似对齐，不丢文本），否则整段对照。
+ */
+function alignBilingualPairs(source, target) {
+  const s = String(source || '').trim();
+  const t = String(target || '').trim();
+  if (!s || !t) return [];
+  const sSent = splitBilingualSegments(s);
+  const tSent = splitBilingualSegments(t);
+  if (sSent.length > 1 && sSent.length === tSent.length) {
+    return sSent.map((seg, i) => ({ src: seg, tgt: tSent[i] }));
+  }
+  const sPara = splitParagraphs(s);
+  const tPara = splitParagraphs(t);
+  if (sPara.length > 1 && sPara.length === tPara.length) {
+    return sPara.map((seg, i) => ({ src: seg, tgt: tPara[i] }));
+  }
+  if (sPara.length > 1 && tPara.length > 1) return proportionalPairs(sPara, tPara);
+  if (sSent.length > 1 && tSent.length > 1) return proportionalPairs(sSent, tSent);
+  return [{ src: s, tgt: t }];
+}
+function renderOutputView() {
+  const ot = $('#outputText');
+  const bi = $('#outputBilingual');
+  if (!ot || !bi) return;
+  const wantBi = settings.outView === 'bilingual' && currentResult.trim() && lastSourceText.trim();
+  $$('#outViewChips .chip').forEach(b => {
+    const on = b.dataset.outView === (wantBi ? 'bilingual' : 'translated');
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  if (!wantBi) {
+    bi.hidden = true;
+    bi.innerHTML = '';
+    ot.hidden = false;
     return;
   }
-  if (empty) empty.hidden = true;
-  list.innerHTML = items.map(h => {
-    const tag = h.mode === 'doc' ? `文档${h.name ? ' · ' + esc(h.name) : ''}` : h.mode === 'intercom' ? '对讲' : h.mode === 'ocr' ? `OCR${h.name ? ' · ' + esc(h.name) : ''}` : '文本';
-    return `<div class="list-card" data-id="${esc(h.id)}">
-      <div class="hist-head">
-        <span class="hist-langs">${esc(h.tgt || '')} · ${tag}</span>
-        <span class="hist-time">${esc(fmtTime(h.ts))}</span>
-      </div>
-      <div class="hist-src">${esc((h.src || '').slice(0, 160))}</div>
-      <div class="hist-out">${esc(h.out || '')}</div>
-      <div class="hist-actions">
-        <button class="icon-btn" data-hact="copy" type="button">复制译文</button>
-        <button class="icon-btn" data-hact="reuse" type="button">复用</button>
-        <button class="icon-btn" data-hact="del" type="button">删除</button>
-      </div>
-    </div>`;
-  }).join('');
+  const pairs = alignBilingualPairs(lastSourceText, currentResult);
+  bi.innerHTML = pairs.map((p, i) => `<div class="bilingual-row">
+    <span class="bi-num">${i + 1}</span>
+    <div class="bi-body">
+      <div class="bi-src">${esc(p.src)}</div>
+      <div class="bi-tgt">${esc(p.tgt)}</div>
+    </div>
+  </div>`).join('');
+  ot.hidden = true;
+  bi.hidden = false;
+  const jump = $('#btnOutputBottom');
+  if (jump) jump.hidden = true;
 }
 
 /* ================= 术语表 ================= */
@@ -1242,6 +1313,7 @@ function addTerm() {
   saveJson(LS_GLOSSARY, glossary);
   s.value = ''; d.value = '';
   renderGlossary();
+  floatPushConfig();
   toast('已添加术语');
   s.focus();
 }
@@ -1284,40 +1356,126 @@ function splitChunks(text, maxLen = 1100) {
   }
   return merged;
 }
-function setDocFile(name, text) {
-  docState = { name, text, chunks: splitChunks(text), results: [], index: 0, running: false, abort: null, output: '', live: null };
+// 文档按「非空行 = 段落」切分为翻译单元；超长段落内部再细分片，保证 DOCX 回写与原文段落一一对应。
+function buildDocUnits(text) {
+  const clean = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const units = [];
+  for (const raw of clean.split('\n')) {
+    const src = raw.replace(/[ \t\u00A0]+$/g, '').trim();
+    if (!src) continue;
+    const parts = src.length > 1100 ? splitChunks(src, 1100) : [src];
+    units.push({ src, parts });
+  }
+  return units;
+}
+let lastDocNotifyAt = 0;
+function notifyDocTask(on, text) {
+  if (!window.Android || !Android.setDocForeground) return;
+  const now = Date.now();
+  if (on && now - lastDocNotifyAt < 800) return;
+  lastDocNotifyAt = on ? now : 0;
+  try { Android.setDocForeground(on, text || ''); } catch (e) { /* ignore */ }
+}
+function setDocFile(name, text, kind) {
+  docState = {
+    name, text, kind: kind || 'text', units: buildDocUnits(text), results: [], errors: {},
+    index: 0, running: false, abort: null, output: '', live: null, bilingualExport: false
+  };
   const fn = $('#docFileName');
   if (fn) fn.textContent = name || '尚未选择';
   const info = $('#docInfo');
-  if (info) info.hidden = !(docState.chunks.length > 0);
+  if (info) info.hidden = !(docState.units.length > 0);
   const cc = $('#docCharCount');
   if (cc) cc.textContent = `共 ${text.length} 字`;
   const ck = $('#docChunkCount');
-  if (ck) ck.textContent = `${docState.chunks.length} 个分块`;
+  if (ck) ck.textContent = `${docState.units.length} 段`;
   const pw = $('#docProgressWrap');
   if (pw) pw.hidden = true;
   const rc = $('#docResultCard');
   if (rc) rc.hidden = true;
   const out = $('#docOutput');
   if (out) out.textContent = '';
-  if (!docState.chunks.length) toast('文档内容为空或无法读取');
+  syncDocExportModeChips();
+  if (!docState.units.length) toast('文档内容为空或无法读取');
+}
+function syncDocExportModeChips() {
+  const wrap = $('#docExportModeChips');
+  if (!wrap) return;
+  const mode = docState.bilingualExport ? 'bilingual' : 'translated';
+  wrap.querySelectorAll('.chip').forEach(b => {
+    const on = b.dataset.docExportMode === mode;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
 }
 function renderDocOutput() {
-  const chunks = docState.chunks;
+  const units = docState.units || [];
   const out = [];
-  for (let i = 0; i < chunks.length; i++) {
+  for (let i = 0; i < units.length; i++) {
     let piece = docState.results[i];
-    if (piece == null && i === docState.index && docState.running && docState.live != null) piece = docState.live;
+    if ((piece == null || piece === '') && i === docState.index && docState.running && docState.live != null) piece = docState.live;
     if (piece != null && piece !== '') out.push(piece);
+    else if (docState.errors && docState.errors[i]) out.push(`[第 ${i + 1} 段翻译失败：${docState.errors[i]}]`);
   }
   docState.output = out.join('\n\n');
   const el = $('#docOutput');
   if (el) el.textContent = docState.output;
 }
-// 逐块顺序翻译并实时刷新译文；单块失败只标记该块，不中断整体流程（可停止）。
+// 按导出模式生成纯文本内容（仅译文 / 双语对照）
+function buildDocPlainOutput(bilingual) {
+  const units = docState.units || [];
+  const out = [];
+  for (let i = 0; i < units.length; i++) {
+    const t = (docState.results[i] || '').trim();
+    if (!t) {
+      if (docState.errors && docState.errors[i]) out.push(`[第 ${i + 1} 段翻译失败：${docState.errors[i]}]`);
+      else if (bilingual) out.push(units[i].src);
+      continue;
+    }
+    out.push(bilingual ? `${units[i].src}\n${t}` : t);
+  }
+  return out.join('\n\n');
+}
+function buildDocPairs() {
+  return (docState.units || []).map((u, i) => ({ src: u.src, tgt: (docState.results[i] || '').trim() }));
+}
+// 逐段顺序翻译；单段失败自动重试一次，仍失败则记录该段并继续，不中断整体流程。
+async function translateDocUnit(unit, index) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (!docState.running) { const a = new Error('aborted'); a.name = 'AbortError'; throw a; }
+    let acc = '';
+    try {
+      for (let p = 0; p < unit.parts.length; p++) {
+        const res = await translateText(unit.parts[p], {
+          signal: docState.abort.signal,
+          onDelta: (piece, full) => {
+            docState.live = (acc + full).trim();
+            renderDocOutput();
+            followScrollBottom($('#docOutput'));
+          }
+        });
+        acc = (acc + (res.text || '')).trim();
+      }
+      return acc;
+    } catch (e) {
+      if (e && e.name === 'AbortError') {
+        if (acc) docState.results[index] = acc;
+        throw e;
+      }
+      lastErr = e;
+      if (attempt === 0 && docState.running) {
+        updateDocProgress(index, docState.units.length, `第 ${index + 1} 段失败，正在重试…`);
+        await new Promise(r => setTimeout(r, 500));
+      }
+    }
+  }
+  throw lastErr || new Error('翻译失败');
+}
+// 逐段顺序翻译并实时刷新译文；大文档通过前台任务服务在后台持续运行。
 async function startDocTranslate() {
   if (docState.running) return;
-  if (!docState.chunks.length) { toast('请先选择文档'); return; }
+  if (!docState.units.length) { toast('请先选择文档'); return; }
   const btn = $('#btnDocTranslate');
   const btnStop = $('#btnDocStop');
   const rc = $('#docResultCard');
@@ -1327,7 +1485,8 @@ async function startDocTranslate() {
     await ensureEngineReady();
   } catch (e) { toast(e.message || '引擎尚未就绪'); return; }
   docState.running = true;
-  docState.results = new Array(docState.chunks.length);
+  docState.results = new Array(docState.units.length);
+  docState.errors = {};
   docState.output = '';
   docState.index = 0;
   docState.live = null;
@@ -1338,37 +1497,31 @@ async function startDocTranslate() {
   const pw = $('#docProgressWrap');
   if (pw) pw.hidden = false;
   if (window.Android && Android.setKeepAwake) { try { Android.setKeepAwake(true); } catch (e) { /* ignore */ } }
-  const target = getTargetLang().zh;
-  const chunks = docState.chunks;
-  let completed = 0;
-  for (let i = 0; i < chunks.length; i++) {
+  notifyDocTask(true, '准备翻译文档…');
+  const units = docState.units;
+  let completed = 0, failed = 0;
+  for (let i = 0; i < units.length; i++) {
     if (!docState.running) break;
     docState.index = i;
     docState.live = '';
-    updateDocProgress(i, chunks.length, `正在翻译第 ${i + 1} / ${chunks.length} 段…`);
+    const ptext = `正在翻译第 ${i + 1} / ${units.length} 段…`;
+    updateDocProgress(i, units.length, ptext);
+    notifyDocTask(true, `${ptext}（${Math.round(i * 100 / units.length)}%）`);
     try {
-      const res = await translateText(chunks[i], {
-        signal: docState.abort.signal,
-        onDelta: (piece, full) => {
-          docState.live = full;
-          renderDocOutput();
-          followScrollBottom($('#docOutput'));
-        }
-      });
-      docState.results[i] = res.text || docState.live || '';
+      docState.results[i] = await translateDocUnit(units[i], i) || docState.live || '';
       completed++;
     } catch (e) {
       if (e && e.name === 'AbortError') {
-        if (docState.live) docState.results[i] = docState.live;
         docState.running = false;
         break;
       }
-      docState.results[i] = `[第 ${i + 1} 段翻译失败：${e && e.message ? e.message : e}]`;
-      toast(`第 ${i + 1} 段失败`);
+      failed++;
+      docState.errors[i] = e && e.message ? e.message : String(e);
+      toast(`第 ${i + 1} 段失败（已跳过，继续后续）`, 2400);
     }
     docState.live = null;
     renderDocOutput();
-    updateDocProgress(i + 1, chunks.length, `已完成 ${i + 1} / ${chunks.length} 段`);
+    updateDocProgress(i + 1, units.length, `已完成 ${i + 1} / ${units.length} 段`);
   }
   const wasAborted = !docState.running;
   docState.running = false;
@@ -1377,11 +1530,12 @@ async function startDocTranslate() {
   if (btn) btn.disabled = false;
   if (btnStop) btnStop.hidden = true;
   if (window.Android && Android.setKeepAwake) { try { Android.setKeepAwake(false); } catch (e) { /* ignore */ } }
-  if (docState.output.trim()) {
-    addHistory({ mode: 'doc', name: docState.name, src: chunks.join('\n\n'), tgt: target, out: docState.output });
-  }
-  updateDocProgress(completed, chunks.length, wasAborted ? `已停止，完成 ${completed} / ${chunks.length} 段` : `翻译完成，共 ${chunks.length} 段`);
-  toast(wasAborted ? '已停止文档翻译' : '文档翻译完成');
+  notifyDocTask(false, '');
+  const summary = wasAborted
+    ? `已停止，完成 ${completed} / ${units.length} 段`
+    : (failed ? `翻译完成 ${completed} 段，${failed} 段失败` : `翻译完成，共 ${units.length} 段`);
+  updateDocProgress(completed, units.length, summary);
+  toast(wasAborted ? '已停止文档翻译' : (failed ? `文档翻译完成，${failed} 段失败` : '文档翻译完成'));
 }
 function updateDocProgress(done, total, text) {
   const bar = $('#docProgress');
@@ -1394,15 +1548,18 @@ function stopDocTranslate() {
     docState.running = false;
     if (docState.abort) { try { docState.abort.abort(); } catch (e) { /* ignore */ } }
   }
+  notifyDocTask(false, '');
 }
 function clearDoc() {
   if (docState.running) stopDocTranslate();
-  docState = { name: '', text: '', chunks: [], results: [], index: 0, running: false, abort: null, output: '', live: null };
+  notifyDocTask(false, '');
+  docState = { name: '', text: '', kind: 'text', units: [], results: [], errors: {}, index: 0, running: false, abort: null, output: '', live: null, bilingualExport: false };
   const fn = $('#docFileName'); if (fn) fn.textContent = '尚未选择';
   const info = $('#docInfo'); if (info) info.hidden = true;
   const rc = $('#docResultCard'); if (rc) rc.hidden = true;
   const out = $('#docOutput'); if (out) out.textContent = '';
   const pw = $('#docProgressWrap'); if (pw) pw.hidden = true;
+  syncDocExportModeChips();
 }
 
 /* ================= 导入 / 导出进度 ================= */
@@ -1755,7 +1912,6 @@ async function translateIntercomTurn(speaker, text) {
     icSetStatus(listener, out ? `完成 · ${sec.toFixed(1)}s` : '翻译失败');
     icResetPhase();
     if (out) {
-      addHistory({ mode: 'intercom', src: text, tgt: dst.zh, out: out });
       if (settings.icAutoSpeak) {
         try { Android.speak(out, dst.tts); } catch (e) { /* ignore */ }
       }
@@ -1800,6 +1956,10 @@ window.onNativeEvent = function (e) {
     case 'lanServerStatus': {
       lanServer = e.data || null;
       renderLanServer();
+      break;
+    }
+    case 'floatingTranslateStatus': {
+      onFloatingStatusEvent(e.data || null);
       break;
     }
     case 'modelImportProgress':
@@ -2449,7 +2609,7 @@ function handleFileText(e) {
   const text = e.text || '';
   if (pendingPickTarget === 'doc') {
     pendingPickTarget = 'translate';
-    setDocFile(e.name || '文档', text);
+    setDocFile(e.name || '文档', text, e.kind || 'text');
     switchTab('doc');
     setDocSubTab('doc');
     if (text) toast('已读取：' + (e.name || '文档') + '，共 ' + text.length + ' 字');
@@ -2468,6 +2628,141 @@ function handleFileText(e) {
 
 // 局域网翻译服务：开关、端口与地址展示、示例命令复制（免鉴权，仅同一局域网可访问）。
 // 真实 HTTP 服务由原生 LanServerService 提供，本段经 Android.getLanServerStatus / setLanServerEnabled 等接口同步状态。
+
+/* ================= 悬浮翻译（文档/OCR 页「悬浮翻译」子页） ================= */
+// 悬浮球由原生 FloatingTranslateService 提供：单击识别并翻译屏幕文字、再次单击重新翻译、双击显示/隐藏译文、长按打开设置。
+// 开关放在文档/OCR 页的「悬浮翻译」子页（与图片 OCR 平级）；语言/风格/术语表与当前设置保持同步，经 Android.setFloatingTranslateConfig 写入；
+// 译文底色（浅色/深色，全屏统一）经 Android.setFloatingTranslateBgTheme 写入，与长按悬浮球设置面板双向同步。
+function floatPushConfig() {
+  if (!window.Android || typeof Android.setFloatingTranslateConfig !== 'function') return;
+  try {
+    const src = settings.source || 'auto';
+    const tgt = settings.target || 'en';
+    let style = 'general';
+    if (settings.style && settings.style !== 'general') {
+      style = (typeof getStyleName === 'function' ? getStyleName() : settings.style) || 'general';
+    }
+    const g = (glossary || []).filter(x => x && x.src && x.dst).slice(0, 40).map(x => ({ src: x.src, dst: x.dst }));
+    Android.setFloatingTranslateConfig(src, tgt, style, JSON.stringify(g));
+  } catch (e) { /* ignore */ }
+}
+function refreshFloatStatus() {
+  if (!window.Android || typeof Android.getFloatingTranslateStatus !== 'function') return;
+  try {
+    const raw = Android.getFloatingTranslateStatus();
+    if (raw) { floatStatus = JSON.parse(raw); renderFloatTranslate(); }
+  } catch (e) { /* ignore */ }
+}
+function renderFloatTranslate() {
+  const card = $('#floatTranslateCard');
+  if (!card) return;
+  const s = floatStatus || {};
+  const sw = $('#floatTranslateSwitch'), st = $('#floatTranslateStatus'), err = $('#floatTranslateError');
+  const bgTheme = s.bgTheme === 'dark' ? 'dark' : 'light';
+  $$('#floatBgChips .chip').forEach(b => {
+    const on = b.dataset.floatBg === bgTheme;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  const on = !!(s.enabled || s.running || s.starting);
+  if (floatStopping) {
+    if (!on) floatStopping = false;
+    else {
+      if (sw) { sw.checked = false; sw.disabled = true; }
+      if (st) st.textContent = '正在停止悬浮翻译…';
+      return;
+    }
+  }
+  if (floatBusy) {
+    if (on || s.error) floatBusy = false;
+    else {
+      if (sw) { sw.checked = true; sw.disabled = true; }
+      if (st) st.textContent = '正在准备翻译引擎并申请权限…';
+      return;
+    }
+  }
+  if (sw) { sw.checked = on; sw.disabled = false; }
+  let text = '未开启 · 单击悬浮球识别并翻译屏幕文字';
+  if (s.starting) text = '正在启动悬浮翻译…';
+  else if (s.running) {
+    if (s.translating) text = '运行中 · 正在识别/翻译…';
+    else if (s.hasTranslation) {
+      text = `运行中 · 已翻译 ${s.count || 0} 处 · 译文${s.visible ? '已显示' : '已隐藏'}（双击悬浮球切换）`;
+      const trunc = Number(s.truncated) || 0;
+      if (trunc > 0) text += ` · ${trunc} 处未完整显示，长按悬浮球查看全文`;
+    }
+    else text = '运行中 · 单击悬浮球翻译，双击显示/隐藏译文';
+    if (s.engineReady === false) text += ' · 翻译引擎未就绪';
+  }
+  if (st) st.textContent = text;
+  if (err) {
+    const msg = s.error || '';
+    err.textContent = msg;
+    err.hidden = !msg;
+  }
+}
+function onFloatBgSelect(theme) {
+  const next = theme === 'dark' ? 'dark' : 'light';
+  if (!window.Android || typeof Android.setFloatingTranslateBgTheme !== 'function') {
+    toast('请在 App 中打开此页面'); return;
+  }
+  try {
+    Android.setFloatingTranslateBgTheme(next);
+  } catch (e) {
+    toast('设置失败：' + e); return;
+  }
+  floatStatus = Object.assign({}, floatStatus || {}, { bgTheme: next });
+  renderFloatTranslate();
+  refreshFloatStatus();
+}
+async function onFloatSwitchToggle(checked) {
+  if (!window.Android || typeof Android.setFloatingTranslateEnabled !== 'function') {
+    toast('请在 App 中打开此页面'); renderFloatTranslate(); return;
+  }
+  const sw = $('#floatTranslateSwitch');
+  const st = $('#floatTranslateStatus');
+  if (!checked) {
+    floatStopping = true;
+    if (sw) sw.disabled = true;
+    if (st) st.textContent = '正在停止悬浮翻译…';
+    Android.setFloatingTranslateEnabled(false);
+    setTimeout(() => { if (floatStopping) { floatStopping = false; refreshFloatStatus(); } }, 3000);
+    return;
+  }
+  if (!currentModel) { toast('请先在设置页导入并加载翻译模型'); renderFloatTranslate(); return; }
+  if (!ocrStatus || !ocrStatus.ready) { toast('请先下载或导入 PP-OCRv6 OCR 模型'); renderFloatTranslate(); return; }
+  floatBusy = true;
+  if (sw) sw.disabled = true;
+  if (st) st.textContent = '正在准备翻译引擎…';
+  try {
+    await ensureEngineReady();
+  } catch (e) {
+    floatBusy = false;
+    toast((e && e.message) ? e.message : '翻译引擎未就绪');
+    renderFloatTranslate();
+    return;
+  }
+  floatPushConfig();
+  try { Android.setFloatingTranslateEnabled(true); }
+  catch (e) { floatBusy = false; toast('开启失败：' + e); renderFloatTranslate(); return; }
+  renderFloatTranslate();
+  // 权限弹窗/录屏授权期间等待原生状态事件；超时后恢复可操作状态
+  setTimeout(() => { if (floatBusy) { floatBusy = false; refreshFloatStatus(); } }, 20000);
+}
+function bindFloatEvents() {
+  const sw = $('#floatTranslateSwitch');
+  if (sw) sw.addEventListener('change', () => onFloatSwitchToggle(sw.checked));
+  const chips = $('#floatBgChips');
+  if (chips) chips.addEventListener('click', ev => {
+    const btn = ev.target && ev.target.closest ? ev.target.closest('.chip[data-float-bg]') : null;
+    if (btn) onFloatBgSelect(btn.dataset.floatBg);
+  });
+}
+function onFloatingStatusEvent(data) {
+  floatStatus = data || null;
+  renderFloatTranslate();
+}
+
 /* ================= 局域网翻译服务 ================= */
 function lanPrimaryInfo() {
   const s = lanServer || {};
@@ -2541,13 +2836,22 @@ function renderLanServer() {
   }
   if (body) body.hidden = !(s.running || s.starting || s.enabled);
   const p = lanPrimaryInfo();
+  const keyEnabled = !!(s.apiKeyEnabled && s.apiKey);
+  const withKey = (url) => (url && keyEnabled) ? url + '#key=' + encodeURIComponent(s.apiKey) : url;
   const webEl = $('#lanWebui'), apiEl = $('#lanApi'), curlEl = $('#lanCurl');
-  if (webEl) webEl.textContent = p.webui || '—';
+  if (webEl) webEl.textContent = withKey(p.webui) || '—';
   if (apiEl) apiEl.textContent = p.apiBase || '—';
   if (curlEl) {
     const base = p.apiBase || 'http://<设备IP>:<端口>/v1';
-    curlEl.textContent = `curl -s "${base}/translate" -H "Content-Type: application/json" -d '{"text":"你好","target":"en"}'`;
+    const auth = keyEnabled ? ` -H "Authorization: Bearer ${s.apiKey}"` : '';
+    curlEl.textContent = `curl -s "${base}/translate" -H "Content-Type: application/json"${auth} -d '{"text":"你好","target":"en"}'`;
   }
+  const keyToggle = $('#lanApiKeyToggle');
+  if (keyToggle) keyToggle.checked = !!s.apiKeyEnabled;
+  const keyBox = $('#lanKeyBox');
+  if (keyBox) keyBox.hidden = !s.apiKeyEnabled;
+  const keyVal = $('#lanApiKeyVal');
+  if (keyVal) keyVal.textContent = s.apiKeyEnabled ? (s.apiKey || '—') : '—';
   const portEl = $('#lanPort');
   if (portEl) {
     if (document.activeElement !== portEl) portEl.value = (s.port || (appVariant === 'voxnexus' ? 8081 : 8080));
@@ -2569,7 +2873,7 @@ function renderLanServer() {
         web.textContent = a.webui;
         const b1 = document.createElement('button');
         b1.type = 'button'; b1.className = 'text-btn'; b1.textContent = '复制 WebUI';
-        b1.addEventListener('click', () => lanCopy(a.webui, ' WebUI 地址'));
+        b1.addEventListener('click', () => lanCopy(withKey(a.webui), ' WebUI 地址'));
         const b2 = document.createElement('button');
         b2.type = 'button'; b2.className = 'text-btn'; b2.textContent = '复制 API';
         b2.addEventListener('click', () => lanCopy(a.apiBase, ' API 地址'));
@@ -2635,7 +2939,7 @@ async function onLanSwitchToggle(checked) {
   if (!lanRiskAcked) {
     lanAskConfirm(
       '开启局域网翻译服务',
-      '开启后，同一 Wi-Fi 或热点内的其他设备可通过浏览器（WebUI）与 API 访问本机翻译服务。当前为 HTTP 明文传输，请仅在可信局域网使用，切勿在公共 Wi-Fi 开启。',
+      '开启后，同一 Wi-Fi 或热点内的其他设备可通过浏览器（WebUI）与 API 访问本机翻译服务。当前为 HTTP 明文传输，请仅在可信局域网使用，切勿在公共 Wi-Fi 开启。可在下方开启「访问保护（API Key）」限制未授权访问。',
       '确认开启',
       () => { lanRiskAcked = true; doEnable(); }
     );
@@ -2647,9 +2951,38 @@ function bindLanEvents() {
   const sw = $('#lanServerSwitch');
   if (sw) sw.addEventListener('change', () => onLanSwitchToggle(sw.checked));
   const bindClick = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
-  bindClick('#btnCopyLanWebui', () => lanCopy(lanPrimaryInfo().webui, ' WebUI 地址'));
+  bindClick('#btnCopyLanWebui', () => {
+    const s = lanServer || {};
+    const p = lanPrimaryInfo();
+    const url = (s.apiKeyEnabled && s.apiKey && p.webui) ? p.webui + '#key=' + encodeURIComponent(s.apiKey) : p.webui;
+    lanCopy(url, ' WebUI 地址');
+  });
   bindClick('#btnCopyLanApi', () => lanCopy(lanPrimaryInfo().apiBase, ' API 地址'));
   bindClick('#btnCopyLanCurl', () => lanCopy(($('#lanCurl') && $('#lanCurl').textContent) || '', '示例命令'));
+  const keyToggle = $('#lanApiKeyToggle');
+  if (keyToggle) keyToggle.addEventListener('change', () => {
+    if (!window.Android || typeof Android.setLanApiKeyEnabled !== 'function') {
+      toast('请在 App 中操作'); renderLanServer(); return;
+    }
+    try {
+      const r = JSON.parse(Android.setLanApiKeyEnabled(keyToggle.checked));
+      if (!r || !r.ok) { toast((r && r.error) || '设置失败'); renderLanServer(); return; }
+      toast(r.enabled ? '已开启访问保护，/v1/* 需要 API Key' : '已关闭访问保护，局域网免密钥直连');
+      refreshLanStatus();
+    } catch (e) { toast('设置失败：' + e); renderLanServer(); }
+  });
+  bindClick('#btnLanKeyCopy', () => lanCopy((lanServer && lanServer.apiKey) || '', ' API Key'));
+  bindClick('#btnLanKeyRegen', () => {
+    if (!window.Android || typeof Android.regenerateLanApiKey !== 'function') { toast('请在 App 中操作'); return; }
+    lanAskConfirm('重新生成 API Key', '生成后旧密钥立即失效，已保存旧密钥的客户端/WebUI 需要重新填写新密钥。', '重新生成', () => {
+      try {
+        const r = JSON.parse(Android.regenerateLanApiKey());
+        if (!r || !r.ok) { toast((r && r.error) || '生成失败'); return; }
+        toast('已生成新的 API Key');
+        refreshLanStatus();
+      } catch (e) { toast('生成失败：' + e); }
+    });
+  });
   const portEl = $('#lanPort');
   if (portEl) portEl.addEventListener('change', () => {
     if (!window.Android || typeof Android.setLanServerPort !== 'function') return;
@@ -2696,8 +3029,10 @@ function bindEvents() {
     if (!btn) return;
     setDocSubTab(btn.dataset.subtab);
   });
-  // 引擎 pill 点击跳到设置
-  $('#enginePill').addEventListener('click', () => switchTab('settings'));
+  // 引擎 pill 与首页引导条：跳到设置页对应卡片
+  $('#enginePill').addEventListener('click', goToModelSettings);
+  const modelGuide = $('#modelGuide');
+  if (modelGuide) modelGuide.addEventListener('click', goToModelSettings);
 
   // 语言
   $('#sourceLang').addEventListener('change', e => { settings.source = e.target.value; saveSettings(); renderParakeetUI(); syncOcrLangUI(); });
@@ -2717,10 +3052,14 @@ function bindEvents() {
   $('#btnClearInput').addEventListener('click', () => {
     ta.value = '';
     updateCharCount();
+    currentResult = '';
+    lastSourceText = '';
     const oc = $('#outputCard');
     if (oc) oc.hidden = true;
     const ot = $('#outputText');
-    if (ot) ot.textContent = '';
+    if (ot) { ot.textContent = ''; ot.hidden = false; }
+    const bi = $('#outputBilingual');
+    if (bi) { bi.hidden = true; bi.innerHTML = ''; }
   });
   $('#btnPickText').addEventListener('click', () => {
     pendingPickTarget = 'translate';
@@ -2740,14 +3079,25 @@ function bindEvents() {
     settings.style = btn.dataset.style;
     saveSettings();
     applyStyleUI();
+    floatPushConfig();
   });
   const cs = $('#customStyle');
-  cs.addEventListener('input', () => { settings.customStyle = cs.value; saveSettings(); });
-  cs.addEventListener('change', () => { settings.customStyle = cs.value; saveSettings(); });
+  cs.addEventListener('input', () => { settings.customStyle = cs.value; saveSettings(); floatPushConfig(); });
+  cs.addEventListener('change', () => { settings.customStyle = cs.value; saveSettings(); floatPushConfig(); });
 
   // 翻译按钮
   $('#btnTranslate').addEventListener('click', doTranslate);
   $('#btnStop').addEventListener('click', stopTranslate);
+
+  // 输出视图：仅译文 / 原文对照（对照按句或段对齐，数量不一致时按比例归并）
+  const outView = $('#outViewChips');
+  if (outView) outView.addEventListener('click', ev => {
+    const btn = ev.target.closest('.chip');
+    if (!btn) return;
+    settings.outView = btn.dataset.outView === 'bilingual' ? 'bilingual' : 'translated';
+    saveSettings();
+    renderOutputView();
+  });
 
   // 输出操作
   document.querySelector('.output-actions').addEventListener('click', ev => {
@@ -2769,14 +3119,42 @@ function bindEvents() {
   $('#btnDocTranslate').addEventListener('click', startDocTranslate);
   $('#btnDocStop').addEventListener('click', stopDocTranslate);
   $('#btnDocClear').addEventListener('click', clearDoc);
-  $('#btnDocCopy').addEventListener('click', () => { if (window.Android) Android.copyText(docState.output || ''); });
-  $('#btnDocShare').addEventListener('click', () => { if (window.Android) Android.shareText(docState.output || ''); });
+  $('#btnDocCopy').addEventListener('click', () => {
+    if (!window.Android) return;
+    Android.copyText(buildDocPlainOutput(docState.bilingualExport) || docState.output || '');
+  });
+  $('#btnDocShare').addEventListener('click', () => {
+    if (!window.Android) return;
+    Android.shareText(buildDocPlainOutput(docState.bilingualExport) || docState.output || '');
+  });
+  const docExportWrap = $('#docExportModeChips');
+  if (docExportWrap) docExportWrap.addEventListener('click', ev => {
+    const btn = ev.target.closest('.chip');
+    if (!btn) return;
+    docState.bilingualExport = btn.dataset.docExportMode === 'bilingual';
+    syncDocExportModeChips();
+  });
   $('#btnDocExport').addEventListener('click', () => {
-    if (!docState.output.trim()) { toast('还没有译文可导出'); return; }
+    const content = buildDocPlainOutput(docState.bilingualExport);
+    if (!content.trim()) { toast('还没有译文可导出'); return; }
     if (!window.Android) { toast('请在 App 中使用'); return; }
     const base = (docState.name || '文档').replace(/\.[^.]+$/, '');
-    const fname = `${base}_译文_${getTargetLang().zh}.txt`;
-    Android.exportText(fname, docState.output);
+    const suffix = docState.bilingualExport ? '_双语' : '_译文';
+    const fname = `${base}${suffix}_${getTargetLang().zh}.txt`;
+    Android.exportText(fname, content);
+  });
+  $('#btnDocExportDocx').addEventListener('click', () => {
+    const pairs = buildDocPairs();
+    if (!pairs.some(p => p.tgt)) { toast('还没有译文可导出'); return; }
+    if (!window.Android) { toast('请在 App 中使用'); return; }
+    const base = (docState.name || '文档').replace(/\.[^.]+$/, '');
+    const suffix = docState.bilingualExport ? '_双语' : '_译文';
+    const fname = `${base}${suffix}_${getTargetLang().zh}.docx`;
+    if (Android.exportDocx) {
+      Android.exportDocx(fname, JSON.stringify(pairs), !!docState.bilingualExport);
+    } else {
+      toast('当前版本不支持导出 DOCX');
+    }
   });
 
   // 术语
@@ -2790,58 +3168,10 @@ function bindEvents() {
     glossary.splice(i, 1);
     saveJson(LS_GLOSSARY, glossary);
     renderGlossary();
+    floatPushConfig();
   });
 
-  // 历史
-  $('#historySearch').addEventListener('input', renderHistory);
-  $('#btnClearHistory').addEventListener('click', () => {
-    if (!history.length) { toast('历史已为空'); return; }
-    if ($('#btnClearHistory').dataset.confirm !== '1') {
-      $('#btnClearHistory').dataset.confirm = '1';
-      $('#btnClearHistory').textContent = '再点一次清空';
-      setTimeout(() => {
-        const b = $('#btnClearHistory');
-        if (b) { b.dataset.confirm = '0'; b.textContent = '清空'; }
-      }, 2500);
-      return;
-    }
-    history = [];
-    saveHistory();
-    $('#btnClearHistory').dataset.confirm = '0';
-    $('#btnClearHistory').textContent = '清空';
-    renderHistory();
-    toast('历史已清空');
-  });
-  $('#historyList').addEventListener('click', ev => {
-    const btn = ev.target.closest('[data-hact]');
-    if (!btn) return;
-    const card = btn.closest('.list-card');
-    if (!card) return;
-    const id = card.dataset.id;
-    const item = history.find(h => h.id === id);
-    if (!item) return;
-    const act = btn.dataset.hact;
-    if (act === 'copy') {
-      if (item.mode === 'doc' && window.Android) Android.copyText(item.out);
-      else if (window.Android) Android.copyText(item.out);
-      else toast('已复制');
-    } else if (act === 'reuse') {
-      const ta2 = $('#inputText');
-      if (ta2) { ta2.value = item.src; updateCharCount(); }
-      const out = $('#outputText');
-      const cardEl = $('#outputCard');
-      if (out) out.textContent = item.out;
-      if (cardEl) cardEl.hidden = false;
-      const meta = $('#outputMeta');
-      if (meta) meta.textContent = '来自历史 · ' + fmtTime(item.ts);
-      switchTab('translate');
-      toast('已载入历史记录');
-    } else if (act === 'del') {
-      history = history.filter(h => h.id !== id);
-      saveHistory();
-      renderHistory();
-    }
-  });
+  // 输出视图切换（仅译文 / 原文对照）在下方绑定；翻译记录不再落盘（仅本次会话保留）。
 
   // 设置：模型
   $('#btnImportModel').addEventListener('click', () => {
@@ -3138,8 +3468,8 @@ function syncSettingsInputs() {
   if (cs) cs.value = settings.customStyle || '';
   const atv = $('#setAutoTranslateVoice');
   if (atv) atv.checked = settings.autoTranslateVoice !== false;
-  const st = $('#historySearch');
-  if (st) st.value = '';
+  if (!['translated', 'bilingual'].includes(settings.outView)) settings.outView = 'translated';
+  renderOutputView();
 }
 function applyStyleUI() {
   $$('#styleChips .chip').forEach(b => b.classList.toggle('active', b.dataset.style === settings.style));
@@ -3162,12 +3492,12 @@ async function init() {
   buildOcrLangSelects();
   bindEvents();
   bindLanEvents();
+  bindFloatEvents();
   initIntercom();
   syncSettingsInputs();
   applyStyleUI();
   applyTheme();
   renderGlossary();
-  renderHistory();
   updateCharCount();
   setEngineUI();
   refreshAsrStatus();
@@ -3181,6 +3511,7 @@ async function init() {
   renderOcrUI();
   refreshRuntimeInfo();
   refreshLanStatus();
+  refreshFloatStatus();
   loadEngineCapabilities();
   setInterval(() => { if (activeTab === 'settings') refreshLanStatus(); }, 4000);
 

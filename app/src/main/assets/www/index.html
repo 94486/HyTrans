@@ -4,21 +4,16 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#0B172A" />
   <title>HyTrans 离线翻译</title>
+  <link rel="icon" type="image/svg+xml" id="favicon" href="brand-mark-h.svg" />
   <link rel="stylesheet" href="app.css" />
 </head>
 <body>
 <div id="app">
   <header class="topbar">
     <div class="brand">
-      <div class="logo">
-        <svg viewBox="0 0 48 48" width="28" height="28" aria-hidden="true">
-          <path fill="#ffffff" d="M9 9h20a5 5 0 0 1 5 5v9a5 5 0 0 1-5 5H18l-7 6v-6h-2a5 5 0 0 1-5-5v-9a5 5 0 0 1 5-5z"/>
-          <path fill="#0F766E" d="M14 15h11v3.2H14zM14 20.5h8V24h-8z"/>
-          <path fill="#99F6E4" d="M25 20h12a5 5 0 0 1 5 5v7a5 5 0 0 1-5 5h-2.5v5.5L28 37h-3a5 5 0 0 1-5-5v-2h1.5a5 5 0 0 0 3.5-1.5z"/>
-          <path fill="#134E4A" d="M27 25.5h10v2.6H27zM27 30h7v2.6h-7z"/>
-        </svg>
-      </div>
+      <img id="brandLogo" class="logo" src="brand-mark-h.svg" width="42" height="42" alt="" />
       <div class="brand-text">
         <h1 id="brandTitle">HyTrans</h1>
         <p id="brandSub">本地离线翻译 · Hy-MT3</p>
@@ -87,12 +82,28 @@
         <button id="btnStop" class="danger-btn" type="button" hidden>停止生成</button>
       </div>
 
+      <button id="modelGuide" class="model-guide" type="button" hidden>
+        <span class="model-guide-ic" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/></svg>
+        </span>
+        <span class="model-guide-text">
+          <b id="modelGuideTitle">尚未导入离线模型包</b>
+          <small id="modelGuideSub">导入后即可开始本地离线翻译</small>
+        </span>
+        <span class="model-guide-act" id="modelGuideAct">去导入 →</span>
+      </button>
+
       <div class="card output-card" id="outputCard" hidden>
         <div class="card-head">
           <span class="card-title">译文</span>
           <span id="outputMeta" class="muted small"></span>
         </div>
+        <div class="seg out-view-seg" id="outViewChips" role="group" aria-label="译文显示方式">
+          <button class="chip active" data-out-view="translated" type="button" aria-pressed="true">仅译文</button>
+          <button class="chip" data-out-view="bilingual" type="button" aria-pressed="false">原文对照</button>
+        </div>
         <div id="outputText" class="output-text"></div>
+        <div id="outputBilingual" class="bilingual-list" hidden></div>
         <div class="output-jump-row"><button id="btnOutputBottom" class="text-btn" type="button" hidden>回到底部 ↓</button></div>
         <div class="output-actions">
           <button class="icon-btn" data-out="copy" type="button">复制</button>
@@ -173,9 +184,21 @@
 
     <!-- ================= 文档 / OCR ================= -->
     <section id="tab-doc" class="tab">
-      <div class="sub-tabs" id="docSubTabs" role="tablist" aria-label="文档与 OCR">
+      <div class="sub-tabs" id="docSubTabs" role="tablist" aria-label="文档、OCR 与悬浮翻译">
         <button class="sub-tab active" data-subtab="doc" type="button" role="tab" aria-selected="true">文档翻译</button>
         <button class="sub-tab" data-subtab="ocr" type="button" role="tab" aria-selected="false">图片 OCR</button>
+        <button class="sub-tab" data-subtab="float" type="button" role="tab" aria-selected="false">悬浮翻译</button>
+      </div>
+
+      <div class="lang-card card" id="ocrLangCard" hidden>
+        <div class="lang-col">
+          <label for="ocrSourceLang">源语言</label>
+          <select id="ocrSourceLang"></select>
+        </div>
+        <div class="lang-col">
+          <label for="ocrTargetLang">目标语言</label>
+          <select id="ocrTargetLang"></select>
+        </div>
       </div>
 
       <div id="docPane" class="sub-pane">
@@ -188,6 +211,7 @@
             <button id="btnDocPick" class="primary-btn slim" type="button">选择文档</button>
             <span id="docFileName" class="file-name">尚未选择</span>
           </div>
+          <div class="hint-line">DOCX 导出保留原样式、列表与表格，支持仅译文 / 双语对照；长文档切后台继续翻译</div>
           <div id="docInfo" class="doc-info" hidden>
             <div class="doc-meta">
               <span id="docCharCount"></span>
@@ -211,26 +235,23 @@
           </div>
           <div id="docOutput" class="output-text doc-output"></div>
           <div class="output-jump-row"><button id="btnDocBottom" class="text-btn" type="button" hidden>回到底部 ↓</button></div>
+          <div class="doc-export-row">
+            <span class="muted small">导出内容</span>
+            <div class="seg" id="docExportModeChips">
+              <button class="chip active" data-doc-export-mode="translated" type="button" aria-pressed="true">仅译文</button>
+              <button class="chip" data-doc-export-mode="bilingual" type="button" aria-pressed="false">双语对照</button>
+            </div>
+          </div>
           <div class="output-actions">
             <button class="icon-btn" id="btnDocCopy" type="button">复制</button>
-            <button class="icon-btn" id="btnDocExport" type="button">导出 txt</button>
+            <button class="icon-btn" id="btnDocExport" type="button">导出 TXT</button>
+            <button class="icon-btn" id="btnDocExportDocx" type="button">导出 DOCX</button>
             <button class="icon-btn" id="btnDocShare" type="button">分享</button>
           </div>
         </div>
       </div>
 
       <div id="ocrPane" class="sub-pane" hidden>
-        <div class="lang-card card">
-          <div class="lang-col">
-            <label for="ocrSourceLang">源语言</label>
-            <select id="ocrSourceLang"></select>
-          </div>
-          <div class="lang-col">
-            <label for="ocrTargetLang">目标语言</label>
-            <select id="ocrTargetLang"></select>
-          </div>
-        </div>
-
         <div class="card">
           <div class="card-head">
             <span class="card-title">图片 OCR 翻译</span>
@@ -279,6 +300,28 @@
           </div>
         </div>
       </div>
+
+      <div id="floatPane" class="sub-pane" hidden>
+        <div class="card" id="floatTranslateCard">
+          <div class="card-head">
+            <span class="card-title">悬浮翻译</span>
+            <label class="lan-switch" title="开启后悬浮球常驻其他应用上方">
+              <input id="floatTranslateSwitch" type="checkbox" aria-label="开启或关闭悬浮翻译悬浮球">
+              <span class="lan-slider"></span>
+            </label>
+          </div>
+          <div id="floatTranslateStatus" class="engine-detail">未开启 · 单击悬浮球识别并翻译屏幕文字</div>
+          <div id="floatTranslateError" class="lan-error" hidden></div>
+          <div class="float-theme-row" id="floatThemeRow">
+            <span class="float-theme-label">译文底色</span>
+            <div class="seg" id="floatBgChips" role="group" aria-label="悬浮翻译译文底色">
+              <button class="chip" data-float-bg="light" type="button">浅色</button>
+              <button class="chip" data-float-bg="dark" type="button">深色</button>
+            </div>
+          </div>
+          <div class="hint-line float-tip">开启后悬浮球显示在其他应用上方：<b>单击</b>识别并翻译屏幕文字，<b>再次单击</b>重新翻译；<b>双击</b>显示或隐藏译文；<b>长按</b>悬浮球打开设置；可拖动吸附到屏幕边缘。译文底色全屏统一，可选浅色或深色；翻译语言跟随上方所选，与图片 OCR 及主界面设置同步。</div>
+        </div>
+      </div>
     </section>
 
     <!-- ================= 术语表 ================= -->
@@ -302,21 +345,62 @@
       </div>
     </section>
 
-    <!-- ================= 历史 ================= -->
-    <section id="tab-history" class="tab">
-      <div class="search-row">
-        <input id="historySearch" type="search" placeholder="搜索历史译文…" />
-        <button id="btnClearHistory" class="text-btn danger" type="button">清空</button>
-      </div>
-      <div id="historyList" class="list-stack"></div>
-      <div id="historyEmpty" class="empty-state">
-        <div class="empty-ico">🕘</div>
-        <p>还没有翻译记录</p>
-      </div>
-    </section>
-
     <!-- ================= 设置 ================= -->
     <section id="tab-settings" class="tab">
+      <div class="card" id="lanServerCard">
+        <div class="card-head">
+          <span class="card-title">局域网翻译服务</span>
+          <label class="lan-switch" title="一个开关同时提供 WebUI 与 API">
+            <input id="lanServerSwitch" type="checkbox" aria-label="开启或关闭局域网翻译服务">
+            <span class="lan-slider"></span>
+          </label>
+        </div>
+        <div id="lanStatus" class="engine-detail">未开启 · 一个开关同时提供 WebUI 与 API</div>
+        <div id="lanError" class="lan-error" hidden></div>
+        <div id="lanBody" hidden>
+          <div class="lan-row">
+            <span class="lan-label">WebUI</span>
+            <code id="lanWebui" class="lan-url">—</code>
+            <button id="btnCopyLanWebui" class="secondary-btn slim" type="button">复制</button>
+          </div>
+          <div class="lan-row">
+            <span class="lan-label">API</span>
+            <code id="lanApi" class="lan-url">—</code>
+            <button id="btnCopyLanApi" class="secondary-btn slim" type="button">复制</button>
+          </div>
+          <div class="lan-row">
+            <span class="lan-label">示例</span>
+            <code id="lanCurl" class="lan-url lan-curl">—</code>
+            <button id="btnCopyLanCurl" class="secondary-btn slim" type="button">复制</button>
+          </div>
+          <div id="lanAddresses" class="lan-addresses" hidden></div>
+          <div class="lan-note">WebUI 用浏览器直接打开；API 供脚本/客户端调用。默认免密钥，开启访问保护后 /v1/* 需带 Authorization: Bearer 或 X-API-Key。仅同一 Wi-Fi/热点下的设备可访问。</div>
+        </div>
+        <div class="lan-auth">
+          <label class="lan-opt"><input id="lanApiKeyToggle" type="checkbox" aria-label="开启 API Key 访问保护"> 访问保护（可选 API Key）</label>
+          <div id="lanKeyBox" class="lan-key-box" hidden>
+            <code id="lanApiKeyVal" class="lan-url">—</code>
+            <button id="btnLanKeyCopy" class="secondary-btn slim" type="button">复制密钥</button>
+            <button id="btnLanKeyRegen" class="secondary-btn slim" type="button">重新生成</button>
+          </div>
+          <div id="lanKeyHint" class="engine-detail">关闭时可信局域网免密钥直连；开启后 /v1/* 需带 Authorization: Bearer 或 X-API-Key，WebUI 首次打开会要求输入密钥。</div>
+        </div>
+        <div class="lan-opts">
+          <label class="lan-opt">端口 <input id="lanPort" type="number" min="1024" max="65535" inputmode="numeric" aria-label="服务端口"></label>
+          <label class="lan-opt"><input id="lanIdleToggle" type="checkbox" aria-label="空闲自动停止"> 空闲 30 分钟自动停止</label>
+        </div>
+        <div class="engine-detail">首次开启需确认；当前为 HTTP 明文传输，请仅在可信局域网使用，公共 Wi-Fi 请勿开启。</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><span class="card-title">外观</span></div>
+        <div class="seg wide" id="themeChips" role="group" aria-label="外观主题">
+          <button class="chip" data-theme="auto" type="button">跟随系统</button>
+          <button class="chip" data-theme="light" type="button">浅色</button>
+          <button class="chip" data-theme="dark" type="button">深色</button>
+        </div>
+      </div>
+
       <div class="card pack-import-card">
         <div class="card-head">
           <span class="card-title">离线模型包</span>
@@ -417,7 +501,7 @@
         </div>
       </div>
 
-      <div class="card">
+      <div class="card" id="engineCard">
         <div class="card-head">
           <span class="card-title">推理引擎</span>
           <span id="engineBadge" class="badge" data-state="stopped">未启动</span>
@@ -447,53 +531,15 @@
         </div>
       </div>
 
-      <div class="card" id="lanServerCard">
-        <div class="card-head">
-          <span class="card-title">局域网翻译服务</span>
-          <label class="lan-switch" title="一个开关同时提供 WebUI 与 API">
-            <input id="lanServerSwitch" type="checkbox" aria-label="开启或关闭局域网翻译服务">
-            <span class="lan-slider"></span>
-          </label>
-        </div>
-        <div id="lanStatus" class="engine-detail">未开启 · 一个开关同时提供 WebUI 与 API</div>
-        <div id="lanError" class="lan-error" hidden></div>
-        <div id="lanBody" hidden>
-          <div class="lan-row">
-            <span class="lan-label">WebUI</span>
-            <code id="lanWebui" class="lan-url">—</code>
-            <button id="btnCopyLanWebui" class="secondary-btn slim" type="button">复制</button>
-          </div>
-          <div class="lan-row">
-            <span class="lan-label">API</span>
-            <code id="lanApi" class="lan-url">—</code>
-            <button id="btnCopyLanApi" class="secondary-btn slim" type="button">复制</button>
-          </div>
-          <div class="lan-row">
-            <span class="lan-label">示例</span>
-            <code id="lanCurl" class="lan-url lan-curl">—</code>
-            <button id="btnCopyLanCurl" class="secondary-btn slim" type="button">复制</button>
-          </div>
-          <div id="lanAddresses" class="lan-addresses" hidden></div>
-          <div class="lan-note">WebUI 用浏览器直接打开；API 供脚本/客户端调用，无需密码或密钥（可带任意 Authorization 占位）。仅同一 Wi-Fi/热点下的设备可访问。</div>
-        </div>
-        <div class="lan-opts">
-          <label class="lan-opt">端口 <input id="lanPort" type="number" min="1024" max="65535" inputmode="numeric" aria-label="服务端口"></label>
-          <label class="lan-opt"><input id="lanIdleToggle" type="checkbox" aria-label="空闲自动停止"> 空闲 30 分钟自动停止</label>
-        </div>
-        <div class="engine-detail">首次开启需确认；当前为 HTTP 明文传输，请仅在可信局域网使用，公共 Wi-Fi 请勿开启。</div>
-      </div>
-
-      <div class="card">
-        <div class="card-head"><span class="card-title">外观</span></div>
-        <div class="chips" id="themeChips">
-          <button class="chip" data-theme="auto" type="button">跟随系统</button>
-          <button class="chip" data-theme="light" type="button">浅色</button>
-          <button class="chip" data-theme="dark" type="button">深色</button>
-        </div>
-      </div>
-
       <div class="card about-card">
         <div class="card-head"><span class="card-title" id="aboutTitle">关于 HyTrans</span><span id="aboutVersion" class="muted small"></span></div>
+        <div class="about-brand">
+          <img id="aboutLogo" class="about-logo" src="brand-mark-h.svg" width="48" height="48" alt="" />
+          <div class="about-brand-text">
+            <div class="about-brand-name" id="aboutBrandName">HyTrans 离线翻译</div>
+            <div class="about-brand-tag" id="aboutBrandTag">本地离线翻译 · 全程不联网</div>
+          </div>
+        </div>
         <div id="aboutAuthor" class="engine-detail perf-line">作者：略懂的大龙猫</div>
         <div class="engine-detail perf-line">开源地址：<button id="aboutRepo" class="about-link" type="button">https://github.com/94486/HyTrans</button></div>
         <div class="engine-detail perf-line">开源协议：<span id="aboutLicense">MITNC-1.0（MIT + NO CLAUDE License）</span></div>
@@ -522,10 +568,6 @@
     <button class="nav-item" data-tab="glossary" type="button">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3V4zM5 17a3 3 0 0 1 3-3h11M9 8h6" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span>术语</span>
-    </button>
-    <button class="nav-item" data-tab="history" type="button">
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12a8 8 0 1 0 2.3-5.6L4 8.7M4 4v4.7h4.7M12 8v4.3l2.7 1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <span>历史</span>
     </button>
     <button class="nav-item" data-tab="settings" type="button">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.9 2.9l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.9-2.9l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.9-2.9l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.9 2.9l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.4 1z" stroke-linecap="round" stroke-linejoin="round"/></svg>

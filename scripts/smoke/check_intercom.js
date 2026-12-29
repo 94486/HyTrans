@@ -43,6 +43,8 @@ ws.onopen = async () => {
       icSyncLangUI();
       icResetPanels();
       const source = 'Hello, how are you today?';
+      intercom.phase = 'listening';
+      intercom.side = 'B';
       handleIntercomAsrResult({ text: source, side: 'B', engine: 'sensevoice', elapsedMs: 100, audioMs: 1600 });
       const t0 = Date.now();
       while (Date.now() - t0 < 60000) {

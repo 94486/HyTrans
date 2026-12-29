@@ -1,7 +1,7 @@
 # 开发逻辑与核心数据总览（阶段总结）
 
-> 适用版本：HyTrans **1.10.0**（versionCode 41） / VoxTrans **1.5.0**（versionCode 31）
-> 更新日期：2026-12-25
+> 适用版本：HyTrans **1.12.8**（versionCode 64） / VoxTrans **1.7.8**（versionCode 54）
+> 更新日期：2026-12-26
 > 作者：**略懂的大龙猫**
 
 本文把整个阶段的开发主线、架构、模型/引擎/硬件取舍、核心实测数据和防错逻辑串起来，作为后续维护、对比测试和迭代的总入口。更细的内容见文末“文档地图”。
@@ -14,16 +14,19 @@
 1. **两个可并存安装的离线翻译 App**
    - **HyTrans（`com.hytrans.app`）**：质量优先，Hy-MT3-1.8B，78 语种、术语表/风格、文档翻译、对讲、OCR、语音输入，骁龙用 Hexagon NPU、天玑用 KleidiAI CPU。
    - **VoxTrans（`com.hytrans.vox`）**：轻量快速，VoxNexus-MT-0.6B，33 语种，CPU 翻译；骁龙 HTP v75 可选 Parakeet QNN NPU 语音识别，CPU 自动兜底。
-   - **局域网翻译服务（v1.10.0 / v1.5.0 新增）**：设置页一个开关同时提供 WebUI 与 HTTP API（双 App 独立端口，免密码/密钥直连；前台服务支持切后台/息屏）。
+   - **局域网翻译服务（v1.10.0 / v1.5.0 新增；v1.12.0 / v1.7.0 增加可选 API Key、每 IP 限流、公开 `/openapi.json`、VoxTrans `/v1/chat/completions` 翻译包装、统一错误对象/SSE 与 WebUI 重写）**：设置页一个开关同时提供 WebUI 与 HTTP API（双 App 独立端口，默认免密码/密钥直连，可开启访问保护；前台服务支持切后台/息屏）。
+   - **悬浮翻译（v1.11.0 / v1.6.0 新增，v1.11.2 / v1.6.2 文档式原位覆盖优化，v1.11.4 / v1.6.4 提升为文档/OCR 页独立子页，v1.11.6 / v1.6.6 统一底色 + 深浅色可选 + 长按设置 + 字号版式协调，v1.11.7 / v1.6.7 小圆角底色 + RTL 与语言敏感排版 + 优先级碰撞管理 + 密集降级附近气泡/可展开全文，v1.11.9 / v1.6.9 悬浮按钮重做为青绿圆角方形「译」按钮 + 外圈旋转弧/右下角 ✓–! 角标，v1.11.10 / v1.6.10 角标出现时「译」字微缩让位，v1.12.0 / v1.7.0 六项排版升级 + 排版质量回归集，v1.12.1 / v1.7.1 三级统一字号 + 同级字号共识与 90% 收缩下限 + peerSpread 指标，v1.12.2 / v1.7.2 修复保底字号绕过同级收缩下限被计为完整展示的问题）**：文档/OCR → 悬浮翻译子页开关开启悬浮球，单击抓屏 OCR 并原位覆盖译文（再次单击重新翻译），双击显示/隐藏译文，长按悬浮球打开设置（译文底色浅色/深色，有截断时可查看完整译文），也可在悬浮翻译卡片直接切换；前台服务 `FloatingTranslateService`（mediaProjection）+ `ScreenCapturer` + `FloatingOverlay`/`FloatingBallView` + `TranslationRenderer` + `AdaptiveLayout` + `FloatingSemantics` + `BubbleOwnership` + `FloatingLayoutMetrics` + `FrameChangeDetector` + `FloatingScript` + `FloatingTypography` 等（v1.12.0 起：语义分类与可读字号下限、归属连线/同号角标、两次规划替代逐块贪心、两阶段流水线、滚动失效检测），详见 `docs/ARCHITECTURE.md` 第 12 节。
 2. **完全离线**：推理全在本机；唯一联网行为是用户主动点击的模型下载。
-3. **模型包一次导入**：APK 轻量不含模型（HyTrans 约 90 MiB / VoxTrans 约 135 MiB）；每个 App 只需在设置页顶部「导入离线模型包」导入一个对应 FullPack（HyTrans-FullPack / VoxTrans-FullPack），一次安装全部模型；后续可平滑切换在线下载同一安装器。
+3. **模型包一次导入**：APK 轻量不含模型（HyTrans 约 90 MiB / VoxTrans 约 135 MiB）；每个 App 只需在设置页「离线模型包」卡片点击「导入离线模型包」导入一个对应 FullPack（HyTrans-FullPack / VoxTrans-FullPack），一次安装全部模型；后续可平滑切换在线下载同一安装器。
 4. **可靠防错**：模型校验、QNN 失败回退、无 CPU 兜底警告、跨 App HTP 互斥、导入空间预检、诊断日志、崩溃日志、16 KB 对齐发布校验。
+5. **品牌与 UI 统一（v1.11.3 / v1.6.3 起启动图标为龙猫气泡 + 字幕 H/V；v1.11.8 / v1.6.8 补齐程序内图标、冷启动页与通知栏单色图标；v1.11.9 / v1.6.9 界面配色回归青绿，图标底色 HyTrans 绿 / VoxTrans 蓝；v1.11.10 / v1.6.10 图标安全区与角标放大、对比度修正与分段控件、首页模型引导条；v1.11.11 / v1.6.11 两版本程序界面配色完全统一青绿色系；v1.11.12 / v1.6.12 升级为双品牌独立色：HyTrans 墨玉青（Jade）+ VoxTrans 钴蓝（Cobalt）；v1.11.13 / v1.6.13 VoxTrans 由高饱和钴蓝收敛为低饱和"雾海蓝（Mist Sea）"——浅底转中性雾瓷冷灰、实心蓝只留主操作与选中项，解决大面积蓝色视觉疲劳，HyTrans 墨玉青保持不变）**：顶栏/关于卡复用同源 SVG 品牌图（`brand-mark-h/v.svg`），冷启动页、状态栏/导航栏与通知栏单色图标（`ic_stat_notify`）同步龙猫 H/V；**HyTrans 图标绿色渐变底 + 薄荷青字幕气泡 + 深绿描边，VoxTrans 蓝色渐变底 + 银蓝字幕气泡 + 深蓝描边**，两版本前景五官/投影/启动背景同步协调；前景整体缩至 94% 收进 66dp 安全圆，右下角角标放大加粗并区分形状（HyTrans 圆角方形 H、VoxTrans 圆形 V），单色通知图标与 SVG 同步；前端主题令牌、主按钮、选中态、悬浮层设置/全文面板统一为青绿主色（浅色 `--primary:#0F766E`、深色 `--primary:#2DD4BF`，浅色 `--muted:#5B6B80` 与主按钮渐变终点 `#0C7F77` 满足 4.5:1 对比度）；v1.11.12 / v1.6.12 起两个版本各自一套品牌色：**HyTrans 墨玉青（Jade）**（主色 `#0B6B59`、辅色 `#16A085`、浅底 `#F4F6F2`、深底 `#071411`、主按钮 `#0E7A66→#085546`、顶栏 `#0F7060→#0A3B33→#07211C`、暗色主色 `#3DD6B7`）与 **VoxTrans 雾海蓝（Mist Sea）**（主色 `#1E5F94`、辅色 `#5C9BC8`、浅底中性雾瓷冷灰 `#F3F5F7`、`--bg-soft #E7ECF1`、`--card-2 #F7F9FB`、`--line #DCE3EA`、`--muted #536479`、`--primary-soft #E1EDF6`、`--primary-ink #134263`、主按钮 `#2C74A8→#1A4E7A`、顶栏 `#20527A→#102A42→#0A1C2C`、副标题 `#B6D6EB`、`--switch-off #C7D0DA`；深色中性深灰蓝底 `#0A1118`、`--card #141E29`、`--primary #6FB4E4`、`--primary-2 #9CCBEA`、`--primary-soft #12324A`、顶栏 `#1D4C72→#0F2639→#0A1A28`；另加 Vox 细节规则：收敛主按钮/选中项/麦克风蓝色投影，离线包卡渐变改 `rgba(--primary-2-rgb,.12)`），由 `app.css` 的 `:root` / `html[data-theme="dark"]` 与 `body.variant-voxnexus` / `html[data-theme="dark"] body.variant-voxnexus` 两组令牌驱动顶栏、副标题、主按钮、麦克风、选中态、分段控件、关于卡品牌块、模型引导条与开关轨道，`--primary*`/`--primary-rgb`/`--primary-2-rgb`/`--primary-grad-start/end`/`--topbar-*`/`--topbar-sub`/`--brand-bg`/`--switch-off`/`--on-primary-solid` 全部按版本与明暗主题取值；原生侧 `src/hymt|voxnexus/res/values/colors.xml` 提供 `brand_*` 色值，`styles.xml`（statusBarColor/navigationBarColor/colorAccent）、`MainActivity`（状态栏/导航栏/根容器/WebView 底色）、`FloatingBallView`（悬浮球渐变 `#5EEAD4→#14A38C→#0B6B59` / `#B7D9F0→#5C9BC8→#1E5F94`）与 `FloatingOverlay`（长按设置面板/完整译文弹窗的面板底、选中项、强调色、分隔线）均按 flavor 读取对应品牌色；`app.js applyTheme()` 按版本设置 `theme-color`（`#07211C` / `#0C2438`）与 WebView 初始底色；外观与译文底色选择控件统一为 `.seg` 分段样式；首页在未导入/未加载模型或引擎异常时显示 `#modelGuide` 引导条并可跳转设置页对应卡片，顶栏状态胶囊同样可点击跳转。
 
 阶段产物：
-- `dist/HyTrans-1.10.0-debug.apk`（94,548,240 B ≈ 90 MiB）
-  SHA-256 `167366c8bd46610d2b5c63550eb4a23b1a98acd054c46cc2576afbcc60d8d308`
-- `dist/VoxTrans-1.5.0-debug.apk`（141,438,721 B ≈ 135 MiB）
-  SHA-256 `262ccbe28db12b40da92bebee952eae311bc71ba56c69facf063915c62100f84`
+- `dist/HyTrans-1.12.8-debug.apk`（94791183 B ≈ 90 MiB）
+  SHA-256 `9e4b8aacbb7f99bd37b70cef801ca54e7b0ab701c0d254eeaa9dad93ec64fccb`
+- `dist/VoxTrans-1.7.8-debug.apk`（141681664 B ≈ 135 MiB）
+  SHA-256 `a44478f1e8e9878414d147ce021473f993863db785db9700ac99d557c40bafb2`
+- 历史阶段产物见 `docs/CHANGELOG.md`（1.11.13 及以前）。
 
 ---
 
@@ -74,7 +77,7 @@ MainActivity（Java，按 variant_mode 区分 hymt / voxnexus）
 关键数据流：
 - **TTS 语言回退与引擎回退（v1.9.13/1.4.9）**：`ttsStrongLocales()` 对 `zh-TW/zh-HK/yue` 回退 `zh-CN/zh`、`en-GB` 回退 `en-US/en`；当前 TTS 引擎不支持目标语言时自动枚举并尝试设备上其他 TTS 引擎（如联想云端引擎离线失效时尝试其他引擎）；同语系/默认语音回退静默处理，不再弹离线/未安装提示；诊断包含 `ttsReady/ttsEngine/ttsLocale`。
 - **统一翻译入口契约**：`translateText(text, opts)` 在 HyTrans 下必须优先使用 `opts.prompt`，否则 `buildPrompt(text, opts.tgtCode)`（目标语言可覆盖），VoxTrans 使用 `opts.srcCode/tgtCode`；对讲必须传 `buildIntercomPrompt`。v1.9.11 修复了对讲曾忽略 tgtCode 的历史回归，并新增 `run.js hymt|vox intercom` 回归冒烟。
-- **文本翻译**：前端 `translateText()` → HyTrans `streamChat()`（SSE）或 VoxTrans `voxTranslateText()`（逐片调用 `Android.voxTranslate`）→ 历史记录 `localStorage`（上限 100 条 + 容量裁剪）。
+- **文本翻译**：前端 `translateText()` → HyTrans `streamChat()`（SSE）或 VoxTrans `voxTranslateText()`（逐片调用 `Android.voxTranslate`）；输出卡支持「仅译文 / 原文·译文对照」切换（不保留翻译历史，旧 `hytrans.history.v1` 自动清理）。
 - **语音输入/对讲**：`AudioRecord` 16 kHz PCM → 录音期间按 ≥5s+0.6s 静音或 10s 硬切分段 → `AsrController` 边录边识别（`asrPartial`）→ 停止后合并 → 翻译 → 可选 TTS。
 - **OCR**：相册/拍照 → EXIF 校正 + 最长边 ≤1600 → OCR → 可编辑原文 → 自动翻译 → TXT/MD/DOCX 导出。
 - **模型加载**：设置页「导入模型包」(`Android.importModelPack()`) → SAF 选 FullPack zip → 流式读取 `manifest.json`，校验 App 变体/设备约束/路径安全/空间/逐文件 SHA-256 → `.packpart` 临时文件原子替换 → 清理旧 QNN context、重置 ASR/OCR/引擎并发 `modelPackImported` → 前端刷新状态并自动 `startEngine(translationPath)`；单文件 GGUF/ASR/OCR/QNN 导入作为备用保留。
@@ -156,7 +159,7 @@ MainActivity（Java，按 variant_mode 区分 hymt / voxnexus）
 3. **硬件冲突**：HyTrans 不显示 QNN；跨 App 双向广播互斥 + UI/Toast 提示；HyTrans Hexagon 失败/退出自动回退 CPU；VoxTrans QNN 失败回退 CPU。
 4. **单 App 独立性**：对端未安装时跳过跨 App 广播与 350 ms 等待；VoxTrans 不依赖 HyTrans 即可完成翻译/语音/OCR，HyTrans 不依赖 VoxTrans；`getDiagnostics()` 输出 `bundledSynced/bundledError`。
 5. **状态一致性**：导入/下载/识别互斥标志（`parakeetQnnImporting`/`asrBusy`/`recording` 等）；取消选择复位进度；删除 QNN 重置引擎并清理缓存。
-6. **数据/UI**：历史记录容量裁剪与配额降级；OCR 预览 `[hidden]` 修复；全局 `[hidden]{display:none!important}`；模型空列表提示导入对应 FullPack；设置页「导入模型包」清晰入口与进度显示。
+6. **数据/UI**：翻译历史已移除并清理旧键（隐私优先），文本输出改用译文/对照视图；文档段落级失败重试与导出原文保留；OCR 预览 `[hidden]` 修复；全局 `[hidden]{display:none!important}`；模型空列表提示导入对应 FullPack；设置页「导入模型包」清晰入口与进度显示。
 7. **安全**：网络仅允许 `127.0.0.1` 明文（`network_security_config.xml`）；WebView 关闭 content/file-from-file；R8 保留 JNI/Bridge 规则；跨 App 广播只做停止/释放无害操作。
 8. **可诊断**：`crash.log` 轮转、`llama-server.log`/`voxnexus.log`、`getDiagnostics()` 含版本/设备/内存/引擎/模型/ASR/QNN/OCR 状态与日志尾部。
 
@@ -182,6 +185,9 @@ MainActivity（Java，按 variant_mode 区分 hymt / voxnexus）
 - **QNN 模型变体范围**：仅 v75 库打包；v79/v81 等未来若需支持要补对应 Stub/Skel 并真机验证。
 - **模型包体积/在线下载**：离线 FullPack 为 2.11 GB / 1.74 GB；后续在线下载可基于 `resources/packs/index.json` 复用同一安装器（`.part` 断点续传 + 整包 SHA-256 校验）。
 - **许可证分发**：对外公开分发模型包/APK 前，建议把 `resources/licenses/` 里的完整许可文本也作为合法合规材料随包/随发布页提供。
+- **真机验证（2026-12-28，Lenovo TB710FU / SM8650Q / Android 17）**：双版本已推送安装并完成 `ui`/`translate`/`intercom`/`runtime`/`server` 冒烟全通过；附加验证覆盖对照视图真实翻译、文档两段翻译、API Key 全链路（401/200/Bearer/X-API-Key/重新生成/关闭）与 HyTrans 悬浮翻译实机（20 块全部完整可读、min 9.5sp、滚动/切换清除旧译文 diff=0.20）。
+- **待真机补测（v1.12.8 / v1.7.8）**：DOCX SAF 导出与长文档后台通知界面交互、悬浮翻译更多应用/横竖屏/RTL/密集场景与 VoxTrans 悬浮实测。
+- **后续可选方向（本轮未做）**：PDF/EPUB 文档翻译（含扫描 PDF OCR）、`/v1/audio/transcriptions` 与 `/v1/ocr` API、悬空排版真机数据调参。
 
 ---
 

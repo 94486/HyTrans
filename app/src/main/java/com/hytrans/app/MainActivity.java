@@ -24,6 +24,7 @@ import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
+import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -34,6 +35,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.util.Base64;
@@ -121,12 +123,16 @@ public class MainActivity extends Activity {
     private static final int REQ_IMPORT_PARAKEET_QNN = 1010;
     private static final int REQ_IMPORT_MODEL_PACK = 1011;
     private static final int REQ_LAN_NOTIF = 1012;
+    private static final int REQ_FLOAT_OVERLAY = 1013;
+    private static final int REQ_FLOAT_CAPTURE = 1014;
+    private static final int REQ_FLOAT_NOTIF = 1015;
     private static final String PARAKEET_MODEL_NAME = ModelStore.PARAKEET_MODEL_NAME;
     private static final String PARAKEET_MODEL_URL = "https://hf-mirror.com/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/main/parakeet-tdt-0.6b-v3-Q4_K_M.gguf";
     private static final long PARAKEET_MODEL_SIZE = 485_425_504L;
     private static final long PARAKEET_MIN_SIZE = ModelStore.PARAKEET_MIN_SIZE;
-    private static final int MAX_TEXT_CHARS = 300_000;
-    private static final long MAX_TEXT_BYTES = 6L * 1024 * 1024;
+    private static final int MAX_TEXT_CHARS = 800_000;
+    private static final long MAX_TEXT_BYTES = 20L * 1024 * 1024;
+    private static final long MAX_DOCX_BYTES = 20L * 1024 * 1024;
     private static final int ASR_SAMPLE_RATE = 16000;
     private static final String ASR_MODEL_NAME = ModelStore.ASR_MODEL_NAME;
     private static final String ASR_MODEL_URL = "https://modelscope.cn/models/pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue/resolve/master/model.int8.onnx";
@@ -164,7 +170,9 @@ public class MainActivity extends Activity {
 
     private EngineHost engineHost;
     private Runnable lanUiListener;
+    private Runnable floatingUiListener;
     private boolean pendingLanStart = false;
+    private boolean pendingFloatEnable = false;
 
     private final EngineHost.Listener engineListener = new EngineHost.Listener() {
         @Override
@@ -189,6 +197,11 @@ public class MainActivity extends Activity {
     private String pendingExportKind = "text";
     private String pendingExportSource = "";
     private String pendingExportTranslation = "";
+    /** 最近一次导入的原始 DOCX 字节：导出时用于保留样式/表格/列表/页眉页脚。 */
+    private byte[] pendingDocxOriginal;
+    private String pendingDocxPairsJson = "";
+    private boolean pendingDocxBilingual = false;
+    private boolean docTaskActive = false;
     private volatile boolean ocrLoaded = false;
     private volatile boolean ocrRunning = false;
     private volatile boolean ocrDownloading = false;
@@ -283,8 +296,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().setStatusBarColor(Color.parseColor("#0F172A"));
-        getWindow().setNavigationBarColor(Color.parseColor("#0F172A"));
+        final int brandTopbar = getColor(R.color.brand_topbar);
+        getWindow().setStatusBarColor(brandTopbar);
+        getWindow().setNavigationBarColor(brandTopbar);
         if (Build.VERSION.SDK_INT >= 29) {
             getWindow().setNavigationBarContrastEnforced(false);
         }
@@ -293,9 +307,9 @@ public class MainActivity extends Activity {
         installCrashHandler();
 
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.parseColor("#0F172A"));
+        root.setBackgroundColor(brandTopbar);
         webView = new WebView(this);
-        webView.setBackgroundColor(Color.parseColor("#F3F6F9"));
+        webView.setBackgroundColor(getColor(R.color.brand_bg_light));
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -346,6 +360,10 @@ public class MainActivity extends Activity {
             if (!isFinishing() && !isDestroyed()) emitLanServerStatus();
         });
         LanServerService.setUiListener(lanUiListener);
+        floatingUiListener = () -> mainHandler.post(() -> {
+            if (!isFinishing() && !isDestroyed()) emitFloatingTranslateStatus();
+        });
+        FloatingTranslateService.setUiListener(floatingUiListener);
         asrController = new AsrController(modelStore, asrListener);
         modelStore.ensureModelDir();
         initTts();
@@ -465,22 +483,31 @@ public class MainActivity extends Activity {
     /** 销毁时释放录音/ASR/OCR/TTS/WebView 等资源；若局域网服务仍在运行，则保留引擎进程供其继续服务。 */
     @Override
     protected void onDestroy() {
+        if (docTaskActive) {
+            docTaskActive = false;
+            try { DocTaskService.stop(this); } catch (Throwable ignored) {}
+        }
+        pendingDocxOriginal = null;
         cancelVoiceInternal(false);
         if (htpPeerReceiver != null) {
             try { unregisterReceiver(htpPeerReceiver); } catch (Throwable ignored) {}
             htpPeerReceiver = null;
         }
         if (asrController != null) asrController.release();
-        try { OcrEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+        // 悬浮翻译运行期间保留 OCR 引擎，避免服务下次翻译重新加载模型
+        if (!FloatingTranslateService.isRunning()) {
+            try { OcrEngine.INSTANCE.reset(); } catch (Throwable ignored) {}
+        }
         if (pendingOcrCameraUri != null) {
             deleteOcrCameraUri(pendingOcrCameraUri);
             pendingOcrCameraUri = null;
         }
         ioExecutor.shutdownNow();
         LanServerService.clearUiListener(lanUiListener);
+        FloatingTranslateService.clearUiListener(floatingUiListener);
         if (engineHost != null) {
             engineHost.removeListener(engineListener);
-            if (!LanServerService.isRunning()) engineHost.stopAsync();
+            if (!LanServerService.isRunning() && !FloatingTranslateService.isRunning()) engineHost.stopAsync();
         }
         if (tts != null) {
             try {
@@ -551,8 +578,9 @@ public class MainActivity extends Activity {
         return asrController.resolveEngineForLang(hint);
     }
 
-    /** 释放 OCR 引擎并通知前端 loaded 状态；识别中则延迟到识别结束。 */
+    /** 释放 OCR 引擎并通知前端 loaded 状态；识别中则延迟到识别结束。悬浮翻译运行期间保留 OCR 引擎。 */
     private void releaseOcrInternal() {
+        if (FloatingTranslateService.isRunning()) return;
         synchronized (ocrLock) {
             if (ocrRunning) {
                 pendingOcrRelease = true;
@@ -1854,6 +1882,12 @@ public class MainActivity extends Activity {
                 pendingLanStart = false;
                 LanServerService.start(MainActivity.this);
             }
+        } else if (requestCode == REQ_FLOAT_NOTIF) {
+            // 通知权限非必需：无论是否授予都继续悬浮窗/录屏授权流程
+            if (pendingFloatEnable) {
+                pendingFloatEnable = false;
+                continueEnableFloating();
+            }
         }
     }
 
@@ -1866,6 +1900,85 @@ public class MainActivity extends Activity {
             o.put("data", LanServerService.statusSnapshot(this));
             emit(o);
         } catch (Exception ignored) {
+        }
+    }
+
+    // ---------------- 悬浮翻译（文档/OCR 页开关 → 悬浮球抓屏 OCR + 翻译） ----------------
+
+    private void emitFloatingTranslateStatus() {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("type", "floatingTranslateStatus");
+            o.put("data", FloatingTranslateService.statusSnapshot(this));
+            emit(o);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * 开启悬浮翻译的第一步（主线程）：校验 OCR 模型与翻译引擎 → 通知权限（Android 13+，可选）→
+     * 悬浮窗权限 → MediaProjection 录屏授权 → 启动 {@link FloatingTranslateService}。
+     */
+    private void beginEnableFloating() {
+        if (FloatingTranslateService.isRunning()) {
+            emitFloatingTranslateStatus();
+            return;
+        }
+        FloatingTranslateService.clearLastError();
+        if (!modelStore.ocrReady()) {
+            FloatingTranslateService.setLastError("OCR 模型未就绪，请先下载或导入 PP-OCRv6 模型");
+            emitFloatingTranslateStatus();
+            return;
+        }
+        if (engineHost == null || !engineHost.isReady()) {
+            FloatingTranslateService.setLastError("翻译引擎未就绪，请先加载翻译模型");
+            emitFloatingTranslateStatus();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            pendingFloatEnable = true;
+            try {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_FLOAT_NOTIF);
+                return;
+            } catch (Exception e) {
+                pendingFloatEnable = false;
+            }
+        }
+        continueEnableFloating();
+    }
+
+    /** 通知权限步骤之后：检查并申请悬浮窗权限，已具备则进入录屏授权。 */
+    private void continueEnableFloating() {
+        if (!Settings.canDrawOverlays(this)) {
+            pendingFloatEnable = true;
+            try {
+                Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName()));
+                startActivityForResult(i, REQ_FLOAT_OVERLAY);
+            } catch (Exception e) {
+                pendingFloatEnable = false;
+                FloatingTranslateService.setLastError("无法打开悬浮窗权限设置页");
+                emitFloatingTranslateStatus();
+            }
+            return;
+        }
+        requestFloatingCapture();
+    }
+
+    /** 申请 MediaProjection 录屏授权；结果在 onActivityResult 中处理。 */
+    private void requestFloatingCapture() {
+        try {
+            MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+            if (mpm == null) {
+                FloatingTranslateService.setLastError("系统不支持录屏授权");
+                emitFloatingTranslateStatus();
+                return;
+            }
+            startActivityForResult(mpm.createScreenCaptureIntent(), REQ_FLOAT_CAPTURE);
+        } catch (Exception e) {
+            FloatingTranslateService.setLastError("无法发起录屏授权：" + e.getMessage());
+            emitFloatingTranslateStatus();
         }
     }
 
@@ -2333,6 +2446,18 @@ public class MainActivity extends Activity {
                         .append(" port=").append(lan.optInt("port"))
                         .append(" addresses=").append(lan.optJSONArray("addresses") == null ? 0 : lan.optJSONArray("addresses").length())
                         .append(" error=").append(lan.optString("error")).append(nl);
+            } catch (Exception ignored) {
+            }
+            try {
+                JSONObject ft = FloatingTranslateService.statusSnapshot(MainActivity.this);
+                sb.append("floatingTranslate=").append(ft.optBoolean("running") ? "running" : (ft.optBoolean("starting") ? "starting" : "stopped"))
+                        .append(" translating=").append(ft.optBoolean("translating"))
+                        .append(" theme=").append(ft.optString("bgTheme"))
+                        .append(" hasTranslation=").append(ft.optBoolean("hasTranslation"))
+                        .append(" visible=").append(ft.optBoolean("visible"))
+                        .append(" count=").append(ft.optInt("count"))
+                        .append(" overlayPermission=").append(ft.optBoolean("overlayPermission"))
+                        .append(" error=").append(ft.optString("error")).append(nl);
             } catch (Exception ignored) {
             }
             sb.append("ttsReady=").append(ttsReady).append(" ttsInitFailed=").append(ttsInitFailed)
@@ -2807,6 +2932,48 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** 文档翻译导出 DOCX：pairsJson 为 [{src,tgt}]；有原始 docx 时保留样式回写，否则生成对照 DOCX。 */
+        @JavascriptInterface
+        public void exportDocx(String filename, String pairsJson, boolean bilingual) {
+            pendingExportKind = "docx-pairs";
+            pendingExportName = (filename == null || filename.trim().isEmpty()) ? "hytrans-export.docx" : filename.trim();
+            pendingExportContent = "";
+            pendingDocxPairsJson = pairsJson == null ? "[]" : pairsJson;
+            pendingDocxBilingual = bilingual;
+            mainHandler.post(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+                    i.putExtra(Intent.EXTRA_TITLE, pendingExportName);
+                    startActivityForResult(i, REQ_EXPORT_TEXT);
+                } catch (Exception e) {
+                    toast("无法导出：" + e.getMessage());
+                }
+            });
+        }
+
+        /** 大文档翻译前台任务：切后台/息屏时保持进度并在通知栏显示。 */
+        @JavascriptInterface
+        public void setDocForeground(boolean on, String progress) {
+            mainHandler.post(() -> {
+                try {
+                    if (on) {
+                        if (!docTaskActive) {
+                            docTaskActive = true;
+                            DocTaskService.start(MainActivity.this, progress == null ? "" : progress);
+                        } else {
+                            DocTaskService.update(MainActivity.this, progress == null ? "" : progress);
+                        }
+                    } else if (docTaskActive) {
+                        docTaskActive = false;
+                        DocTaskService.stop(MainActivity.this);
+                    }
+                } catch (Throwable ignored) {
+                }
+            });
+        }
+
         @JavascriptInterface
         public void copyText(String text) {
             mainHandler.post(() -> {
@@ -2881,6 +3048,50 @@ public class MainActivity extends Activity {
             return LanServerService.statusSnapshot(MainActivity.this).toString();
         }
 
+        @JavascriptInterface
+        public String getFloatingTranslateStatus() {
+            return FloatingTranslateService.statusSnapshot(MainActivity.this).toString();
+        }
+
+        /** 写入悬浮翻译使用的语言/风格/术语表（与文档/OCR 页当前选择保持一致）。 */
+        @JavascriptInterface
+        public void setFloatingTranslateConfig(final String source, final String target,
+                                               final String style, final String glossaryJson) {
+            try {
+                FloatingTranslateConfig.set(MainActivity.this, source, target, style, glossaryJson);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        /** 设置悬浮译文底色（light=浅色底 / dark=深色底，全屏统一）；运行中立即重绘已有译文。 */
+        @JavascriptInterface
+        public void setFloatingTranslateBgTheme(final String theme) {
+            try {
+                FloatingTranslateConfig.setBgTheme(MainActivity.this, theme);
+                FloatingTranslateService.notifyThemeChanged();
+                emitFloatingTranslateStatus();
+            } catch (Throwable ignored) {
+            }
+        }
+
+        /**
+         * 开/关悬浮翻译（悬浮球开关位于文档/OCR 页）：
+         * 开启先走通知权限（可选）→ 悬浮窗权限 → 录屏授权，授权成功后启动前台服务；
+         * 关闭直接停止服务并移除悬浮球与译文。
+         */
+        @JavascriptInterface
+        public void setFloatingTranslateEnabled(final boolean enabled) {
+            mainHandler.post(() -> {
+                if (!enabled) {
+                    pendingFloatEnable = false;
+                    FloatingTranslateService.stop(MainActivity.this);
+                    emitFloatingTranslateStatus();
+                    return;
+                }
+                beginEnableFloating();
+            });
+        }
+
         /** 开/关局域网翻译服务：Android 13+ 首次开启先申请通知权限，拒绝也照常启动（仅通知不显示）。 */
         @JavascriptInterface
         public void setLanServerEnabled(final boolean enabled) {
@@ -2953,6 +3164,48 @@ public class MainActivity extends Activity {
             return r.toString();
         }
 
+        /** 可选 API Key 访问保护开关：默认关闭；开启后 /v1/* 需要 Bearer 或 X-API-Key。 */
+        @JavascriptInterface
+        public String setLanApiKeyEnabled(boolean enabled) {
+            JSONObject r = new JSONObject();
+            try {
+                LanConfig cfg = new LanConfig(MainActivity.this);
+                if (enabled) cfg.getApiKey();
+                cfg.setApiKeyEnabled(enabled);
+                r.put("ok", true);
+                r.put("enabled", cfg.isApiKeyEnabled());
+                r.put("key", cfg.getApiKey());
+                emitLanServerStatus();
+            } catch (Exception e) {
+                try {
+                    r.put("ok", false);
+                    r.put("error", String.valueOf(e));
+                } catch (Exception ignored) {
+                }
+            }
+            return r.toString();
+        }
+
+        @JavascriptInterface
+        public String regenerateLanApiKey() {
+            JSONObject r = new JSONObject();
+            try {
+                LanConfig cfg = new LanConfig(MainActivity.this);
+                String key = cfg.regenerateApiKey();
+                r.put("ok", true);
+                r.put("enabled", cfg.isApiKeyEnabled());
+                r.put("key", key);
+                emitLanServerStatus();
+            } catch (Exception e) {
+                try {
+                    r.put("ok", false);
+                    r.put("error", String.valueOf(e));
+                } catch (Exception ignored) {
+                }
+            }
+            return r.toString();
+        }
+
         @JavascriptInterface
         public void openUrl(String url) {
             mainHandler.post(() -> {
@@ -3000,6 +3253,32 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_FLOAT_OVERLAY) {
+            if (pendingFloatEnable) {
+                pendingFloatEnable = false;
+                if (Settings.canDrawOverlays(this)) {
+                    requestFloatingCapture();
+                } else {
+                    FloatingTranslateService.setLastError("未授予悬浮窗权限，无法开启悬浮翻译");
+                    emitFloatingTranslateStatus();
+                }
+            }
+            return;
+        }
+        if (requestCode == REQ_FLOAT_CAPTURE) {
+            if (resultCode == RESULT_OK && data != null) {
+                try {
+                    FloatingTranslateService.start(this, resultCode, data);
+                } catch (Throwable t) {
+                    FloatingTranslateService.setLastError("启动悬浮翻译失败：" + t.getMessage());
+                    emitFloatingTranslateStatus();
+                }
+            } else {
+                FloatingTranslateService.setLastError("已取消录屏授权，悬浮翻译未开启");
+                emitFloatingTranslateStatus();
+            }
+            return;
+        }
         if (requestCode == REQ_CAPTURE_OCR_IMAGE) {
             final Uri camUri = pendingOcrCameraUri;
             pendingOcrCameraUri = null;
@@ -3396,6 +3675,7 @@ public class MainActivity extends Activity {
             String lower = name.toLowerCase(Locale.ROOT);
             String text;
             String kind = "text";
+            pendingDocxOriginal = null;
             if (lower.endsWith(".docx")) {
                 text = readDocx(uri);
                 kind = "docx";
@@ -3451,16 +3731,48 @@ public class MainActivity extends Activity {
 
     private String readDocx(Uri uri) throws Exception {
         try (InputStream in = getContentResolver().openInputStream(uri)) {
-            return DocxReader.read(in);
+            if (in == null) throw new IOException("无法读取文件");
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[65536];
+            int n;
+            long total = 0;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > MAX_DOCX_BYTES) throw new IOException("文档过大（超过 20MB），请拆分后导入");
+                bos.write(buf, 0, n);
+            }
+            byte[] raw = bos.toByteArray();
+            String text = DocxReader.read(new ByteArrayInputStream(raw));
+            // 仅在解析成功后才保留原始字节，供导出时按原样式回写
+            pendingDocxOriginal = raw;
+            return text;
         }
     }
 
+    private static List<DocxRewriter.Pair> parseDocxPairs(String json) {
+        List<DocxRewriter.Pair> pairs = new ArrayList<>();
+        if (json == null || json.trim().isEmpty()) return pairs;
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                pairs.add(new DocxRewriter.Pair(o.optString("src", ""), o.optString("tgt", "")));
+            }
+        } catch (Exception ignored) {
+        }
+        return pairs;
+    }
+
     private void exportToUri(Uri uri) {
-        boolean docx = "docx".equals(pendingExportKind);
+        boolean docx = "docx".equals(pendingExportKind) || "docx-pairs".equals(pendingExportKind);
         try (OutputStream out = getContentResolver().openOutputStream(uri, docx ? "w" : "wt")) {
             if (out == null) throw new IOException("无法写入目标文件");
-            if (docx) {
+            if ("docx".equals(pendingExportKind)) {
                 OcrDocxWriter.write(out, pendingExportSource, pendingExportTranslation);
+            } else if ("docx-pairs".equals(pendingExportKind)) {
+                List<DocxRewriter.Pair> pairs = parseDocxPairs(pendingDocxPairsJson);
+                DocxRewriter.rewriteOrGenerate(pendingDocxOriginal, out, pairs, pendingDocxBilingual);
             } else {
                 out.write(pendingExportContent.getBytes(StandardCharsets.UTF_8));
             }

@@ -18,6 +18,10 @@ ws.onopen = async () => {
     const state = JSON.parse(await ev(`JSON.stringify({
       title: document.title,
       brand: document.querySelector('#brandTitle') && document.querySelector('#brandTitle').textContent,
+      brandLogo: document.querySelector('#brandLogo') && document.querySelector('#brandLogo').getAttribute('src'),
+      aboutLogo: document.querySelector('#aboutLogo') && document.querySelector('#aboutLogo').getAttribute('src'),
+      aboutBrand: document.querySelector('#aboutBrandName') && document.querySelector('#aboutBrandName').textContent,
+      favicon: document.querySelector('#favicon') && document.querySelector('#favicon').getAttribute('href'),
       version: document.querySelector('#aboutVersion') && document.querySelector('#aboutVersion').textContent,
       author: document.querySelector('#aboutAuthor') && document.querySelector('#aboutAuthor').textContent,
       asrCards: document.querySelectorAll('#asrEngineChips').length,
@@ -31,13 +35,25 @@ ws.onopen = async () => {
       docOcrNavLabel: (document.querySelector('.nav-item[data-tab="doc"]') || {}).textContent || '',
       ocrNavGone: !document.querySelector('.nav-item[data-tab="ocr"]'),
       navCount: document.querySelectorAll('.nav-item').length,
+      noHistory: !document.querySelector('#tab-history') && !document.querySelector('#historyList'),
+      outViewChips: document.querySelectorAll('#outViewChips .chip[data-out-view]').length,
+      docBilingual: document.querySelectorAll('#docExportModeChips .chip').length === 2 && !!document.querySelector('#btnDocExportDocx'),
+      lanApiKey: !!document.querySelector('#lanApiKeyToggle') && !!document.querySelector('#lanKeyBox'),
       docPane: !!document.querySelector('#tab-doc #docPane'),
       ocrPane: !!document.querySelector('#tab-doc #ocrPane'),
+      floatPane: !!document.querySelector('#tab-doc #floatPane'),
+      floatTab: ((document.querySelector('#docSubTabs .sub-tab[data-subtab="float"]') || {}).textContent || '').includes('悬浮翻译'),
+      floatLangCard: !!document.querySelector('#tab-doc #ocrLangCard #ocrSourceLang') && !!document.querySelector('#tab-doc #ocrLangCard #ocrTargetLang'),
       docSubTabs: document.querySelectorAll('#docSubTabs .sub-tab').length,
       ocrCard: !!document.querySelector('#ocrBadge') && !!document.querySelector('#btnOcrDownload'),
       ocrLangs: document.querySelectorAll('#ocrSourceLang option').length,
       ocrSave: !!document.querySelector('#btnOcrSaveTxt') && !!document.querySelector('#btnOcrSaveMd') && !!document.querySelector('#btnOcrSaveDocx'),
       ocrCam: !!document.querySelector('#btnOcrCamera') && typeof Android.captureOcrImage === 'function',
+      floatCard: !!document.querySelector('#tab-doc #floatPane #floatTranslateCard') && !!document.querySelector('#floatTranslateSwitch') && !document.querySelector('#tab-doc #ocrPane #floatTranslateCard'),
+      floatTheme: document.querySelectorAll('#tab-doc #floatPane #floatBgChips .chip[data-float-bg]').length === 2,
+      lanFirst: document.querySelector('#tab-settings > .card') === document.querySelector('#lanServerCard'),
+      appearanceSecond: document.querySelectorAll('#tab-settings > .card')[1] === document.querySelector('#themeChips').closest('.card'),
+      floatFn: typeof onFloatSwitchToggle === 'function' && typeof onFloatBgSelect === 'function' && typeof refreshFloatStatus === 'function' && typeof Android.setFloatingTranslateEnabled === 'function' && typeof Android.getFloatingTranslateStatus === 'function' && typeof Android.setFloatingTranslateConfig === 'function' && typeof Android.setFloatingTranslateBgTheme === 'function',
       qnnRow: !!document.querySelector('#asrModelParakeetQnn') && !!document.querySelector('#btnParakeetQnnImport') && !!document.querySelector('#btnParakeetQnnDelete'),
       qnnRowHidden: document.querySelector('#asrModelParakeetQnn') ? document.querySelector('#asrModelParakeetQnn').hidden : null,
       modelPackBtn: !!document.querySelector('.pack-import-card #btnImportModelPack') && typeof Android.importModelPack === 'function',
@@ -53,9 +69,13 @@ ws.onopen = async () => {
     console.log(JSON.stringify(state, null, 2));
     ok = state.asrCards === 1 && state.chips === 3 && state.hasVoicePartial && state.hasAsrPerf &&
       state.hasEnginePerf && state.hasAboutMem && state.author && state.author.includes('略懂的大龙猫') &&
+      /^brand-mark-(h|v)\.svg$/.test(state.brandLogo || '') && state.aboutLogo === state.brandLogo &&
+      state.favicon === state.brandLogo && state.aboutBrand && state.aboutBrand.includes(state.brand === 'VoxTrans' ? 'VoxTrans' : 'HyTrans') &&
       state.docOcrTab && state.docOcrNav && state.docOcrNavLabel.includes('OCR') && state.ocrNavGone &&
-      state.navCount === 6 && state.docPane && state.ocrPane && state.docSubTabs === 2 &&
+      state.navCount === 5 && state.noHistory && state.outViewChips === 2 && state.docBilingual && state.lanApiKey && state.docPane && state.ocrPane && state.floatPane && state.docSubTabs === 3 &&
+      state.floatTab && state.floatLangCard &&
       state.ocrCard && state.ocrLangs > 0 && state.ocrSave && state.ocrCam && state.ocrFn &&
+      state.floatCard && state.floatTheme && state.floatFn && state.lanFirst && state.appearanceSecond &&
       state.qnnRow && state.modelPackBtn && state.modelPackStandalone && state.ggufBackupBtn &&
       state.routes.fr === 'parakeet';
   } catch (e) { console.log('ERR', e.message); }

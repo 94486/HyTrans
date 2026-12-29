@@ -32,3 +32,6 @@ build-parakeet/
 *.tar.gz
 build-ppocr/
 third_party/RapidOCRLite/
+
+# Local scratch notes / screen-capture artifacts
+*.miora

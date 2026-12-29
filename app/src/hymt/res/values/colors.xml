@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HyTrans · 墨玉青品牌色（与绿色底图标、薄荷青字幕气泡同一色系） -->
+<resources>
+    <color name="brand_topbar">#07211C</color>
+    <color name="brand_accent">#0B6B59</color>
+    <color name="brand_bg_light">#F4F6F2</color>
+    <color name="brand_bg_dark">#071411</color>
+    <color name="brand_ball_top">#5EEAD4</color>
+    <color name="brand_ball_mid">#14A38C</color>
+    <color name="brand_ball_bottom">#0B6B59</color>
+    <color name="brand_panel">#F40B211C</color>
+    <color name="brand_panel_option">#14312A</color>
+    <color name="brand_panel_selected">#0B6B59</color>
+    <color name="brand_panel_accent">#5EEAD4</color>
+    <color name="brand_panel_divider">#1E3D35</color>
+</resources>

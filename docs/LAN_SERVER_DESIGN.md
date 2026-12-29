@@ -1,11 +1,11 @@
 # 局域网翻译服务（LAN Server）落地设计
 
 > 状态：已实现并真机验证（2026-12-25）
-> 适用版本：HyTrans **1.10.0**（versionCode 41） / VoxTrans **1.5.0**（versionCode 31）
+> 适用版本：HyTrans **1.12.8**（versionCode 64） / VoxTrans **1.7.8**（versionCode 54）
 > 关联任务：任务 1–6（共享逻辑 → EngineHost → 前台服务 → 网关 → UI/WebUI → 测试发布）
-> 落地版本：HyTrans **1.10.0**（versionCode 41） / VoxTrans **1.5.0**（versionCode 31）
+> 落地版本：HyTrans **1.11.0**（versionCode 42） / VoxTrans **1.6.0**（versionCode 32）
 >
-> **实现状态（2026-12-25）**：核心能力已落地——共享逻辑与单测、`EngineHost`、前台服务、网关（队列/抢占/取消/SSE/限额/chat 透传）、设置页卡片与 WebUI；JVM 单测（双 flavor）、Android 17 真机冒烟（`hymt`/`vox` 各 24/25 项全过，含 HOME 后台访问与息屏 7 秒后访问）、真实局域网（Wi-Fi `10.168.1.173` 与 USB 共享 `192.168.201.56`）API 访问、同机双开 8080/8081 隔离、免鉴权直连（WebUI 与 API 无需密码/密钥）已真机验证；本机翻译回归冒烟双版本通过。**v1 实现差异：设置页暂未提供离线二维码（保留地址、示例命令的一键复制）；其余按本设计实现。** 版本号已 bump 为 HyTrans 1.10.0 / VoxTrans 1.5.0。
+> **实现状态（2026-12-25）**：核心能力已落地——共享逻辑与单测、`EngineHost`、前台服务、网关（队列/抢占/取消/SSE/限额/chat 透传）、设置页卡片与 WebUI；JVM 单测（双 flavor）、Android 17 真机冒烟（`hymt`/`vox` 各 24/25 项全过，含 HOME 后台访问与息屏 7 秒后访问）、真实局域网（Wi-Fi 与 USB 共享网段）API 访问、同机双开 8080/8081 隔离、免鉴权直连（WebUI 与 API 无需密码/密钥）已真机验证；本机翻译回归冒烟双版本通过。**v1 实现差异：设置页暂未提供离线二维码（保留地址、示例命令的一键复制）；其余按本设计实现。** 版本号已 bump 为 HyTrans 1.10.0 / VoxTrans 1.5.0。
 
 ## 0. 一页结论
 
@@ -407,7 +407,9 @@ curl -s http://192.168.1.23:8080/health
 
 ## 7. WebUI 与设置页
 
-### 7.1 设置页「局域网翻译服务」卡片（两个版本都显示）
+### 7.1 设置页「局域网翻译服务」卡片（两个版本都显示，位于设置页最上方）
+
+> 设置页顺序：局域网翻译服务 → 外观 → 离线模型包 → 模型 → 语音识别 → OCR 模型 → 推理引擎 → 关于。
 
 ```
 ┌──────────────────────────────────────────────┐
@@ -587,7 +589,23 @@ node scripts/smoke/run.js vox server
 ## 12. 已确认决策与默认约定（无需再确认项）
 
 1. 双版本都做，且完全独立运行/安装。
-2. 一个开关同时控制 WebUI + API；地址、示例在设置页显著展示并可复制，免密码/密钥直接可用。
+2. 一个开关同时控制 WebUI + API；地址、示例在设置页显著展示并可复制，默认免密码/密钥直接可用，可开启可选 API Key 访问保护。
 3. 前台服务常驻支持切后台/息屏（`specialUse`），冷启动不自动恢复。
 4. 默认端口 HyTrans 8080 / VoxTrans 8081，端口占用明确提示可改。
 5. 本机翻译优先；局域网串行、有界、可取消；超时/限额按第 5.4 节默认值，后续真机可微调并记录到文档。
+
+---
+
+## 13. v1.12.0 / v1.7.0 增量设计（可选 API Key、Vox chat 包装、统一错误与 SSE、WebUI 重写）
+
+- **可选 API Key**：`LanConfig` 新增 `apiKeyEnabled`（默认 false）与 `apiKey`；首次开启/读取时不足 12 位则用 `SecureRandom` 生成 `ht_` + 28 位字母数字并持久化；`setApiKeyEnabled(true)` 前 `ensureApiKey()`，`regenerateApiKey()` 立即替换旧值；`keyMatches(expected, supplied)` 用 `MessageDigest.isEqual` 常量时间比较并 trim；`normalizeBearer` 大小写不敏感解析 `Bearer <key>`；`maskKey` 仅用于日志/展示。`LanServerService.statusSnapshot` 返回 `apiKeyEnabled/apiKey` 供本机设置页使用，`/health` 与任何 HTTP 响应不包含密钥。
+- **鉴权与限流**：`LanGateway.handleV1` 顺序为：静态 WebUI / `/health` / `/openapi.json` 公开 → `/v1/*` 若开启访问保护则校验 `Authorization: Bearer` 或 `X-API-Key`（失败 401 `unauthorized` + `WWW-Authenticate: Bearer realm="HyTrans"`）→ 按来源 IP 固定窗口限流 240 次/分钟（`RateWindow` 在 `ConcurrentHashMap`，>128 键清表；超限 429 `rate_limited` + `Retry-After: 10`）→ 更新 `lastActivityAt`。限流对 `/v1/models` 同样生效；API Key 关闭时完全不要求凭据。
+- **OpenAPI 与发现能力**：`GET /openapi.json` 返回 OpenAPI 3.0.3（paths：`/health`、`/v1/models`、`/v1/translate`、`/v1/chat/completions`；securitySchemes：`bearerAuth` 与 `apiKeyAuth`（`X-API-Key`）；`x-error-envelope`、`x-auth-optional` 扩展说明）；`healthJson` 增加 `model`、`authRequired`；`modelsJson.capabilities` 增加 `chatCompletions`（双版本 true）、`chatWrapper`（仅 Vox true）、`styles`（HyTrans 5 种，Vox 空数组）、`maxGlossary`（HyTrans 40，Vox 0）。
+- **VoxTrans `/v1/chat/completions` 翻译包装**：
+  - 入口：`handleChat` 在 Vox 分支调用 `parseVoxChatTranslate(body)` 生成 `GatewayCore.TranslateRequest(text, source, target, style=general)`，超时沿用 `VOX_TIMEOUT_MS`；执行前写 `X-Translation-Source` / `X-Translation-Target` 响应头，随后复用 `chatStream` / `chatCollect` 输出 OpenAI 兼容结构（`modelId` 不再硬编码 `hy-mt3`）。
+  - 语言推断：优先级为显式非标准字段 `target/source` → system/developer 翻译指令（`inferTargetLanguage` 的正则：`translate ... to/into/target language`、中文 `翻译成/译为/目标语言`、`"target":"xx"`）→ 源语言字符集启发（`inferSourceLanguage`：kana→ja、hangul→ko、cyr→ru、arab→ar、hebr→he、thai→th、deva→hi、CJK→zh-CN、latin→en；与 target 相同则 en/zh-CN 互换）；`CHAT_LANG_ALIASES` 覆盖 33 种 Vox 语言代码 + 中英文名（如 simplified chinese→zh-CN、traditional chinese→zh-TW、filipino/tagalog→tl、farsi→fa、cambodian→km、myanmar→my）；`mapLangToken` 不做前缀匹配，避免 `this/thanks` 误判 `hi/th`。
+  - 正文提取：`messageContentText` 支持字符串或 content parts 数组；`extractVoxUserPayload` 在 system 已含翻译指令时把 user 整段作为正文，否则依次提取 `Translate "xxx" to ...` 引号内文本、或换行/冒号后的正文；超 `VOX_MAX_TEXT` 返回 413 `text_too_long`；`tools/functions/web_search_options/n>1` 返回 400 `unsupported_parameter`。
+- **统一错误与 SSE**：`errorObject(status, code, message)` 生成 `{"code","type","message","retryable"}`；`errorType` 映射 401 authentication_error / 404 not_found_error / 429 rate_limit_error / 503 service_unavailable_error / 504 timeout_error / 其余 4xx invalid_request_error / 其余 server_error；`isRetryable` 对 429/503/504 及 busy/preempted_by_local/engine_not_ready/rate_limited/timeout 为 true；`retryAfterMs`：rate_limited 5000、timeout 1500、其他 1000；`sendErrorWithIndex` 统一 JSON envelope 并为 429/503/504 设 `Retry-After`；`/v1/translate` SSE error 事件附 `retryAfterMs`；`sseErrorJson` 输出 `{"error":{...}}`，Vox chat 流错误后补 `data: [DONE]`。
+- **设置页与 WebUI**：`index.html` 在 `#lanBody` 后新增 `.lan-auth`（`#lanApiKeyToggle` 开关、`#lanKeyBox` 密钥展示/复制/重新生成、`#lanKeyHint`）；`app.js renderLanServer` 同步开关/密钥框，复制 WebUI 时若开启保护则拼 `#key=<urlencoded>`；`bindLanEvents` 新增 change/copy/regen 事件（regenerate 走 `lanAskConfirm` 确认）；原生 `MainActivity.setLanApiKeyEnabled/regenerateLanApiKey` 返回 `{ok,enabled,key}` 并 `emitLanServerStatus()`。
+- **WebUI 重写（`assets/serverweb/`）**：`index.html` 状态胶囊、可选 API Key 卡片、折叠高级选项（风格/术语表）、可重试提示、输出状态/元信息、API 文档卡（curl 示例复制、`/openapi.json` 链接、错误结构说明）；`style.css` 双版本品牌令牌（`body.vox` 雾海蓝）+ 移动端 560/360px、安全区、≥42px 触控、16px 输入；`app.js` localStorage 保存密钥并消费清理 URL `#key=`、`apiFetch/makeApiError` 解析 `status/code/type/retryable/retryAfterMs/retry-after`、每 4s `/health` 刷新胶囊、按 `/v1/models` capabilities 显示风格/术语表、SSE 逐帧重置 eventName 处理 `start/delta/done/error`、未输出前遇可重试错误最多自动重试 2 次、401 重新要求输入 Key、abort 保留已输出。
+- **验证与限制**：新增 `LanGatewayTest` 5 项；`scripts/smoke/check_server.js` 已在 2026-12-28 于 Lenovo TB710FU（SM8650Q / Android 17）双版本真机通过（HyTrans 24/24、VoxTrans 27/27，含 OpenAPI、错误对象、Vox chat 包装与响应头、WebUI 可选鉴权元素、切后台、停止拒连）；附加真机测试验证双版本可选 API Key 全链路（生成/401/错密钥 401/Bearer 200/X-API-Key 200/重新生成旧 401 新 200/关闭后 200、设置页开关与密钥框同步）；全量 `test`（双 flavor 各 115 项）与 `lintHymtDebug lintVoxnexusDebug` 通过；真实局域网跨设备访问 API Key 与浏览器端 WebUI 自动重试/移动端适配仍待补充真机验证。原设计文档第 6 节关于 `chat/completions` 仅 HyTrans 与错误格式的描述以 `LAN_SERVER_API.md` 与本节为准。

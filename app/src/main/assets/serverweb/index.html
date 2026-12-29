@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0B6B59">
   <title>局域网翻译</title>
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -11,12 +12,26 @@
     <header class="top">
       <div class="brand">
         <div class="logo" aria-hidden="true">译</div>
-        <div>
+        <div class="brandText">
           <h1 id="pageTitle">局域网翻译</h1>
           <p id="pageSub" class="sub">本机离线模型 · 同一局域网可用</p>
         </div>
       </div>
+      <div id="statusPill" class="statusPill" role="status" aria-live="polite">
+        <span id="statusDot" class="dot"></span>
+        <span id="statusText">连接中…</span>
+      </div>
     </header>
+
+    <section id="authCard" class="card auth hidden" aria-label="API Key 验证">
+      <h2>需要 API Key</h2>
+      <p class="muted">本机已开启访问保护。请填写 App「局域网翻译服务 → 访问保护」中显示的密钥，仅保存在当前浏览器。</p>
+      <form id="authForm" autocomplete="off">
+        <input id="authKey" type="password" placeholder="粘贴 API Key" aria-label="API Key" spellcheck="false" autocomplete="off">
+        <button id="btnAuth" class="primary" type="submit">验证并连接</button>
+      </form>
+      <p id="authErr" class="error hidden"></p>
+    </section>
 
     <main id="mainApp">
       <section class="card">
@@ -36,21 +51,60 @@
           <span id="charCount" class="muted">0 / 0</span>
           <span id="hotkey" class="muted">Ctrl / ⌘ + Enter 翻译</span>
         </div>
+
+        <details id="advOpts" class="adv hidden">
+          <summary>翻译选项（风格 / 术语表）</summary>
+          <div class="advBody">
+            <label id="styleRow" class="field">
+              <span>翻译风格</span>
+              <select id="styleSel" aria-label="翻译风格">
+                <option value="general">通用</option>
+                <option value="legal">法律合同</option>
+                <option value="business">商务公文</option>
+                <option value="casual">日常口语</option>
+                <option value="academic">学术论文</option>
+              </select>
+            </label>
+            <label id="glossaryRow" class="field">
+              <span>术语表 <em class="muted">每行一条：原文=译文（最多 40 条）</em></span>
+              <textarea id="glossaryText" rows="3" placeholder="HyTrans=墨玉翻译" spellcheck="false" aria-label="术语表"></textarea>
+            </label>
+          </div>
+        </details>
+
         <div class="actions">
-          <button id="btnTranslate" class="primary" type="button">翻译</button>
+          <button id="btnTranslate" class="primary" type="button" disabled>翻译</button>
           <button id="btnStop" class="ghost hidden" type="button">停止</button>
           <button id="btnClear" class="ghost" type="button">清空</button>
         </div>
-        <p id="errorMsg" class="error hidden"></p>
+        <p id="noticeMsg" class="notice hidden" role="status" aria-live="polite"></p>
+        <p id="errorMsg" class="error hidden" role="alert"></p>
       </section>
 
       <section class="card outputCard">
         <div class="outHead">
-          <span class="outTitle">译文</span>
-          <button id="btnCopy" class="ghost small" type="button">复制</button>
+          <span class="outTitle">译文 <span id="outStatus" class="outStatus"></span></span>
+          <button id="btnCopy" class="ghost small" type="button" disabled>复制</button>
         </div>
         <div id="outputText" class="output" aria-live="polite"></div>
+        <div id="outMeta" class="outMeta muted"></div>
       </section>
+
+      <details id="apiDocs" class="card apiDocs">
+        <summary>API 调用示例</summary>
+        <div class="apiDocsBody">
+          <p class="muted">所有 /v1/* 接口与 WebUI 共用本机离线模型；流式接口使用 SSE（<code>start</code> / <code>delta</code> / <code>done</code> / <code>error</code>）。错误统一为 <code>{"error":{"code","type","message","retryable"}}</code>。完整描述见 <a href="/openapi.json" target="_blank" rel="noopener">/openapi.json</a>。</p>
+          <div class="apiBlock">
+            <div class="apiHead"><span>POST /v1/translate</span><button class="ghost small" type="button" data-copy-api="curlTranslate">复制</button></div>
+            <pre id="curlTranslate" class="code"></pre>
+          </div>
+          <div class="apiBlock">
+            <div class="apiHead"><span>POST /v1/chat/completions</span><button class="ghost small" type="button" data-copy-api="curlChat">复制</button></div>
+            <pre id="curlChat" class="code"></pre>
+            <p id="chatApiNote" class="muted"></p>
+          </div>
+        </div>
+      </details>
     </main>
 
     <footer class="foot">
